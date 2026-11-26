@@ -13,6 +13,7 @@ const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-workflow-defaults-'));
 const defaults = {
   'workflow.explore_mode': 'regular',
   'workflow.plan_mode': 'ask',
+  'workflow.spec_policy': 'optional',
   'workflow.improve_check': false,
   'workflow.fix_mode': 'ask',
   'workflow.fix_patch': true,
@@ -108,7 +109,21 @@ try {
   const incomplete = path.join(temp, 'incomplete-fix.yaml');
   fs.writeFileSync(incomplete, 'workflow:\n  fix_mode: null # fill mode\n  fix_patch: # fill patch policy\n');
   assertValues(update(incomplete, { mode: 'merge', fillMissing: defaults }), defaults);
-  console.log('Workflow defaults config helper regressions passed (16 workflow and 6 fix combinations, fresh, legacy and incomplete configs).');
+
+  for (const policy of ['optional', 'recommended', 'required']) {
+    const target = path.join(temp, `spec-policy-${policy}.yaml`);
+    assertValues(update(target, { mode: 'create', set: { 'workflow.spec_policy': policy } }), {
+      ...defaults,
+      'workflow.spec_policy': policy,
+    });
+    const custom = fs.readFileSync(target, 'utf8')
+      .replace(`  spec_policy: ${policy}`, `  spec_policy: ${policy} # keep spec policy`);
+    fs.writeFileSync(target, custom);
+    const merge = { mode: 'merge', fillMissing: defaults };
+    assert.equal(update(target, merge), custom, 'setup preserves spec_policy and comments');
+    assertNoop(target, merge);
+  }
+  console.log('Workflow defaults config helper regressions passed (16 workflow, 6 fix, and 3 spec_policy combinations, fresh, legacy and incomplete configs).');
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });
 }

@@ -117,7 +117,7 @@ paths:
   # Default: .ai-factory/evolution/
   evolution: .ai-factory/evolution/
 
-  # Specs directory (archived plans)
+  # Product and domain specifications directory (used by /aif-spec and downstream gates)
   # Default: .ai-factory/specs/
   specs: .ai-factory/specs/
 
@@ -262,6 +262,14 @@ workflow:
   # Options: strict, normal, lenient
   # Default: normal
   verify_mode: normal
+
+  # Specification activation policy when paths.specs is absent or empty
+  # Options: optional, recommended, required
+  # Default: optional
+  #   - optional: active when paths.specs has spec files; silent when absent
+  #   - recommended: /aif-plan full|ultra warns if specs are missing
+  #   - required: /aif-plan full|ultra and /aif-verify --strict require specs
+  spec_policy: optional
 
 # =============================================================================
 # Git Settings

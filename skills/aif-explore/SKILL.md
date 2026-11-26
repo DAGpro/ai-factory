@@ -33,7 +33,7 @@ These layers customize workflow; they do not replace the project's rules/archite
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
 - **Command default:** `workflow.explore_mode` (`regular` by default; allowed: `regular`, `ultra`). An absent value uses `regular`; an invalid value/type emits `WARN [config] invalid workflow.explore_mode; falling back to regular` and uses `regular`.
-- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`, `paths.plan`, `paths.plans`, and `paths.rules`
+- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`, `paths.specs`, `paths.plan`, `paths.plans`, and `paths.rules`
   - Derive `research_bundles_dir = <parent directory of paths.research>/research/`. This keeps ultra research colocated with a relocated legacy research file without adding a second config key.
 - **Language:**
   - `language.ui` for all user-facing responses: prompts, progress updates, explanations, exploration summaries, and next-step guidance
@@ -80,8 +80,8 @@ Apply `technical_terms_policy` while writing summaries and persisted artifacts:
 
 - Primary ownership in regular explore mode: the resolved research path (default: `.ai-factory/RESEARCH.md`) only.
 - Primary ownership when the resolved mode is ultra (explicit token or config): one marked direct child bundle under `research_bundles_dir` only. Do not also update the legacy research file.
-- All other context artifacts (`paths.description`, `paths.architecture`, `paths.roadmap`, `paths.rules_file`, plan files) are read-only in this mode.
-- If a discovery should affect another artifact, capture it in the selected `RESEARCH.md` now and route follow-up to the owner command later.
+- All other context artifacts (`paths.description`, `paths.architecture`, `paths.roadmap`, `paths.specs`, `paths.rules_file`, plan files) are read-only in this mode.
+- If a discovery should affect another artifact, capture it in the selected `RESEARCH.md` now and route follow-up to the owner command later (use `/aif-spec update` for product behavior, NFRs, or scope changes).
 
 ---
 
@@ -189,6 +189,7 @@ At the start, read these files if present:
 - `.ai-factory/DESCRIPTION.md` — project description, tech stack, constraints
 - `.ai-factory/ARCHITECTURE.md` — architecture decisions, folder structure
 - the resolved RULES.md path – project conventions and rules
+- the resolved `paths.specs` directory (`00-overview.md` and relevant `<NN>-*.md` files when marked with `<!-- aif:spec-mode:modular -->` or `type: spec`) – long-lived product specification (read-only)
 - the resolved RESEARCH.md path – persisted exploration notes (so you can `/clear` and still keep context)
 - direct child `research_bundles_dir/*/INDEX.md` files containing `<!-- aif:research-mode:ultra -->` exactly once and linking their `RESEARCH.md` from `## Artifact Index` – ultra research manifests. Read only their index metadata at startup; read the linked `RESEARCH.md` and optional artifacts only when the bundle is explicitly referenced or clearly relevant to the current topic. Ignore invalid or unmarked directories.
 - the resolved fast plan path – active fast plan (if any)
@@ -262,6 +263,7 @@ If the user mentions a plan or you detect one is relevant:
    | Insight Type | Capture Now (Explore) | Later (Optional) |
    |--------------|------------------------|------------------|
    | New requirement | selected `RESEARCH.md` | `paths.description` |
+   | Product behavior / NFR / scope change | selected `RESEARCH.md` | `paths.specs` via `/aif-spec` |
    | Architecture decision | selected `RESEARCH.md`; ADR only when the ultra inclusion gate is met | `paths.architecture` |
    | Project convention | selected `RESEARCH.md` | `paths.rules_file` |
    | Strategic direction | selected `RESEARCH.md` | `paths.roadmap` |

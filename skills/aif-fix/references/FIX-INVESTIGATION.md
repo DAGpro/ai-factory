@@ -31,6 +31,7 @@ Task(subagent_type: Explore, model: sonnet, prompt:
 - The root cause (not just symptoms)
 - Related code that might be affected
 - Existing error handling
+- If `paths.specs` (`00-overview.md` / `<NN>-*.md`) exists, verify relevant `SPEC-*` invariants, state transitions, and `[Out of Scope]` boundaries in read-only mode so the fix does not violate agreed specification contracts
 
 **Fallback:** If Task tool is unavailable, investigate directly:
 

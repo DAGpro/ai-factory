@@ -177,11 +177,11 @@ Before auditing implementation, read [task completion and code quality checks](r
 Verify the full chain `authoritative requirements → plan → implementation →
 verification evidence`, not only plan-to-code agreement.
 
-1. If the plan contains `## Requirements Reconciliation`, resolve citations to
-   the selected research source against the embedded `## Research Context`; the
+1. If the plan contains `## Requirements Reconciliation` or `## Spec Context`, resolve citations to
+   the selected research source against the embedded `## Research Context` (the
    live research file remains drift-only unless the user explicitly rebases the
-   plan. Re-read other cited source passages. Otherwise use the Original Request,
-   committed Research Context, project rules, and authoritative sources they
+   plan) and verify `paths.specs` `SHA256` digests + `SPEC-*` contracts. Re-read other cited source passages. Otherwise use the Original Request,
+   committed Research Context, `paths.specs`, project rules, and authoritative sources they
    explicitly reference.
 2. Follow a source-priority hierarchy only when declared by the user or project.
    Treat roadmap text as scope rather than a detailed behavioral contract unless
@@ -230,9 +230,9 @@ When invoked with `--strict`:
 - **Architecture gate must pass** — fail on clear boundary/dependency violations
 - **Rules gate must pass** — fail on clear rule violations
 - **Roadmap gate must pass** — fail on clear roadmap mismatch
-- **Requirements consistency gate must pass** — fail on clear requirement
-  conflicts, unresolved source ambiguity, or missing evidence for material
-  supported combinations
+- **Requirements & spec consistency gate must pass** — fail on clear requirement/spec
+  conflicts, `[Out of Scope]` leakage, unresolved source ambiguity, or missing evidence for material
+  supported combinations and `SPEC-*` ACs
 - Missing milestone linkage for `feat`/`fix`/`perf` is a warning even in strict mode
 - Do not fail strict verification solely because milestone linkage is missing
 

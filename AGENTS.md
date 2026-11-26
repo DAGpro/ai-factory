@@ -35,6 +35,7 @@ See [entry points by subsystem](docs/architecture.md#entry-points) for other fil
 | `.ai-factory/config.yaml` | Artifact paths, workflow, Git, language, and registered rules |
 | `paths.description` (default `.ai-factory/DESCRIPTION.md`) | Project description, stack, and requirements |
 | `paths.architecture` (default `.ai-factory/ARCHITECTURE.md`) | Architecture, module boundaries, and dependency rules |
+| `paths.specs` (default `.ai-factory/specs/`) | Modular domain-driven specs (`00-overview.md`, `<NN>-<context>.md`) |
 | `paths.rules_file`, `rules.base`, `rules.<area>` | Project axioms, base conventions, and area rules |
 | `paths.roadmap`, `paths.research` | Milestones and exploration context |
 | `paths.plan`, `paths.plans`, `paths.fix_plan` | Fast plan, named full/ultra plans, and fix plan |
@@ -48,7 +49,7 @@ Load applicable skill-context layers in global → build → individual order. B
 
 Apply [workflow ownership and context gates](docs/workflow.md#artifact-ownership-and-context-gates) and the [verification matrix](skills/aif-verify/references/CONTEXT-GATES-AND-OWNERSHIP.md). Configured paths relocate artifacts within the same ownership contract.
 
-- `/aif` owns setup and managed context configuration. `/aif-rules` owns project and area rules and their registration. `/aif-architecture` and `/aif-roadmap` own their respective artifacts. Implementation may update description or architecture only for material factual or structural changes, and may mark roadmap work complete only with evidence.
+- `/aif` owns setup and managed context configuration. `/aif-rules` owns project and area rules and their registration. `/aif-spec` owns `paths.specs/*` (`00-overview.md` and `<NN>-<context>.md`); downstream planning, implementation, and verification keep specs read-only. `/aif-architecture` and `/aif-roadmap` own their respective artifacts. Implementation may update description or architecture only for material factual or structural changes, and may mark roadmap work complete only with evidence.
 - `/aif-explore` owns the selected research file or ultra bundle. `/aif-plan` writes fast/full/ultra plans. `/aif-improve` refines them, and `/aif-implement` tracks execution. `/aif-fix` owns the fix plan and learning patches, with context artifacts read-only by default. `/aif-archive` owns archived plans and roadmap snapshots.
 - `/aif-docs` owns README and the configured documentation directory. `/aif-skills-audit` is read-only for installed skills and settings, with a new report only when `--output` is explicit.
 - `/aif-quality-setup` owns selected native quality configuration, dependency and script entries, and hooks. CI, build, rules, and docs changes go through their owners. Preserve existing tools, scripts, and hooks. Source edits require the selected autofix mode and verified staging support.
@@ -63,6 +64,7 @@ Apply [workflow ownership and context gates](docs/workflow.md#artifact-ownership
 | Setup, config, and language precedence | [Setup skill](skills/aif/SKILL.md), [config reference](docs/config-reference.md) |
 | Workflow routing and skill options | [Workflow](docs/workflow.md), [skills](docs/skills.md) |
 | Research bundle structure, coherence, and promotion | [Research](docs/research.md), [exploration skill](skills/aif-explore/SKILL.md) |
+| Domain specifications, EARS rules, and spec context | [Specs](docs/specs.md), [spec skill](skills/aif-spec/SKILL.md) |
 | Fast/full/ultra plans, discovery, and plan IDs | [Plan files](docs/plan-files.md), [planning skill](skills/aif-plan/SKILL.md), [implementation discovery](skills/aif-implement/references/IMPLEMENT-DISCOVERY.md) |
 | Read-only planning advisors | [Plan overview](skills/aif-plan-overview/SKILL.md), [roadmap next](skills/aif-roadmap-next/SKILL.md) |
 | Workflow questions and native tool availability | [Questions Across Runtimes](docs/skills.md#questions-across-runtimes), [skill-generator guidance](skills/aif-skill-generator/references/BEST-PRACTICES.md) |
@@ -75,7 +77,7 @@ Apply [workflow ownership and context gates](docs/workflow.md#artifact-ownership
 
 Planning advisors are read-only. Plan overview follows implementation discovery and reads only linked ultra phase summaries. Roadmap next estimates mode-sized scope and leaves writes to the selected planning invocation. Setup preserves its user-owned mode/capacity settings. Keep advisor output and any command catalog results as declarations, without authorizing execution.
 
-Regular exploration writes research only on user selection. Ultra requires explicit mode or config. Include C4, ADR, or dependency artifacts only with evidence, promote material conclusions to the Active Summary, and run the bundle/coherence checks before appending a session. Source-linked hypotheses track revisions and supplied observations without authorizing experiments. Plan and fix consumers treat embedded `Research Context` as committed input and the exact source as a drift check. Ultra implementation reads the active phase and records progress only in `index.md`.
+Research and specs: regular exploration writes research only on user selection. Ultra requires explicit mode or config. Include C4, ADR, or dependency artifacts only with evidence, promote material conclusions to the Active Summary, and run the bundle/coherence checks before appending a session. Source-linked hypotheses track revisions and supplied observations without authorizing experiments. When active `paths.specs` specs exist (or `workflow.spec_policy` is `recommended`/`required`), `/aif-plan` enforces the No-Silent-Assumptions Gate (`ERROR [spec-gap]`, `blocked_external` in `HANDOFF_MODE=1`) and writes `## Spec Context` (`SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, `Excluded (Out of Scope)`). Plan, improve, implement, and fix consumers treat embedded `Research Context` and `## Spec Context` as committed input and check live sources only for revision/`SHA256` drift (`WARN [spec-drift]`). Ultra implementation reads the active phase and records progress only in `index.md`.
 
 For interactive skills, embed the portable question contract, including clarification paths. Apply it before routing in the skill generator, including URL-based Learn Mode. Tool examples do not prove availability. Preserve workflow-specific confirmations, including loop setup/cleanup and supervised QA. Use the plain-text fallback when needed, and surface unresolved required decisions to the caller in delegated runs. `aif-best-practices` is a non-interactive reference.
 

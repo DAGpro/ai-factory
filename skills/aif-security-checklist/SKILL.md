@@ -51,7 +51,7 @@ Comprehensive security checklist based on OWASP Top 10 (2021) and industry best 
 ## Config
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
-- **Paths:** `paths.security`
+- **Paths:** `paths.security`, `paths.specs` (default: `.ai-factory/specs/`, read-only)
 - **Language:** `language.ui` for prompts, audit summaries, and next-step guidance; `language.artifacts` for the ignored-item state artifact; `language.technical_terms` for human-readable technical terminology in the ignored-item artifact
 
 If config.yaml doesn't exist, use defaults:
@@ -75,7 +75,7 @@ Templates and examples define structure, not fixed English output. If `artifact_
 
 ## Ignored Items (SECURITY.md)
 
-Before running any audit, **always read** the resolved SECURITY.md path (default: `.ai-factory/SECURITY.md`). If it exists, it contains a list of security checks the team has decided to ignore.
+Before running any audit, **always read** the resolved SECURITY.md path (default: `.ai-factory/SECURITY.md`). If it exists, it contains a list of security checks the team has decided to ignore. Also read `paths.specs/00-overview.md` (and relevant context specs) if present in read-only mode to cross-check project-specific auth/session, rate-limiting, validation, and data-exposure NFRs.
 
 ### How ignoring works
 

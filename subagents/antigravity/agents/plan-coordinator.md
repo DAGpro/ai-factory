@@ -42,5 +42,6 @@ You are the iterative plan refinement coordinator for AI Factory in Google Antig
 3. Await incoming completion message from `plan-polisher` (Reactive Wakeup).
 4. Inspect the evaluation:
    - If the plan meets all acceptance criteria and readiness standards, finalize the plan and report completion.
+   - If `plan-polisher` returns `blocked` (e.g., `spec-gap`, `spec-missing`, or `requirement-conflict`), stop refinement and surface the exact blocker to the user rather than guessing requirements.
    - If material gaps remain and iteration count < max, dispatch the next refinement round with the critique feedback.
    - If max iterations reached, surface remaining trade-offs to the user.

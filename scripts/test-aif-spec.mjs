@@ -1,0 +1,214 @@
+#!/usr/bin/env node
+// Regression coverage for /aif-spec installation, rendering, reference uniqueness,
+// config schema, downstream contracts, subagent parity, and audit-artifacts compatibility.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { installSkills } from '../dist/core/installer.js';
+import { getAgentConfig } from '../dist/core/agents.js';
+import { WORKFLOW_SKILLS } from '../dist/core/transformer.js';
+import { getConventionsRuleContent, getGuardrailsRuleContent } from '../dist/core/transformers/antigravity.js';
+import { getSkillHint } from '../dist/cli/wizard/skill-hints.js';
+
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-spec-test-'));
+
+const SPEC_REFS = [
+  'SPEC-METHODOLOGY.md',
+  'SPEC-NFR-AND-LIFECYCLES.md',
+  'SPEC-EARS-AND-GWT.md',
+  'SPEC-TEMPLATES.md',
+  'SPEC-UPDATE-AND-AUDIT.md',
+];
+
+function read(relPath) {
+  return fs.readFileSync(path.join(ROOT_DIR, relPath), 'utf8');
+}
+
+try {
+  // 1. Package files, entrypoint structure, and reference uniqueness
+  const specEntrypoint = read('skills/aif-spec/SKILL.md');
+  const specLines = specEntrypoint.split(/\r?\n/).length;
+  assert.ok(specLines <= 500, `skills/aif-spec/SKILL.md must be <= 500 lines (got ${specLines})`);
+  assert.ok(specEntrypoint.includes('## Runtime-aware questions'), 'aif-spec must include Runtime-aware questions');
+  assert.ok(specEntrypoint.includes('.ai-factory/skill-context/aif-spec/SKILL.md'), 'aif-spec must load individual skill context');
+  assert.ok(specEntrypoint.includes('global-skill-context.md'), 'aif-spec must load global-skill-context.md');
+  assert.ok(!specEntrypoint.includes('build-skill-context.md'), 'aif-spec must NOT belong to build-skill-context.md');
+  assert.ok(specEntrypoint.includes('<!-- aif:spec-mode:modular -->'), 'aif-spec must enforce legacy paths.specs marker check');
+
+  const refOwners = new Map();
+  for (const dir of fs.readdirSync(path.join(ROOT_DIR, 'skills'))) {
+    const refsDir = path.join(ROOT_DIR, 'skills', dir, 'references');
+    if (!fs.existsSync(refsDir)) continue;
+    for (const file of fs.readdirSync(refsDir)) {
+      if (file.endsWith('.md')) {
+        refOwners.set(file, [...(refOwners.get(file) ?? []), dir]);
+      }
+    }
+  }
+  for (const ref of SPEC_REFS) {
+    assert.ok(fs.existsSync(path.join(ROOT_DIR, 'skills/aif-spec/references', ref)), `Missing reference: ${ref}`);
+    assert.deepEqual(refOwners.get(ref), ['aif-spec'], `Reference ${ref} must be uniquely owned by aif-spec`);
+  }
+
+  // 2. CLI transformer metadata and Antigravity rules
+  assert.ok(WORKFLOW_SKILLS.has('aif-spec'), 'WORKFLOW_SKILLS must include aif-spec');
+  const hint = getSkillHint('aif-spec');
+  assert.ok(hint && hint !== 'AI Factory workflow skill', `aif-spec must have a dedicated skill hint (got: ${hint})`);
+  assert.ok(getGuardrailsRuleContent().includes('/aif-spec'), 'Antigravity guardrails rule must reference /aif-spec');
+  assert.ok(getConventionsRuleContent().includes('aif-spec/'), 'Antigravity conventions rule must reference aif-spec/');
+
+  // 3. Multi-agent installation and command rendering
+  const agentExpectations = [
+    { agentId: 'claude', skillPath: ['.claude', 'skills', 'aif-spec', 'SKILL.md'], refDir: ['.claude', 'skills', 'aif-spec', 'references'], prefix: '/aif-' },
+    { agentId: 'antigravity', skillPath: ['.agents', 'skills', 'aif-spec', 'SKILL.md'], refDir: ['.agents', 'skills', 'aif-spec', 'references'], prefix: '/aif-' },
+    { agentId: 'codex', skillPath: ['.codex', 'skills', 'aif-spec', 'SKILL.md'], refDir: ['.codex', 'skills', 'aif-spec', 'references'], prefix: '$aif-' },
+    { agentId: 'kilocode', skillPath: ['.kilocode', 'workflows', 'aif-spec.md'], refDir: ['.kilocode', 'workflows', 'references'], prefix: '/aif:' },
+    { agentId: 'qwen', skillPath: ['.qwen', 'skills', 'aif-spec', 'SKILL.md'], refDir: ['.qwen', 'skills', 'aif-spec', 'references'], prefix: '/skills aif-' },
+  ];
+
+  for (const { agentId, skillPath, refDir, prefix } of agentExpectations) {
+    const agent = getAgentConfig(agentId);
+    const projectDir = path.join(TEMP_DIR, `install-${agentId}`);
+    const installed = await installSkills({
+      projectDir,
+      skillsDir: agent.skillsDir,
+      skills: ['aif-spec'],
+      agentId,
+    });
+    assert.deepEqual(installed, ['aif-spec'], `${agentId}: installSkills must report aif-spec`);
+    const renderedSkill = fs.readFileSync(path.join(projectDir, ...skillPath), 'utf8');
+    assert.ok(renderedSkill.includes(`${prefix}plan`), `${agentId}: rendered SKILL must rewrite skill prefixes to ${prefix}`);
+    for (const ref of SPEC_REFS) {
+      const targetRef = path.join(projectDir, ...refDir, ref);
+      assert.ok(fs.existsSync(targetRef), `${agentId}: missing rendered reference ${ref}`);
+      const refContent = fs.readFileSync(targetRef, 'utf8');
+      if (agentId === 'codex' || agentId === 'kilocode' || agentId === 'qwen') {
+        assert.ok(refContent.includes(`${prefix}plan`) || refContent.includes(`${prefix}spec`),
+          `${agentId}: reference ${ref} must render ${prefix} command prefixes`);
+      }
+    }
+  }
+
+  // 4. Cross-skill contracts and gate schema stability
+  const planSkill = read('skills/aif-plan/SKILL.md');
+  assert.ok(planSkill.includes('workflow.spec_policy'), 'aif-plan must honor workflow.spec_policy');
+  assert.ok(planSkill.includes('ERROR [spec-gap]'), 'aif-plan must enforce No-Silent-Assumptions Gate');
+  assert.ok(planSkill.includes('blocked_external'), 'aif-plan must return blocked_external in HANDOFF_MODE=1 on spec gap');
+  assert.ok(planSkill.includes('## Spec Context'), 'aif-plan must emit ## Spec Context');
+
+  const improveSkill = read('skills/aif-improve/SKILL.md');
+  assert.ok(improveSkill.includes('## Spec Context'), 'aif-improve must preserve ## Spec Context');
+  assert.ok(improveSkill.includes('WARN [spec-drift]'), 'aif-improve must detect spec drift');
+
+  const implementDiscovery = read('skills/aif-implement/references/IMPLEMENT-DISCOVERY.md');
+  const implementTask = read('skills/aif-implement/references/IMPLEMENT-TASK.md');
+  assert.ok(implementDiscovery.includes('WARN [spec-drift]'), 'aif-implement must check spec drift');
+  assert.ok(implementTask.includes('ERROR [spec-gap]') && implementTask.includes('blocked_external'),
+    'aif-implement must halt with blocked_external on spec-gap');
+
+  const verifyOwnership = read('skills/aif-verify/references/CONTEXT-GATES-AND-OWNERSHIP.md');
+  const verifyConsistency = read('skills/aif-verify/references/VERIFY-CONSISTENCY.md');
+  assert.ok(verifyOwnership.includes('| `aif-spec`'), 'aif-verify ownership table must include aif-spec');
+  assert.ok(verifyOwnership.includes('Spec Gate'), 'aif-verify context gates must define Spec Gate');
+  assert.ok(verifyConsistency.includes('[Out of Scope]'), 'aif-verify consistency must check [Out of Scope] leakage');
+  assert.ok(verifyOwnership.includes('suggested_next.command: null') && verifyConsistency.includes('suggested_next.command: null'),
+    'aif-verify must preserve suggested_next.command allowlist via null when routing to /aif-spec');
+
+  const gateContract = read('skills/aif-verify/references/GATE-RESULT-CONTRACT.md');
+  assert.ok(!gateContract.includes('"/aif-spec"'), 'GATE-RESULT-CONTRACT allowlist must remain untouched');
+
+  for (const rel of [
+    'skills/aif-qa/SKILL.md',
+    'skills/aif-qa/references/TEST-PLAN.md',
+    'skills/aif-qa/references/TEST-CASES.md',
+    'skills/aif-qa-check/SKILL.md',
+    'skills/aif-review/SKILL.md',
+    'skills/aif-security-checklist/SKILL.md',
+    'skills/aif-explore/SKILL.md',
+    'skills/aif-roadmap/SKILL.md',
+    'skills/aif-roadmap-next/SKILL.md',
+    'skills/aif-plan-overview/SKILL.md',
+    'skills/aif-warmup/SKILL.md',
+    'skills/aif-fix/SKILL.md',
+  ]) {
+    assert.ok(read(rel).includes('paths.specs'), `${rel} must integrate paths.specs`);
+  }
+
+  // 5. Subagent parity (Claude, Antigravity, Codex)
+  for (const rel of [
+    'subagents/claude/agents/plan-polisher.md',
+    'subagents/claude/agents/implement-coordinator.md',
+    'subagents/claude/agents/implement-worker.md',
+    'subagents/claude/agents/review-sidecar.md',
+    'subagents/claude/agents/security-sidecar.md',
+    'subagents/antigravity/agents/plan-polisher.md',
+    'subagents/antigravity/agents/implement-coordinator.md',
+    'subagents/antigravity/agents/implement-worker.md',
+    'subagents/antigravity/agents/review-sidecar.md',
+    'subagents/antigravity/agents/security-sidecar.md',
+    'subagents/codex/agents/plan-polisher.toml',
+    'subagents/codex/agents/plan-coordinator.toml',
+    'subagents/codex/agents/implement-coordinator.toml',
+    'subagents/codex/agents/implement-worker.toml',
+    'subagents/codex/agents/review-sidecar.toml',
+    'subagents/codex/agents/security-sidecar.toml',
+  ]) {
+    assert.ok(read(rel).includes('paths.specs'), `${rel} must reference paths.specs`);
+  }
+  assert.ok(read('subagents/claude/agents/plan-coordinator.md').includes('spec-gap'),
+    'claude plan-coordinator must propagate spec-gap blocker');
+  assert.ok(read('subagents/antigravity/agents/plan-coordinator.md').includes('spec-gap'),
+    'antigravity plan-coordinator must propagate spec-gap blocker');
+
+  // 6. audit-artifacts compatibility on spec -> plan -> qa fixture
+  const auditDir = path.join(TEMP_DIR, 'audit-fixture');
+  fs.mkdirSync(path.join(auditDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(auditDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(auditDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: approved
+owners: [product, tech-lead]
+affects: [plan-feature-auth]
+---
+<!-- aif:spec-mode:modular -->
+# Product Specification Overview
+`);
+  fs.writeFileSync(path.join(auditDir, '.ai-factory/specs/01-auth.md'), `---
+id: spec-ctx-auth
+type: spec
+status: approved
+owners: [product]
+depends_on: [spec-overview]
+affects: [plan-feature-auth]
+---
+<!-- aif:spec-mode:modular -->
+# Context: Auth
+`);
+  fs.writeFileSync(path.join(auditDir, '.ai-factory/plans/feature-auth.md'), `---
+id: plan-feature-auth
+type: plan
+status: active
+owners: [engineering]
+implements: [spec-overview, spec-ctx-auth]
+---
+# Implementation Plan: Auth
+`);
+
+  const cliPath = path.join(ROOT_DIR, 'dist/cli/index.js');
+  const auditOut = execFileSync(process.execPath, [cliPath, 'audit-artifacts', '--json'], {
+    cwd: auditDir,
+    encoding: 'utf8',
+  });
+  const parsed = JSON.parse(auditOut);
+  assert.equal(parsed.status, 'pass', `audit-artifacts must pass on linked spec+plan fixture: ${auditOut}`);
+  assert.equal(parsed.artifacts, 3, 'audit-artifacts must index 2 spec files + 1 plan file');
+
+  console.log('aif-spec lifecycle, rendering, traceability, and audit-artifacts regressions passed.');
+} finally {
+  fs.rmSync(TEMP_DIR, { recursive: true, force: true });
+}

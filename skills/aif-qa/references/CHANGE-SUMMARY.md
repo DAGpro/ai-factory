@@ -153,6 +153,7 @@ After agents return, synthesize findings to understand:
 - What dependent code could be affected
 - What integration points are at risk
 - Which findings are confirmed by code/diff evidence and which are assumptions
+- When `paths.specs` applies: which `SPEC-*` requirements / `AC`s were touched, which `[MVP]` items in the affected context appear missing from the implementation/diff, and whether any `[Out of Scope]` behavior leaked into the diff
 
 ## Step 3: Risk Analysis
 

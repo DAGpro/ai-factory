@@ -109,7 +109,7 @@ report summary
 # Blocked
 do not extract or validate plan_path
 do not read or publish a final plan artifact
-report Status: blocked_external and Blocker: requirement-conflict
+report Status: blocked_external and Blocker: requirement-conflict (or exact blocker returned by plan-polisher such as spec-gap or spec-missing)
 ```
 
 ## Dispatch rules
@@ -181,5 +181,7 @@ path may not exist:
 Status: blocked_external
 Blocker: requirement-conflict
 ```
+
+Preserve the exact `blocker` value returned by `plan-polisher` unchanged (replacing `requirement-conflict` with `spec-gap` or `spec-missing` when returned).
 
 If status is `needs-work`, include actionable next steps so the user knows what to address manually.

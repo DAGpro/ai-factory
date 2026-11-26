@@ -39,7 +39,7 @@ Create and maintain a high-level project roadmap with major milestones.
 ### Step 0: Load Project Context
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
-- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`, and `paths.rules`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
+- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`, `paths.specs`, and `paths.rules`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
 - **Language:** `language.ui` for prompts, `language.artifacts` for generated content
 
 If config.yaml doesn't exist, use defaults:
@@ -54,6 +54,12 @@ If config.yaml doesn't exist, use defaults:
 **Read the resolved architecture artifact** if it exists (`paths.architecture`, default: `.ai-factory/ARCHITECTURE.md`) to understand:
 - Chosen architecture pattern and folder structure
 - Module boundaries and communication patterns
+
+**Read the resolved specs directory** if it exists (`paths.specs`, default: `.ai-factory/specs/`, specifically `00-overview.md` and context files marked with `<!-- aif:spec-mode:modular -->` or `type: spec`) in read-only mode:
+- Align milestones with `[MVP]` capabilities and `[Backlog + extension point]` seams from the Master Scope Register instead of inventing ad-hoc scope.
+- Respect `[Out of Scope]` exclusions; do not schedule excluded items as milestones.
+- Respect cross-context dependencies and domino contracts when ordering milestones.
+- When the spec identifies contexts introducing user input, UI forms, file uploads, or auth, note an early `/aif-security-checklist` gate on those first delivery milestones rather than deferring security to the end.
 
 **Optionally read one relevant research source:** the configured `paths.research`
 file or a clearly topic-matching active direct child bundle. Recognize one as
@@ -333,4 +339,4 @@ Next up: **Milestone Name**
 3. **Never remove milestones silently** — always confirm with user before removing
 4. **Completed table tracks history** — every checked milestone gets a date entry
 5. **NO implementation** — this skill only plans, use `/aif-plan` to start a feature and `/aif-implement` to execute
-6. **Ownership boundary** — this command owns roadmap structure/content; `/aif-implement` may only mark milestones completed when implementation evidence is clear
+6. **Ownership boundary** — this command owns roadmap structure/content (`paths.roadmap`); `paths.specs` stays strictly read-only, and `/aif-implement` may only mark milestones completed when implementation evidence is clear

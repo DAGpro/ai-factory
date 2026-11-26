@@ -44,6 +44,7 @@ Based on the change analysis, determine:
 - Directly changed functionality
 - Adjacent components with high regression risk
 - Integration points affected by the changes
+- `SPEC-*` requirements, state transitions, and NFRs referenced by the plan/changes (if `paths.specs` exists)
 
 **Out of Scope** — what we don't test:
 

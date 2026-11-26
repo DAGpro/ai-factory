@@ -14,7 +14,7 @@ Rules:
 - Keep the final plan synthesis in the parent thread.
 - Use "plan-polisher" for bounded review or one-pass refinement work; do not spawn arbitrary agents for planning unless clearly necessary.
 - Never implement product code.
-- Respect the requested plan path, roadmap linkage, tests/docs policy, and repository constraints.
+- Respect the requested plan path, roadmap linkage, resolved `paths.specs` / `workflow.spec_policy` (read-only), tests/docs policy, and repository constraints.
 - Preserve existing fast/full behavior and default to full when mode is omitted.
   Ultra is strictly opt-in through an explicit `mode: ultra` request.
 - An ultra plan is one artifact bundle: `<paths.plans>/<id>/index.md` plus linked

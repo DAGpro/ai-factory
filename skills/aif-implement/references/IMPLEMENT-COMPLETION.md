@@ -23,7 +23,8 @@ Documentation: updated existing docs | created docs/<feature-slug>.md | skipped 
 What's next?
 
 1. 🔍 /aif-verify — Verify nothing was missed (recommended)
-2. 💾 /aif-commit — Commit the changes directly
+2. 🔒 /aif-security-checklist — Run early if this task introduced user input, UI forms, uploads, or auth
+3. 💾 /aif-commit — Commit the changes directly
 ```
 
 **Check ROADMAP.md progress:**

@@ -35,7 +35,7 @@ Apply this contract whenever the workflow asks the user to decide:
 ## Step 0: Load Config
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
-- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, and `paths.rules`
+- **Paths:** `paths.description`, `paths.architecture`, `paths.specs` (default: `.ai-factory/specs/`), `paths.rules_file`, `paths.roadmap`, and `paths.rules`
 - **Language:** `language.ui` for review summary language
 - **Git:** `git.base_branch` for branch comparison guidance
 
@@ -161,6 +161,7 @@ Before finalizing review findings, run read-only context gates:
 In PR mode, gate evidence follows `references/PR-SOURCE.md`: read the versioned config and resolved artifacts from the pinned head. Report unavailable artifacts as limitations; do not evaluate local-only conventions against a different source tree.
 
 - Check the resolved architecture artifact (if present) for boundary/dependency alignment issues.
+- Check the resolved specs directory (`paths.specs`, if active specs exist; in PR mode read from the pinned PR tree) for compliance with `SPEC-*` invariants, NFRs (pagination, concurrency, deletion/archiving, client-safe errors), and `[Out of Scope]` exclusions.
 - Check the resolved RULES.md artifact (if present) for explicit convention violations.
 - Check the resolved roadmap artifact (if present) for milestone alignment and mention missing linkage for likely `feat`/`fix`/`perf` work.
 

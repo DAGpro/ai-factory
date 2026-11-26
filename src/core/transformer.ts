@@ -45,6 +45,7 @@ export const WORKFLOW_SKILLS = new Set([
   'aif-roadmap-next',
   'aif-rules-check',
   'aif-skills-audit',
+  'aif-spec',
   'aif-verify',
   'aif-warmup',
 ]);

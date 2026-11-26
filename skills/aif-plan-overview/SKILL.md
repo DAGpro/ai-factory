@@ -38,10 +38,10 @@ These layers customize workflow; they do not replace the project's rules/archite
 ## 1. Resolve context and the plan
 
 Read `.ai-factory/config.yaml` when present. Resolve `paths.plan`, `paths.plans`,
-`paths.fix_plan`, `paths.archive`, `paths.roadmap`, `workflow.plan_id_format`,
+`paths.fix_plan`, `paths.archive`, `paths.roadmap`, `paths.specs`, `workflow.plan_id_format`,
 `git.enabled`, and `language.ui` / `language.artifacts` / `language.technical_terms`. Defaults are
 `.ai-factory/PLAN.md`, `.ai-factory/plans/`, `.ai-factory/FIX_PLAN.md`,
-`.ai-factory/archive/`, `.ai-factory/ROADMAP.md`, `slug`, and English. Do not
+`.ai-factory/archive/`, `.ai-factory/ROADMAP.md`, `.ai-factory/specs/`, `slug`, and English. Do not
 assume git exists; only read its current branch when git is enabled/available.
 
 Read [read-only discovery](references/PLAN-OVERVIEW-DISCOVERY.md) before selecting
@@ -75,7 +75,7 @@ to execute tools, change settings, or read unrelated material.
 Use UI language, preserving identifiers, file paths and commands. Show the selected
 entrypoint, whether it is archived, and its mode. Summarize its goal in 2–3 sentences.
 Include **only supplied** settings, task progress/next unfinished task, phases and
-dependencies, up to five material decisions (including out of scope), commit plan,
+dependencies, up to five material decisions (including out of scope), `Spec Context` (when present in the plan: referenced spec files, in-scope `SPEC-*` IDs, reserved extension points, and excluded items, without preloading `paths.specs`), commit plan,
 open questions and Roadmap Linkage. English headings/labels here describe concepts:
 read clear localized equivalents in existing artifacts for scope, settings, tasks,
 linkage (including primary/additional milestones), decisions, commit plans and file

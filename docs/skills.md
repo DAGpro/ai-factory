@@ -4,7 +4,7 @@
 
 **Config-aware skills read `.ai-factory/config.yaml` at startup** to resolve paths, language settings, workflow preferences, and rules hierarchy.
 
-The current config-aware set is `/aif`, `/aif-plan`, `/aif-implement`, `/aif-verify`, `/aif-commit`, `/aif-review`, `/aif-rules-check`, `/aif-roadmap`, `/aif-explore`, `/aif-loop`, `/aif-rules`, `/aif-architecture`, `/aif-docs`, `/aif-fix`, `/aif-improve`, `/aif-evolve`, `/aif-skills-audit`, `/aif-quality-setup`, `/aif-transfer`, `/aif-reference`, `/aif-distillation`, `/aif-security-checklist`, `/aif-qa`, `/aif-qa-check`, `/aif-archive`, and `/aif-warmup`.
+The current config-aware set is `/aif`, `/aif-spec`, `/aif-plan`, `/aif-implement`, `/aif-verify`, `/aif-commit`, `/aif-review`, `/aif-rules-check`, `/aif-roadmap`, `/aif-explore`, `/aif-loop`, `/aif-rules`, `/aif-architecture`, `/aif-docs`, `/aif-fix`, `/aif-improve`, `/aif-evolve`, `/aif-skills-audit`, `/aif-quality-setup`, `/aif-transfer`, `/aif-reference`, `/aif-distillation`, `/aif-security-checklist`, `/aif-qa`, `/aif-qa-check`, `/aif-archive`, and `/aif-warmup`.
 
 `/aif` is also the primary writer for `config.yaml`: the initial file comes from the commented template, and setup reruns update only managed keys while preserving comments, unrelated manual edits, and `rules.<area>` entries owned by `/aif-rules`.
 
@@ -109,6 +109,19 @@ Load the essential project context before starting work:
 - Summarizes active research bundles without loading unrelated supporting artifacts
 - Changes nothing and stops at a self-contained handoff, making the warmed session suitable for continuing or forking
 
+### `/aif-spec [init|context <name>|update|check|status]`
+Create, maintain, and validate Domain-Driven Technical Specifications in `paths.specs`:
+```text
+/aif-spec                # Interactive full specification across bounded contexts
+/aif-spec context billing
+/aif-spec check          # Validate EARS/GWT format and cross-context consistency
+/aif-spec status         # Read-only coverage summary and active revisions
+```
+- Decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`) and a shared glossary
+- Runs three-layer analysis per context: presets, core capabilities with cross-context domino effects, and extension classification (`[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`)
+- Captures entity state machines, deletion/snapshot/concurrency policies, cross-cutting NFRs (security, auth, rate limiting, list pagination), EARS behavioral rules (`SPEC-*`), and `Given/When/Then` criteria (`AC-*`)
+- Checks legacy files in `paths.specs` safely before overwriting; see [Domain Specifications](specs.md)
+
 ### `/aif-explore [regular|ultra] [topic or plan name]`
 Explore ideas, constraints, and trade-offs before planning:
 ```
@@ -174,7 +187,9 @@ created solely from `RESEARCH.md` without an explicit user request.
 
 If a relevant configured or marked ultra-bundle `RESEARCH.md` exists, `/aif-plan` may read its `Active Summary` as optional context. It selects at most one source, never by recency alone. It includes `Research Context` only when research content influenced the generated plan.
 
-Linked plans include the exact `Source:` path with revision metadata so downstream skills treat the embedded context as committed requirements and warn if live research has drifted.
+When `paths.specs` contains active Domain-Driven Specifications (or `workflow.spec_policy` is `recommended` / `required`), `/aif-plan` enforces the No-Silent-Assumptions Gate (stopping with `ERROR [spec-gap]` / `ERROR [spec-missing]`, or `blocked_external` in `HANDOFF_MODE=1`, instead of guessing missing product rules) and writes `## Spec Context` with spec paths, version, `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, and `Excluded (Out of Scope)`. See [Domain Specifications](specs.md).
+
+Linked plans include the exact `Source:` path with revision metadata so downstream skills treat the embedded context as committed requirements and warn if live research or specs have drifted.
 
 If the resolved roadmap artifact exists, `/aif-plan` may also capture a `Roadmap Linkage` section (primary milestone, any additional selected milestones, and brief rationale) to make milestone alignment explicit.
 
@@ -305,7 +320,7 @@ Refine an existing plan with a second iteration:
 - `--list` mode is read-only: shows available plan files and exits
 - Performs deeper codebase analysis than the initial `/aif-plan` planning
 - Treats `## Original Request` as the immutable original intent / scope anchor, preserves it verbatim on every plan edit or regeneration, and does not translate it when `language.artifacts` differs
-- Preserves embedded `Research Context` as committed requirements, checks its exact legacy or bundled `RESEARCH.md` source for revision drift, and adds a source revision when research informs a previously unlinked plan
+- Preserves embedded `Research Context` and `## Spec Context` as committed requirements, checks their exact `RESEARCH.md` / `paths.specs` sources for revision/`SHA256` drift (`WARN [research-drift]` / `WARN [spec-drift]`), filters `[Out of Scope]` proposals, and adds a source revision when research informs a previously unlinked plan
 - Finds missing tasks (migrations, configs, middleware)
 - Fixes task dependencies and descriptions
 - Removes redundant tasks
@@ -371,7 +386,8 @@ Executes the plan:
   then `paths.plan`, then `paths.fix_plan` → redirects to `/aif-fix`)
 - For ultra, reads `index.md` and the complete phase file for the active task;
   updates task progress only in `index.md`
-- Treats `## Original Request` as useful original scope context while executing the task list and committed `Research Context` as the executable plan inputs
+- Treats `## Original Request` as useful original scope context while executing the task list, committed `## Spec Context`, and committed `Research Context` as the executable plan inputs
+- Uses embedded `Research Context` and `## Spec Context` as committed scope, reads `paths.specs` read-only for contracts and `WARN [spec-drift]`, and blocks on missing product rules (`spec-gap`) or `[Out of Scope]` leakage rather than guessing
 - Uses embedded `Research Context` as committed scope and checks the exact legacy or bundled `RESEARCH.md` source only for revision drift
 - `--list` mode is read-only: shows available plan files and exits
 - `--without-plan <description>` mode (inline):
@@ -410,7 +426,7 @@ Verifies completed implementation against the plan:
 
 - **Task completion audit** — goes through every task in the plan, uses `Glob`/`Grep`/`Read` to confirm the code actually implements each requirement. Reports `COMPLETE`, `PARTIAL`, or `NOT FOUND` per task
 - **Original request context** — uses `## Original Request` as the original scope context when present, while the task list and committed `Research Context` remain the executable verification inputs
-- **Research-backed plan audit** — verifies against embedded `Research Context` when present, checks its exact legacy or bundled source for revision drift, and emits `WARN [research-drift]` instead of applying newer Active Summary requirements silently
+- **Research & Spec audit** — verifies against embedded `Research Context` and `## Spec Context` when present, checks their exact sources for revision/`SHA256` drift (`WARN [research-drift]` / `WARN [spec-drift]`), and runs a read-only **Spec Gate** (Spec Traceability Matrix, extension points, NFR/pagination checks, `[Out of Scope]` leakage)
 - **Build & test check** — runs the project's build command, test suite, and linters on changed files
 - **Consistency checks** — searches for leftover `TODO`/`FIXME`/`HACK`, undocumented environment variables, missing dependencies, plan-vs-code naming drift
 - **Context gates (read-only)** — checks architecture/roadmap/rules alignment before final status; missing optional roadmap/rules files are warnings

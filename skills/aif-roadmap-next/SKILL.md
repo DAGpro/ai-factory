@@ -39,10 +39,10 @@ These layers customize workflow; they do not replace the project's rules/archite
 
 Read `.ai-factory/config.yaml` when present. Resolve `paths.roadmap`, `paths.plan`,
 `paths.plans`, `paths.fix_plan`, `paths.archive`, `paths.description`,
-`paths.architecture`, `paths.rules_file`, `paths.rules`, `rules.*`, and UI/technical
+`paths.architecture`, `paths.specs`, `paths.rules_file`, `paths.rules`, `rules.*`, and UI/technical
 term language. Default paths are all under `.ai-factory/`: `ROADMAP.md`, `PLAN.md`,
-`plans/`, `FIX_PLAN.md`, `archive/`, `DESCRIPTION.md`, `ARCHITECTURE.md`, `RULES.md`, `rules/`.
-Read the actual roadmap and available description/architecture/applicable rules.
+`plans/`, `FIX_PLAN.md`, `archive/`, `DESCRIPTION.md`, `ARCHITECTURE.md`, `specs/`, `RULES.md`, `rules/`.
+Read the actual roadmap and available description/architecture/specs (`00-overview.md` and relevant `<context>.md`)/applicable rules.
 Missing roadmap → suggest `/aif-roadmap` and stop; do not generate one here.
 
 Resolve the mode once:
@@ -98,7 +98,8 @@ recommendation provisional and do not offer it as an unconditionally ready start
 ## 3. Assess readiness and estimated size
 
 - Identify explicit dependencies (e.g. “after X” / “needs X”), explicit process
-  sequencing in the roadmap introduction, and concrete data/interface dependencies
+  sequencing in the roadmap introduction, cross-context domino/extension-point
+  dependencies from `paths.specs` (when present), and concrete data/interface dependencies
   supported by a brief targeted code read. Label inferred dependencies and cite
   evidence. Roadmap order alone expresses priority, not a dependency chain.
 - A dependency on an open/claimed milestone blocks the consumer; unknown or cyclic

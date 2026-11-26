@@ -146,7 +146,7 @@ Before generating setup-time `AGENTS.md`, read [project-map generation](referenc
 
 - Primary ownership in this command: `.ai-factory/DESCRIPTION.md`, setup-time `AGENTS.md`, installed skills, and MCP configuration.
 - Delegated ownership: invoke `/aif-architecture` to create/update `.ai-factory/ARCHITECTURE.md`.
-- Read-only context in this command by default: the resolved roadmap, RULES.md, research, and plan artifacts.
+- Read-only context in this command by default: the resolved specs, roadmap, RULES.md, research, and plan artifacts.
 
 ## CRITICAL: Do NOT Implement
 

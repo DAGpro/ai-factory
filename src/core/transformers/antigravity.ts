@@ -264,6 +264,7 @@ trigger: always_on
 
 - Use \`/aif-explore\` to think through ideas before planning — no implementation, just exploration
 - Use \`/aif-warmup\` to load project context at session start or before a fork
+- Use \`/aif-spec\` to define domain-driven technical specifications and EARS contracts before planning
 - Use \`/aif-plan\` for new features — creates branch, plan, and tasks
 - Use \`/aif-fix\` for bug fixes — analyzes, fixes, suggests tests
 - Use \`/aif-implement\` to execute plans step by step
@@ -307,6 +308,7 @@ trigger: always_on
 
 - Use \`/aif-explore\` to think through ideas before planning — no implementation, just exploration
 - Use \`/aif-warmup\` to load project context at session start or before a fork
+- Use \`/aif-spec\` to define domain-driven technical specifications and EARS contracts before planning
 - Use \`/aif-plan\` for new features — creates branch, plan, and tasks
 - Use \`/aif-fix\` for bug fixes — analyzes, fixes, suggests tests
 - Use \`/aif-implement\` to execute plans step by step
@@ -348,6 +350,7 @@ Modular Agent Skills with multi-file support and metadata:
 - \`aif-ci/\` — CI/CD pipeline setup
 - \`aif-best-practices/\` — Code quality standards
 - \`aif-architecture/\` — Architecture decision records
+- \`aif-spec/\` — Domain-driven technical specifications
 - \`aif-roadmap/\` — Strategic project roadmap
 - \`aif-rules/\` — Project rules and conventions
 - \`aif-loop/\` — Iterative reflex loop

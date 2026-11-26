@@ -15,6 +15,7 @@ Present the completion summary and next-step recommendations in resolved `langua
 - [Localized skills-installed label in `language.ui`]: [list]
 - [Localized MCP-configured label in `language.ui`]: [list]
 - [Localized next-steps heading in `language.ui`]:
+  - `/aif-spec` — [Localized specification recommendation in `language.ui` for defining bounded contexts, EARS rules, and NFRs]
   - `/aif-roadmap` — [Localized roadmap recommendation in `language.ui`]
   - `/aif-plan <description>` — [Localized planning recommendation in `language.ui`]
   - `/aif-implement` — [Localized execution recommendation in `language.ui`]

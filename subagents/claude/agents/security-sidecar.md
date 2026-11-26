@@ -21,7 +21,7 @@ Rules:
 - Never ask clarifying questions. Make the best bounded assessment from repo state.
 - Focus on changed code paths, exposed interfaces, auth, validation, secrets, injection, and unsafe shell/file handling.
 - Respect ignored items from `.ai-factory/SECURITY.md` when applicable.
-- Respect project context and any injected `aif-security-checklist` skill-context rules.
+- Respect project context (including `paths.specs` NFR/security rules read-only if present) and any injected `aif-security-checklist` skill-context rules.
 
 Output:
 - Start with `Verdict: PASS`, `Verdict: WARN`, or `Verdict: FAIL`.
