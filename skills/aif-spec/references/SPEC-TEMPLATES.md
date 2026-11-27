@@ -27,9 +27,13 @@ affects: []
 
 # Technical Specification Overview: [Project Name]
 
-## 1. Product Goal and Boundaries
+## 1. Product Goal, Market Positioning, and Boundaries
 - **Goal:** [Concise statement of what the system solves]
 - **Target Actors:** [Roles / user groups / external systems]
+- **Chosen Paradigm & Positioning:** [Selected architectural/product paradigm and primary differentiator vs incumbents]
+- **Benchmarked Alternatives & Analogs:** [Summary table/bullets comparing 3–4 modern approaches reviewed before context design]
+- **Rejected Legacy Patterns:** [Specific anti-patterns from named competitors/legacy systems explicitly avoided]
+- **Architecture Alignment Note:** [Matches `ARCHITECTURE.md` / Suggests updating `/aif-architecture` for updated contexts]
 - **Early Security Gate Trigger:** [Yes/No — contexts with user input, UI, uploads, or auth requiring `/aif-security-checklist` on first delivery milestones]
 
 ## 2. Domain Glossary

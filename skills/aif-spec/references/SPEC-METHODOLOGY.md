@@ -10,9 +10,29 @@ The goal is to eliminate guesswork for downstream planning and autonomous execut
 - **Surface trade-offs explicitly:** Every option must state what the user gains, what it limits, and how it affects other contexts.
 - **Never guess product behavior:** If the user is unsure, propose a concrete safe default with its consequences and get explicit confirmation.
 
+## 0. Pre-Spec Discovery, Benchmarking, and Anti-Anchoring Protocol
+
+Never jump directly from a brief prompt or early setup drafts into decomposing bounded contexts:
+
+1. **Separate Facts from Setup Hypotheses:** `DESCRIPTION.md` captures only an initial brief, and `ARCHITECTURE.md` (often generated during `/aif` setup before product discovery) frequently contains speculative example folders or starter-template assumptions. Audit what actually exists:
+   - **Verified facts:** real domain models, workflows, and constraints already implemented in code or confirmed by the user.
+   - **Unverified hypotheses:** example directory trees in `ARCHITECTURE.md`, framework boilerplate, and high-level guesses in `DESCRIPTION.md`.
+   Never promote unverified example folders into product bounded contexts. If confirmed positioning diverges from `ARCHITECTURE.md`, surface the drift explicitly and recommend updating `/aif-architecture`.
+2. **Domain Benchmarking & Anti-Anchoring Analysis:**
+   - Whenever entering an established domain or given a reference product/competitor, evaluate the **problem space independently** of any single legacy incumbent.
+   - Use `WebSearch`/`WebFetch` when available and online to inspect current industry practices, modern reference implementations, and architectural trade-offs; if offline or unavailable, conduct structured engineering comparison and explicitly note that external web lookup was skipped.
+   - Compare **3–4 distinct architectural/product archetypes** relevant to the domain (covering traditional integrated models, decoupled/API-first models, modern specialized/composable designs, and operational complexity trade-offs). Explicitly identify:
+     - what makes incumbents successful (core UX, ecosystem, low friction);
+     - which legacy design flaws and architectural anti-patterns must **not** be inherited (e.g., tight layer/presentation coupling, untyped meta-tables, unisolated extension hooks, scaling bottlenecks).
+3. **Clarify Positioning Axes Before Context Design:** Resolve the foundational product axes one question at a time via `Runtime-aware questions`:
+   - **Audience & Differentiator:** primary user persona and core reason to choose this product over existing solutions;
+   - **Delivery & Architecture Archetype:** which benchmarked paradigm fits best and why;
+   - **Core & Extensibility Boundary:** how customization, integrations, or third-party extensions work safely without corrupting core invariants;
+   - **Data & Scale Drivers:** tenancy model, consistency/latency needs, localization, and operational constraints.
+
 ## 1. Domain Decomposition & Glossary (`init`)
 
-1. **Identify Bounded Contexts:** Split the product into cohesive business subsystems (for example: `auth`, `users`, `catalog`, `orders`, `billing`, `notifications`, `admin-audit`). Avoid splitting by technical layer (`controllers`, `database`) — split by business responsibility and owned data.
+1. **Identify Bounded Contexts:** Derive subsystems strictly from the **confirmed positioning, chosen paradigm, and verified domain responsibilities** (for example: `identity`, `core-catalog`, `workflow-engine`, `billing`, `extensibility`, `audit`), rather than copying an analog's legacy structure or technical layers (`controllers`, `database`). Split by business responsibility and owned data.
 2. **Define Context Boundaries:** For each context, state:
    - What entities and business rules it **owns**;
    - What it explicitly **does not own** (delegated to sibling contexts);

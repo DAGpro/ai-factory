@@ -2,7 +2,7 @@
 name: aif-spec
 description: Create, refine, and audit modular domain-driven product specifications (TZ) with bounded contexts, 3-layer analysis, EARS rules, state machines, NFRs, and Given/When/Then criteria. Use when specifying product requirements, decomposing contexts, or updating specs.
 argument-hint: "[init | context <slug> | update <target> | check | status] [topic]"
-allowed-tools: Read Write Edit Glob Grep Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) Task AskUserQuestion Questions
+allowed-tools: Read Write Edit Glob Grep Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) WebSearch WebFetch Task AskUserQuestion Questions
 disable-model-invocation: true
 ---
 
@@ -60,8 +60,8 @@ Create, maintain, and audit the long-lived product specification under configure
 - EARS keywords (`THE SYSTEM SHALL`, `WHEN`, `IF`, `THEN`, `WHILE`, `WHERE`) and `Given` / `When` / `Then` labels (keep uppercase/canonical tokens intact; write domain clauses in `artifact_language`)
 
 **Read context artifacts (read-only) if present:**
-- Resolved `paths.description` — product overview, stack, initial features
-- Resolved `paths.architecture` — module boundaries and chosen pattern
+- Resolved `paths.description` — initial product summary and tech stack (treat as a starting draft, not complete behavioral scope)
+- Resolved `paths.architecture` — technical stack, chosen pattern, and module rules (treat example/template folders in `ARCHITECTURE.md` as **unverified structural hypotheses**, NOT authoritative product bounded contexts when no domain code implements them yet)
 - Resolved rules hierarchy (`paths.rules_file`, `rules.base`, relevant `rules.<area>`)
 - Resolved `paths.roadmap` — existing milestones (if any)
 - Relevant `paths.research` or active marked ultra research bundle (if any)
@@ -113,11 +113,15 @@ Read in full before starting:
 
 Workflow:
 1. Run the Legacy `paths.specs` Safety Check.
-2. Gather product vision from `$ARGUMENTS`, `DESCRIPTION.md`, and `RESEARCH.md` (if present); inspect existing codebase if not greenfield.
-3. Propose bounded contexts decomposition (explain domain terms simply, without opaque jargon) and confirm context boundaries + glossary with the user one focused decision at a time.
-4. Walk through Cross-Cutting NFRs (auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, observability) and confirm concrete rules.
-5. Write `<paths.specs>/00-overview.md` (with `<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts, `SPEC-NFR-*` IDs, glossary, context map, scope register).
-6. Offer to immediately specify the first context via Mode 2 (`context <slug>`) or stop so user can review `00-overview.md`.
+2. **Evidence & Hypothesis Audit:** Read `$ARGUMENTS`, `DESCRIPTION.md`, `ARCHITECTURE.md`, and `RESEARCH.md` (if present); inspect existing code if not greenfield. Separate **verified domain code** from **setup drafts/starter boilerplate** (such as tentative `DESCRIPTION.md` scope or example folders in `ARCHITECTURE.md`) so early guesses never lock product design.
+3. **Domain Discovery, Benchmarking & Positioning (MANDATORY before context design):**
+   - Investigate modern architectural paradigms, best practices, and leading solutions in the target domain (use `WebSearch`/`WebFetch` when exposed and online; if unavailable, run structured comparative analysis and state transparently that external web search was not performed).
+   - **Anti-Anchoring Rule:** Never clone a named analog, competitor, or stereotypical default template 1-to-1. Compare **3–4 modern implementation archetypes** in the category (from conservative/monolithic to modern modular/API-first/composable/specialized), explicitly contrasting incumbent strengths against known structural pitfalls and modern engineering practices.
+   - Ask 3–5 focused **positioning questions** (one decision at a time per `Runtime-aware questions`) along the core axes — target audience & differentiator, chosen delivery/architecture archetype, extensibility/isolation boundary, and data/tenancy/scale drivers — BEFORE proposing bounded contexts.
+4. **Propose Bounded Contexts & Glossary:** Derive contexts from the **confirmed positioning, paradigm, and verified codebase** (never copying speculative `ARCHITECTURE.md` folders blindly), explain domain terms simply without jargon, and confirm boundaries + glossary with the user one decision at a time. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture` after `/aif-spec`.
+5. **Cross-Cutting NFRs:** Walk through auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, observability, and confirm concrete rules.
+6. Write `<paths.specs>/00-overview.md` (with `<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts, benchmark/positioning summary, `SPEC-NFR-*` IDs, glossary, context map, scope register).
+7. Offer to immediately specify the first context via Mode 2 (`context <slug>`) or stop so user can review `00-overview.md` (and update `/aif-architecture` if misaligned).
 
 ### Mode 2: 3-Layer Context Specification (`context <slug>`)
 Read in full before starting:
@@ -127,7 +131,7 @@ Read in full before starting:
 4. [Spec file templates](references/SPEC-TEMPLATES.md)
 
 Workflow:
-1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `init` or ask user to confirm creating overview first). Read `00-overview.md` and existing `<NN>-*.md` contexts to detect cross-context dependencies.
+1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `init` or ask user to confirm creating overview first). Read `00-overview.md` and existing `<NN>-*.md` contexts to detect cross-context dependencies. If introducing a major new subsystem not yet benchmarked, compare modern implementation practices and ask clarifying positioning questions first.
 2. **Layer 1 (Work Model & Presets):** Present 2–4 realistic business modes/presets from basic to advanced, explain trade-offs simply, and get user selection.
 3. **Layer 2 (Core Functionality & Domino Effect):** Break down mandatory components, present implementation options with pros/limitations and **cross-context domino impact** on sibling contexts. Confirm choices.
 4. **Layer 3 (Extensions & Scope Triage):** List optional/advanced capabilities and classify each with the user as `[MVP]`, `[Backlog + extension point]` (defining the exact MVP stub/port/event/column), `[Backlog]`, or `[Out of Scope]`.

@@ -38,6 +38,13 @@ try {
   assert.ok(specEntrypoint.includes('global-skill-context.md'), 'aif-spec must load global-skill-context.md');
   assert.ok(!specEntrypoint.includes('build-skill-context.md'), 'aif-spec must NOT belong to build-skill-context.md');
   assert.ok(specEntrypoint.includes('<!-- aif:spec-mode:modular -->'), 'aif-spec must enforce legacy paths.specs marker check');
+  assert.ok(specEntrypoint.includes('WebSearch') && specEntrypoint.includes('WebFetch'),
+    'aif-spec must declare WebSearch/WebFetch for domain benchmarking');
+  assert.ok(specEntrypoint.includes('Anti-Anchoring Rule') && specEntrypoint.includes('unverified structural hypotheses'),
+    'aif-spec must enforce domain benchmarking and non-authoritative ARCHITECTURE.md example folders');
+  const specMethodology = read('skills/aif-spec/references/SPEC-METHODOLOGY.md');
+  assert.ok(specMethodology.includes('Anti-Anchoring') && specMethodology.includes('Separate Facts from Setup Hypotheses'),
+    'SPEC-METHODOLOGY.md must document pre-spec benchmarking and hypothesis boundaries');
 
   const refOwners = new Map();
   for (const dir of fs.readdirSync(path.join(ROOT_DIR, 'skills'))) {

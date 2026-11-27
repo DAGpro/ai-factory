@@ -30,9 +30,14 @@ AI Factory 2.x previously documented `paths.specs` as an unused placeholder for 
 - Files bearing `<!-- aif:spec-mode:modular -->` (and `type: spec` frontmatter) are recognized as Domain-Driven Specification artifacts.
 - Unmarked markdown files (such as legacy archived plans) trigger a stop and ask the user whether to relocate, preserve, or overwrite them — `/aif-spec` never overwrites unrecognized files silently.
 
-## Three-Layer Methodology
+## Pre-Spec Discovery & Three-Layer Methodology
 
-`/aif-spec` decomposes the system into bounded contexts and guides the user (or product leads) through three structured layers per context without assuming deep domain jargon:
+Before creating `00-overview.md` or proposing bounded contexts, `/aif-spec init` runs a **Domain Discovery, Benchmarking & Clarification** step:
+- Audits `DESCRIPTION.md`, starter scaffolding, and speculative/example folders in `ARCHITECTURE.md` as **unverified hypotheses** rather than fixed product contexts, separating real domain code from setup drafts.
+- Compares 3–4 modern implementation archetypes and industry practices (using `WebSearch`/`WebFetch` when available, or structured domain analysis offline), explicitly rejecting legacy anti-patterns from named competitors or incumbents (*Anti-Anchoring rule*).
+- Clarifies foundational positioning axes (target users & differentiator, delivery archetype, extensibility/isolation boundary, tenancy/scale drivers) one decision at a time **before** locking bounded contexts.
+
+Once positioning is confirmed, `/aif-spec` decomposes the system into bounded contexts and guides the user (or product leads) through three structured layers per context without assuming deep domain jargon:
 
 1. **Operating Model & Presets** — concrete business modes and preconfigured profiles from basic to advanced.
 2. **Core Functionality** — mandatory capabilities with implementation options, trade-offs, and explicit **domino effects** across neighboring contexts.
