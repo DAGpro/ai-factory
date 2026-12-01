@@ -42,9 +42,20 @@ try {
     'aif-spec must declare WebSearch/WebFetch for domain benchmarking');
   assert.ok(specEntrypoint.includes('Anti-Anchoring Rule') && specEntrypoint.includes('unverified structural hypotheses'),
     'aif-spec must enforce domain benchmarking and non-authoritative ARCHITECTURE.md example folders');
+  assert.ok(specEntrypoint.includes('Intent & Scope Gate') && specEntrypoint.includes('System Requirements & Solution Options Matrix'),
+    'aif-spec must disambiguate broad prompts before benchmarking and synthesize system solution options');
   const specMethodology = read('skills/aif-spec/references/SPEC-METHODOLOGY.md');
   assert.ok(specMethodology.includes('Anti-Anchoring') && specMethodology.includes('Separate Facts from Setup Hypotheses'),
     'SPEC-METHODOLOGY.md must document pre-spec benchmarking and hypothesis boundaries');
+  assert.ok(specMethodology.includes('Intent & Ambition Disambiguation')
+    && specMethodology.includes('Delivery & Ownership Model')
+    && specMethodology.includes('Deployment & Scaling Topology')
+    && specMethodology.includes('Feasibility Check'),
+    'SPEC-METHODOLOGY.md must separate delivery from scaling topology and enforce ops feasibility checks');
+  const specTemplates = read('skills/aif-spec/references/SPEC-TEMPLATES.md');
+  assert.ok(specTemplates.includes('Market Landscape & Competitor Pain-Point Matrix')
+    && specTemplates.includes('System Requirements & Solution Options Matrix'),
+    'SPEC-TEMPLATES.md must include market pain-point and system solution options matrices in 00-overview.md');
 
   const refOwners = new Map();
   for (const dir of fs.readdirSync(path.join(ROOT_DIR, 'skills'))) {
@@ -129,6 +140,7 @@ try {
   assert.ok(!gateContract.includes('"/aif-spec"'), 'GATE-RESULT-CONTRACT allowlist must remain untouched');
 
   for (const rel of [
+    'skills/aif-architecture/SKILL.md',
     'skills/aif-qa/SKILL.md',
     'skills/aif-qa/references/TEST-PLAN.md',
     'skills/aif-qa/references/TEST-CASES.md',

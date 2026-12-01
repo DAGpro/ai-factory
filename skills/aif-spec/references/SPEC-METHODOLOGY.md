@@ -18,17 +18,25 @@ Never jump directly from a brief prompt or early setup drafts into decomposing b
    - **Verified facts:** real domain models, workflows, and constraints already implemented in code or confirmed by the user.
    - **Unverified hypotheses:** example directory trees in `ARCHITECTURE.md`, framework boilerplate, and high-level guesses in `DESCRIPTION.md`.
    Never promote unverified example folders into product bounded contexts. If confirmed positioning diverges from `ARCHITECTURE.md`, surface the drift explicitly and recommend updating `/aif-architecture`.
-2. **Domain Benchmarking & Anti-Anchoring Analysis:**
-   - Whenever entering an established domain or given a reference product/competitor, evaluate the **problem space independently** of any single legacy incumbent.
+2. **Intent & Ambition Disambiguation (Before Benchmarking):**
+   - Whenever the user's prompt is broad, multi-interpretable, or references a famous incumbent (e.g., *"a competitor to WordPress"*), ask **1 focused clarifying question first** before running deep market research along the wrong axis:
+     - **Modern-stack replacement:** preserve the incumbent's deployment/UX ergonomics (e.g., easy self-hosting, low friction) on a cleaner modern stack;
+     - **Category-wide next-gen platform:** compete against multiple classes of tools in the category (e.g., traditional monoliths + headless + composable/distributed platforms);
+     - **Vertical / niche solution:** optimize deeply for one specific workflow or industry.
+3. **Domain Benchmarking & Anti-Anchoring Analysis:**
+   - Evaluate the **problem space independently** of any single legacy incumbent.
    - Use `WebSearch`/`WebFetch` when available and online to inspect current industry practices, modern reference implementations, and architectural trade-offs; if offline or unavailable, conduct structured engineering comparison and explicitly note that external web lookup was skipped.
-   - Compare **3–4 distinct architectural/product archetypes** relevant to the domain (covering traditional integrated models, decoupled/API-first models, modern specialized/composable designs, and operational complexity trade-offs). Explicitly identify:
-     - what makes incumbents successful (core UX, ecosystem, low friction);
-     - which legacy design flaws and architectural anti-patterns must **not** be inherited (e.g., tight layer/presentation coupling, untyped meta-tables, unisolated extension hooks, scaling bottlenecks).
-3. **Clarify Positioning Axes Before Context Design:** Resolve the foundational product axes one question at a time via `Runtime-aware questions`:
-   - **Audience & Differentiator:** primary user persona and core reason to choose this product over existing solutions;
-   - **Delivery & Architecture Archetype:** which benchmarked paradigm fits best and why;
+   - Compare **3–4 distinct architectural/product archetypes** and competitor classes relevant to the clarified intent (covering traditional integrated models, decoupled/API-first models, modern specialized/composable designs, and distributed/edge topologies). Record a **Market Landscape & Pain-Point Matrix**:
+     - concrete strengths that make incumbents successful (UX, ecosystem, low friction);
+     - systemic design flaws and pain points to target as differentiators or avoid inheriting (e.g., tight layer/presentation coupling, untyped meta-tables, unisolated extension hooks, scaling bottlenecks).
+   - Synthesize a **System Requirements & Solution Options Matrix**: for each major system-level capability (e.g., content modeling, rendering/delivery, extensibility/plugins, caching/invalidation, migration/DX), list 2–3 realistic technical/product approaches with explicit **Pros** and **Limitations** before proposing bounded contexts. For broad greenfield requests without `RESEARCH.md`, confirm this discovery matrix with the user before locking `00-overview.md`.
+4. **Clarify Positioning Axes & Operational Feasibility Before Context Design:** Resolve the foundational product axes one question at a time via `Runtime-aware questions`:
+   - **Audience & Differentiator:** primary user persona and which competitor pain points from the benchmark matrix become core product advantages;
+   - **Delivery & Ownership Model:** how the software is packaged and operated (one-click self-hosted vs. managed multi-tenant Cloud SaaS vs. hybrid);
+   - **Deployment & Scaling Topology:** how the runtime scales (modular monolith vs. API + async workers vs. microservices / edge-distributed);
    - **Core & Extensibility Boundary:** how customization, integrations, or third-party extensions work safely without corrupting core invariants;
-   - **Data & Scale Drivers:** tenancy model, consistency/latency needs, localization, and operational constraints.
+   - **Data, Scale & Operational Complexity Budget:** tenancy model, consistency/latency needs, localization, team size, DevOps capacity, and acceptable onboarding friction.
+   - **Feasibility Check:** If the requested topology contradicts the delivery model or ops budget (e.g., full microservices + zero-DevOps shared-hosting install), stop and highlight the conflict explicitly, offering pragmatic middle-ground options (such as a modular monolith with clean async ports and extractable workers).
 
 ## 1. Domain Decomposition & Glossary (`init`)
 

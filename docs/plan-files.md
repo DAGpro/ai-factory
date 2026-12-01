@@ -462,10 +462,12 @@ Decisions: Use JWT for API auth
 Open questions: Do we need refresh tokens?
 
 ## Spec Context (optional)
-Source: `.ai-factory/specs/00-overview.md`, `.ai-factory/specs/01-auth.md` (Spec Version: 1.0, SHA256: <specs-sha256>)
-In-Scope Requirements: SPEC-AUTH-001, SPEC-AUTH-002
-Extension Points Reserved: SPEC-AUTH-010 (OAuth provider interface)
-Excluded (Out of Scope): SAML SSO (`SPEC-AUTH-020`)
+Specs:
+- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, SHA256: <file-sha256>)
+- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, SHA256: <file-sha256>)
+In-Scope Requirements: SPEC-AUTH-REQ-001, SPEC-AUTH-REQ-002, SPEC-AUTH-INV-001, SPEC-NFR-PAGE-001
+Extension Points Reserved: SPEC-AUTH-EXT-002 (OAuth provider interface)
+Excluded (Out of Scope): SPEC-AUTH-EXT-004 (SAML SSO)
 
 ## Commit Plan
 - **Commit 1** (tasks 1-3): "feat: add user model and types"

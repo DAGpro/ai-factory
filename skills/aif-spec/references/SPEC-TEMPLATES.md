@@ -29,12 +29,24 @@ affects: []
 
 ## 1. Product Goal, Market Positioning, and Boundaries
 - **Goal:** [Concise statement of what the system solves]
+- **Product Ambition:** [Modern replacement of incumbent / Category-wide next-gen platform / Vertical niche]
 - **Target Actors:** [Roles / user groups / external systems]
+- **Delivery & Tenancy Model:** [Self-hosted single-tenant / Managed multi-tenant SaaS / Hybrid]
+- **Scaling Topology & Ops Feasibility:** [Modular monolith / API + workers / Microservices or Edge; confirmed fit with team & ops budget]
 - **Chosen Paradigm & Positioning:** [Selected architectural/product paradigm and primary differentiator vs incumbents]
-- **Benchmarked Alternatives & Analogs:** [Summary table/bullets comparing 3–4 modern approaches reviewed before context design]
 - **Rejected Legacy Patterns:** [Specific anti-patterns from named competitors/legacy systems explicitly avoided]
 - **Architecture Alignment Note:** [Matches `ARCHITECTURE.md` / Suggests updating `/aif-architecture` for updated contexts]
 - **Early Security Gate Trigger:** [Yes/No — contexts with user input, UI, uploads, or auth requiring `/aif-security-checklist` on first delivery milestones]
+
+### Market Landscape & Competitor Pain-Point Matrix
+| Class / Analog | Strengths | Systemic Weaknesses | Our Stance (Adopt / Reject / Differentiate) |
+|---|---|---|---|
+| [Incumbent / Archetype] | [What works well] | [Structural pain points] | [What we keep, avoid, or beat] |
+
+### System Requirements & Solution Options Matrix
+| System Requirement / Subsystem | Options Considered | Pros & Limitations | Selected Approach |
+|---|---|---|---|
+| [Key capability, e.g. Content Model / Extensibility / Scaling] | [Opt A vs Opt B vs Opt C] | [Concrete trade-offs] | [Chosen option + rationale] |
 
 ## 2. Domain Glossary
 | Term | Definition (Plain Language) | Owning Context | Forbidden Synonyms |

@@ -66,12 +66,14 @@ Execute the steps below in order. Do not write the architecture artifact or upda
 2. Resolve only these keys (do not read or write unrelated keys):
    - `paths.description` — default `.ai-factory/DESCRIPTION.md`
    - `paths.architecture` — default `.ai-factory/ARCHITECTURE.md`
+   - `paths.specs` — default `.ai-factory/specs/`
    - `language.ui` — default `en` (questions and reports)
    - `language.artifacts` — default `en` (generated/updated Markdown artifacts)
    If invoked by `/aif`, reuse the configuration written for that run without re-asking language choices.
-3. Validate resolved paths: require project-relative paths (reject absolute paths, `..` escapes, env vars, and `~`), verify any symlink component stays inside the project root, and return `BLOCKED` on unverified symlinks or path collisions: the resolved architecture path must differ from the resolved DESCRIPTION path, and neither may resolve to root `AGENTS.md` (compare normalized paths and verified canonical destinations using host comparison semantics). If the resolved architecture path exists and is not a regular file, return `BLOCKED`.
+3. Validate resolved paths: require project-relative paths (reject absolute paths, `..` escapes, env vars, and `~`), verify any symlink component stays inside the project root, and return `BLOCKED` on unverified symlinks or path collisions: the resolved architecture path must differ from the resolved DESCRIPTION path and must not equal or sit inside `paths.specs`, and none of those resolved paths may point to root `AGENTS.md` (compare normalized paths and verified canonical destinations using host comparison semantics). If the resolved architecture path exists and is not a regular file, or if `paths.specs` exists and is not a directory, return `BLOCKED`.
 4. Read the resolved DESCRIPTION file if it exists (if unreadable, return `BLOCKED` with its path) and extract project purpose/type, languages, frameworks, databases/ORMs, deployment model, stated team size/scale, and domain/operational constraints.
-5. Ensure context establishes what is built, the principal stack, and material constraints (team size/scale are supporting only; do not invent them):
+5. If the resolved `paths.specs` directory exists, perform a strictly read-only check for `<paths.specs>/00-overview.md` and `<NN>-<context>.md` bearing `<!-- aif:spec-mode:modular -->` or `type: spec` frontmatter (skip missing `paths.specs/` and ignore unrecognized legacy markdown files; if an existing active spec file is unreadable, return `BLOCKED` with its path). When active specs exist, extract bounded contexts, cross-context domino contracts, `[Backlog + extension point]` seams (ports, events, schema hooks), and domain/operational NFRs as supporting architectural evidence; do not let specs override explicit choices under `Decision precedence`.
+6. Ensure context establishes what is built, the principal stack, and material constraints (team size/scale are supporting only; do not invent them):
    - If insufficient in interactive mode, combine any conversation details and ask one focused question at a time via `AskUserQuestion` (purpose/type → stack → constraints; team size/scale only if needed).
    - In non-interactive mode, return `BLOCKED` with the specific missing context.
 
@@ -273,7 +275,7 @@ Use this structure, adapting headings and prose to the artifact language while p
 ## Decision Rationale
 - **Pattern/variant:** [Canonical pattern and variant; Layered has no variant suffix.]
 - **Codebase classification:** [Greenfield / Existing (conforming) / Existing (discrepancies).]
-- **Project type:** [Evidence from DESCRIPTION or user-provided context.]
+- **Project type:** [Evidence from DESCRIPTION, active `paths.specs`, or user-provided context.]
 - **Tech stack:** [Language, framework, database/ORM where relevant.]
 - **Key factor:** [Primary evidence behind the choice.]
 - **Action organization:** [Style 1 or Style 2; omit for Layered.]
@@ -286,7 +288,7 @@ Use this structure, adapting headings and prose to the artifact language while p
 [Allowed and forbidden dependency directions: canonical strict rules for Greenfield/Strict (plus legacy interoperability boundaries under Strict), or pragmatic existing-layout boundaries under Adapt.]
 
 ## Layer/Module Communication
-[How modules, layers, services, and adapters communicate — via canonical boundaries under Greenfield/Strict, or existing interfaces/services under Adapt.]
+[How modules, layers, services, and adapters communicate — via canonical boundaries under Greenfield/Strict, or existing interfaces/services under Adapt. When active `paths.specs` exists, align module/context boundaries and port/event seams with the spec's Bounded Contexts Map, domino contracts, and `[Backlog + extension point]` hooks without adding speculative `[Backlog]` or `[Out of Scope]` modules.]
 
 ## Key Principles
 [Practical rules for day-to-day development.]
@@ -367,6 +369,7 @@ Before reporting success, verify the written files exist and match this checklis
 
 - [ ] Artifact written to resolved `paths.architecture` (no collision with DESCRIPTION.md or root `AGENTS.md`), matching the resolved pattern, variant, style, stack idioms, and `skill-context` rules.
 - [ ] Alignment-policy sections match project state: Greenfield → `Code Organization Policy`; Conforming existing → none; Discrepancies + Adapt → existing layout/boundaries + separate `Current-State Deviations`; Discrepancies + Strict → canonical layout + logical quarantine (no moved files) + interoperability adapters + migration map and immediate alignment steps.
+- [ ] When active `paths.specs` specs exist, bounded context boundaries, cross-context communication, and `[Backlog + extension point]` ports/seams are reflected without materializing `[Backlog]` or `[Out of Scope]` features.
 - [ ] Companion pointers (`DESCRIPTION.md`, root `AGENTS.md`) updated only after the artifact write succeeded, using resolved paths and `language.artifacts`.
 
 If any check fails, fix it before presenting success; if a write fails, inspect the actual path before reporting its state and never claim unverified checks.
@@ -409,6 +412,6 @@ Present the final report in resolved `language.ui`:
 - **Primary ownership:** the resolved architecture artifact path (default: `.ai-factory/ARCHITECTURE.md`).
 - **Respect config overrides:** write to the resolved architecture path from `config.yaml` when provided.
 - **Allowed companion updates:** architecture pointer in the resolved DESCRIPTION path from `config.yaml`, architecture row in `AGENTS.md` context table.
-- **Read-only context:** roadmap, rules, research, plans, source code, and other project artifacts unless the user explicitly requests additional changes.
+- **Read-only context:** specs (`paths.specs`), roadmap, rules, research, plans, source code, and other project artifacts unless the user explicitly requests additional changes.
 - Never modify built-in skill files or architecture references as part of a normal `/aif-architecture` run.
 ---

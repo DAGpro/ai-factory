@@ -119,7 +119,7 @@ Create, maintain, and validate Domain-Driven Technical Specifications in `paths.
 ```
 - Decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`) and a shared glossary
 - Runs three-layer analysis per context: presets, core capabilities with cross-context domino effects, and extension classification (`[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`)
-- Captures entity state machines, deletion/snapshot/concurrency policies, cross-cutting NFRs (security, auth, rate limiting, list pagination), EARS behavioral rules (`SPEC-*`), and `Given/When/Then` criteria (`AC-*`)
+- Captures entity state machines, deletion/snapshot/concurrency policies, cross-cutting NFRs (security, auth, rate limiting, list pagination), EARS behavioral rules (`SPEC-<CTX>-REQ-*`, `SPEC-<CTX>-INV-*`, `SPEC-<CTX>-NFR-*`), and `Given/When/Then` criteria (`SPEC-<CTX>-AC-*`)
 - Checks legacy files in `paths.specs` safely before overwriting; see [Domain Specifications](specs.md)
 
 ### `/aif-explore [regular|ultra] [topic or plan name]`
@@ -603,9 +603,9 @@ Generates architecture guidelines tailored to your project:
   - Any other unresolved material decision returns a `BLOCKED` payload.
 
 **How it works:**
-- Reads the resolved description artifact for project context
-- Recommends architecture pattern based on team size, domain complexity, and tech stack
-- Reads `.ai-factory/config.yaml` for `paths.description`, `paths.architecture`, `language.ui`, and `language.artifacts`
+- Reads the resolved description artifact (and active `paths.specs` specs as read-only supporting context, when present)
+- Recommends architecture pattern based on team size, domain complexity, bounded contexts, and tech stack
+- Reads `.ai-factory/config.yaml` for `paths.description`, `paths.architecture`, `paths.specs`, `language.ui`, and `language.artifacts`
 - Generates the resolved architecture artifact (default: `.ai-factory/ARCHITECTURE.md`) with folder structure, dependency rules, code examples
 - All examples adapted to your project's language and framework
 - Called automatically by `/aif` during setup, but can also be used standalone

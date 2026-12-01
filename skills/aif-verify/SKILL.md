@@ -58,6 +58,7 @@ Resolve reference paths beside this installed entrypoint, including flat workflo
 - **Git:** `git.enabled`, `git.base_branch`, `git.create_branches`
 - **Rules hierarchy:** the resolved RULES.md path + `rules.base` + named `rules.<area>` entries
 - **Language:** `language.ui` for prompts, user-visible explanations, verification reports, context-gate summaries, issue remediation prompts, and next-step guidance
+- **Workflow:** `workflow.spec_policy` (default: `optional`) — controls Spec Gate enforcement (`optional` | `recommended` | `required`; unknown/invalid values fall back to `optional`).
 - **Workflow:** `workflow.plan_id_format` (default: `slug`) — used by branch-based plan discovery in Step 0.2.
   Active values: `slug` and `sequential`. Discovery treats root `*.md` files as
   full plans except the resolved fast/fix paths, and direct child `*/index.md`
@@ -76,6 +77,7 @@ If config.yaml doesn't exist, use defaults:
 - Paths: `.ai-factory/` for all artifacts
 - research: `.ai-factory/RESEARCH.md`
 - verify_mode: `normal`
+- `workflow.spec_policy`: `optional`
 - Rules: RULES.md only
 - `ui_language`: `en`
 - `workflow.plan_id_format`: `slug`

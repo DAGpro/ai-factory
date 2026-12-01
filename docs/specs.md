@@ -34,8 +34,9 @@ AI Factory 2.x previously documented `paths.specs` as an unused placeholder for 
 
 Before creating `00-overview.md` or proposing bounded contexts, `/aif-spec init` runs a **Domain Discovery, Benchmarking & Clarification** step:
 - Audits `DESCRIPTION.md`, starter scaffolding, and speculative/example folders in `ARCHITECTURE.md` as **unverified hypotheses** rather than fixed product contexts, separating real domain code from setup drafts.
-- Compares 3–4 modern implementation archetypes and industry practices (using `WebSearch`/`WebFetch` when available, or structured domain analysis offline), explicitly rejecting legacy anti-patterns from named competitors or incumbents (*Anti-Anchoring rule*).
-- Clarifies foundational positioning axes (target users & differentiator, delivery archetype, extensibility/isolation boundary, tenancy/scale drivers) one decision at a time **before** locking bounded contexts.
+- Runs an **Intent & Scope Gate** for broad or benchmark-anchored prompts to clarify product ambition (modern-stack replacement, category-wide next-gen platform, or vertical niche) before deep benchmarking.
+- Compares 3–4 modern implementation archetypes and competitor classes (using `WebSearch`/`WebFetch` when available, or structured domain analysis offline), capturing a **Market Landscape & Competitor Pain-Point Matrix** and a **System Requirements & Solution Options Matrix** while explicitly rejecting legacy anti-patterns (*Anti-Anchoring rule*).
+- Clarifies foundational positioning axes one decision at a time — target audience & differentiator, separated **delivery & ownership model** vs. **deployment & scaling topology**, extensibility/isolation boundary, and operational complexity budget — running an explicit **Feasibility Check** before locking bounded contexts.
 
 Once positioning is confirmed, `/aif-spec` decomposes the system into bounded contexts and guides the user (or product leads) through three structured layers per context without assuming deep domain jargon:
 
@@ -47,7 +48,7 @@ Once positioning is confirmed, `/aif-spec` decomposes the system into bounded co
    - `[Backlog]` — deferred without MVP structural hooks;
    - `[Out of Scope]` — explicitly excluded from the project boundary.
 
-Cross-cutting checks cover entity **State Machines**, deletion/archiving and snapshot policies, concurrency/idempotency rules, security/auth/rate-limit NFRs, and mandatory pagination/bounds on list interfaces. Rules are written in **EARS** notation (`THE SYSTEM SHALL`, `WHEN ...`, `IF ... THEN ...`, `WHILE ...`, `WHERE ...`) paired with `Given / When / Then` acceptance criteria (`SPEC-<CTX>-NNN` / `AC-<CTX>-NNN`).
+Cross-cutting checks cover entity **State Machines**, deletion/archiving and snapshot policies, concurrency/idempotency rules, security/auth/rate-limit NFRs, and mandatory pagination/bounds on list interfaces. Rules are written in **EARS** notation (`THE SYSTEM SHALL`, `WHEN ...`, `IF ... THEN ...`, `WHILE ...`, `WHERE ...`) paired with `Given / When / Then` acceptance criteria (`SPEC-<CTX>-REQ-NNN` / `SPEC-<CTX>-AC-NNN`).
 
 ## Activation Policy (`workflow.spec_policy`)
 

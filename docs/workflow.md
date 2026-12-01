@@ -666,7 +666,7 @@ For full details on all skills including utility commands (`/aif-docs`, `/aif-do
 
 ## See Also
 
-- [Domain-Driven Specifications](specs.md) — interactive TЗ methodology, EARS/GWT format, and spec traceability
+- [Domain-Driven Specifications](specs.md) — interactive TZ methodology, EARS/GWT format, and spec traceability
 - [Research and System Analysis](research.md) — adaptive ultra research bundles
 - [Core Skills](skills.md) — detailed reference for all workflow and utility skills
 - [Plan Files](plan-files.md) — how plan artifacts are stored and managed

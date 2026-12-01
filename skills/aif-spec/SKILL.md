@@ -94,8 +94,9 @@ Parse `$ARGUMENTS`:
 - `check` → **Mode 4: Read-Only Spec Consistency Audit**
 - `status` → **Mode 5: Read-Only Coverage & Scope Summary**
 - No explicit subcommand:
-  - If `<paths.specs>/00-overview.md` does not exist → **Mode 1 (`init`)**
-  - If `<paths.specs>/00-overview.md` exists → ask user which action to perform (`context`, `update`, `check`, `status`).
+  - If `<paths.specs>/00-overview.md` does not exist → **Mode 1 (`init`)** using `$ARGUMENTS` as `[topic/vision]`.
+  - If `<paths.specs>/00-overview.md` exists and `$ARGUMENTS` contains free-text topic/notes → preserve the text and ask whether to treat it as a new `context <slug>`, an `update <target>`, or a fresh `init` re-baseline (or run `check`/`status`).
+  - If `<paths.specs>/00-overview.md` exists and `$ARGUMENTS` is empty → ask user which action to perform (`context`, `update`, `check`, `status`).
 
 In `HANDOFF_MODE=1` or subagent runs:
 - `check` and `status` may run read-only.
@@ -114,14 +115,17 @@ Read in full before starting:
 Workflow:
 1. Run the Legacy `paths.specs` Safety Check.
 2. **Evidence & Hypothesis Audit:** Read `$ARGUMENTS`, `DESCRIPTION.md`, `ARCHITECTURE.md`, and `RESEARCH.md` (if present); inspect existing code if not greenfield. Separate **verified domain code** from **setup drafts/starter boilerplate** (such as tentative `DESCRIPTION.md` scope or example folders in `ARCHITECTURE.md`) so early guesses never lock product design.
-3. **Domain Discovery, Benchmarking & Positioning (MANDATORY before context design):**
+3. **Intent & Scope Gate (when the topic is broad or benchmark-anchored, e.g., "competitor to X"):**
+   - Before running deep market benchmarking, ask 1 focused question to clarify product ambition: (a) a modern-stack replacement preserving the incumbent's deployment/UX ergonomics, (b) a category-wide next-gen platform competing against multiple classes of tools, or (c) a focused vertical/niche solution.
+4. **Domain Discovery, Benchmarking & Positioning (MANDATORY before context design):**
    - Investigate modern architectural paradigms, best practices, and leading solutions in the target domain (use `WebSearch`/`WebFetch` when exposed and online; if unavailable, run structured comparative analysis and state transparently that external web search was not performed).
-   - **Anti-Anchoring Rule:** Never clone a named analog, competitor, or stereotypical default template 1-to-1. Compare **3–4 modern implementation archetypes** in the category (from conservative/monolithic to modern modular/API-first/composable/specialized), explicitly contrasting incumbent strengths against known structural pitfalls and modern engineering practices.
-   - Ask 3–5 focused **positioning questions** (one decision at a time per `Runtime-aware questions`) along the core axes — target audience & differentiator, chosen delivery/architecture archetype, extensibility/isolation boundary, and data/tenancy/scale drivers — BEFORE proposing bounded contexts.
-4. **Propose Bounded Contexts & Glossary:** Derive contexts from the **confirmed positioning, paradigm, and verified codebase** (never copying speculative `ARCHITECTURE.md` folders blindly), explain domain terms simply without jargon, and confirm boundaries + glossary with the user one decision at a time. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture` after `/aif-spec`.
-5. **Cross-Cutting NFRs:** Walk through auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, observability, and confirm concrete rules.
-6. Write `<paths.specs>/00-overview.md` (with `<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts, benchmark/positioning summary, `SPEC-NFR-*` IDs, glossary, context map, scope register).
-7. Offer to immediately specify the first context via Mode 2 (`context <slug>`) or stop so user can review `00-overview.md` (and update `/aif-architecture` if misaligned).
+   - **Anti-Anchoring Rule:** Never clone a named analog, competitor, or stereotypical default template 1-to-1. Compare **3–4 modern implementation archetypes** and incumbent classes, contrasting concrete strengths against systemic pain points to solve.
+   - Synthesize a **System Requirements & Solution Options Matrix** (core system-level capabilities → 2–3 architectural/product options with pros and limitations) before splitting into contexts. For broad greenfield requests without `RESEARCH.md`, align on this discovery summary first before locking contexts and NFRs.
+   - Ask focused **positioning questions** (one decision at a time per `Runtime-aware questions`) along separated axes — target audience & chosen competitor pain points, **delivery & tenancy model** (self-hosted vs. managed SaaS vs. hybrid), **deployment & scaling topology** (modular monolith vs. API + workers vs. microservices/edge), extensibility/isolation boundary, and **operational & complexity budget**. Flag incompatible expectations immediately (e.g., microservices topology vs. zero-DevOps shared hosting) and propose pragmatic compromises.
+5. **Propose Bounded Contexts & Glossary:** Derive contexts from the **confirmed positioning, paradigm, system decisions, and verified codebase** (never copying speculative `ARCHITECTURE.md` folders blindly), explain domain terms simply without jargon, and confirm boundaries + glossary with the user one decision at a time. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture` after `/aif-spec`.
+6. **Cross-Cutting NFRs:** Walk through auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, observability, and confirm concrete rules.
+7. Write `<paths.specs>/00-overview.md` (with `<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts, market landscape & system decision matrix, benchmark/positioning summary, `SPEC-NFR-*` IDs, glossary, context map, scope register).
+8. Offer to immediately specify the first context via Mode 2 (`context <slug>`) or stop so user can review `00-overview.md` (and update `/aif-architecture` if misaligned).
 
 ### Mode 2: 3-Layer Context Specification (`context <slug>`)
 Read in full before starting:
