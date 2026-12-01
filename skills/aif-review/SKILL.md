@@ -189,7 +189,7 @@ This section is the single owner of `aif-gate-result` computation:
 - `"blocking": true|false` — `true` only when `"status"` is `fail`.
 - `"blockers"` — established merge-blocking findings only: every "Critical Issues" item that carries no confidence marker (after a successful validation pass that is every item), every blocking context-gate finding, plus the `review-validation-failed` entry when validation failed — nothing else.
 - `"affected_files"` — reviewed or implicated paths.
-- `"suggested_next.command"` follows `"status"`: `fail` → `/aif-fix` by default, but if every blocker came from a single context gate point at that gate's command instead (rules gate → `/aif-rules`, architecture gate → `/aif-architecture`, roadmap gate → `/aif-roadmap`); `warn`/`pass` → `/aif-commit`. When the `review-validation-failed` blocker is present the command is `null` regardless of the other blockers — a fix pass on an incomplete blocker list would consume a report the review never finished. `null` keeps its original meaning — no allowlisted command fits — and is not used to encode an unresolved finding.
+- `"suggested_next.command"` follows `"status"`: `fail` → `/aif-fix` by default, but if every blocker came from a single context gate point at that gate's command instead (rules gate → `/aif-rules`, architecture gate → `/aif-architecture`, roadmap gate → `/aif-roadmap`, specs gate requiring `/aif-spec` → `null` with `/aif-spec` named in `suggested_next.reason`); `warn`/`pass` → `/aif-commit`. When the `review-validation-failed` blocker is present the command is `null` regardless of the other blockers — a fix pass on an incomplete blocker list would consume a report the review never finished. `null` keeps its original meaning — no allowlisted command fits — and is not used to encode an unresolved finding.
 
 ### Resolving markers before the gate
 
@@ -247,7 +247,7 @@ Every item in the review output belongs to exactly one class. The class decides 
 | Class | Rendered in | Validated by `+check` |
 |---|---|---|
 | **actionable code finding** — a claim about the reviewed change: defect, risk, or improvement, normally anchored to `file:line` | Critical Issues or Suggestions | yes |
-| **context-gate finding** — architecture / roadmap / rules drift | Context Gates | no |
+| **context-gate finding** — architecture / specs / roadmap / rules drift | Context Gates | no |
 | **commit-structure finding** — commit-message accuracy or atomicity (commits mode) | inline in the review | no |
 | **non-actionable observation** — acknowledgement of a good pattern | Positive Notes | no |
 | **genuinely open clarification** — carries no claim of its own | Questions | no |

@@ -9,6 +9,8 @@ Adapt human-readable headings, table captions, and prose to `language.artifacts`
 - Status tags (`[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`)
 - EARS keywords (`THE SYSTEM SHALL`, `WHEN`, `IF`, `THEN`, `WHILE`, `WHERE`) and `Given` / `When` / `Then`
 
+> **Artifact graph (`ai-factory audit-artifacts`):** Spec files carry `type: spec` frontmatter (`id`, `depends_on`, `affects`). Once context files `<NN>-<slug>.md` with `id: spec-<slug>` exist, list them in `00-overview.md`'s `affects:` field (as synced by `/aif-spec context`) so `00-overview.md` has explicit outgoing links; leave `affects: []` for plan/doc targets unless those artifacts also carry frontmatter `id:` values (standard plan templates omit YAML frontmatter by default, and unknown target IDs fail `audit-artifacts`). If you run `audit-artifacts --strict`, add `implements:` / `documents:` frontmatter on linked plans or docs to clear unreferenced-spec warnings.
+
 ---
 
 ## 1. Template: `<paths.specs>/00-overview.md`
@@ -100,6 +102,7 @@ updated: YYYY-MM-DD
 depends_on: [spec-overview]
 affects: []
 ---
+<!-- aif:spec-mode:modular -->
 
 # Context Specification: [Context Name] (`<CTX>`)
 

@@ -182,6 +182,9 @@ try {
     'claude plan-coordinator must propagate spec-gap blocker');
   assert.ok(read('subagents/antigravity/agents/plan-coordinator.md').includes('spec-gap'),
     'antigravity plan-coordinator must propagate spec-gap blocker');
+  assert.ok(read('subagents/codex/agents/plan-coordinator.toml').includes('spec-gap')
+    && read('subagents/codex/agents/plan-coordinator.toml').includes('spec-missing'),
+    'codex plan-coordinator must propagate spec-gap and spec-missing blockers');
 
   // 6. audit-artifacts compatibility on spec -> plan -> qa fixture
   const auditDir = path.join(TEMP_DIR, 'audit-fixture');
@@ -190,7 +193,7 @@ try {
   fs.writeFileSync(path.join(auditDir, '.ai-factory/specs/00-overview.md'), `---
 id: spec-overview
 type: spec
-status: approved
+status: accepted
 owners: [product, tech-lead]
 affects: [plan-feature-auth]
 ---
@@ -200,7 +203,7 @@ affects: [plan-feature-auth]
   fs.writeFileSync(path.join(auditDir, '.ai-factory/specs/01-auth.md'), `---
 id: spec-ctx-auth
 type: spec
-status: approved
+status: accepted
 owners: [product]
 depends_on: [spec-overview]
 affects: [plan-feature-auth]

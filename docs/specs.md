@@ -28,7 +28,7 @@
 
 AI Factory 2.x previously documented `paths.specs` as an unused placeholder for archived plans. Before writing to `paths.specs`, `/aif-spec` inspects existing files:
 - Files bearing `<!-- aif:spec-mode:modular -->` (and `type: spec` frontmatter) are recognized as Domain-Driven Specification artifacts.
-- Unmarked markdown files (such as legacy archived plans) trigger a stop and ask the user whether to relocate, preserve, or overwrite them — `/aif-spec` never overwrites unrecognized files silently.
+- Unmarked markdown files (such as legacy archived plans) trigger a stop and ask the user whether to preserve them untouched alongside, relocate/archive them first, or configure a different `paths.specs` directory — `/aif-spec` never overwrites or deletes unrecognized files.
 
 ## Pre-Spec Discovery & Three-Layer Methodology
 

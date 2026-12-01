@@ -129,7 +129,7 @@ If config.yaml doesn't exist, use defaults:
 - `artifact_language`: `en`
 - `technical_terms_policy`: `keep`
 - Git: `enabled: true`, `base_branch: main`, `create_branches: true`, `branch_prefix: feature/`
-- Workflow: `plan_id_format: slug`, `plan_structure: classic`
+- Workflow: `plan_id_format: slug`, `plan_structure: classic`, `spec_policy: optional`
 
 Resolved language values:
 - `ui_language = language.ui || "en"`
@@ -143,7 +143,7 @@ All AskUserQuestion prompts, progress updates, summaries, and next-step guidance
 Generated plan artifacts under `paths.plan` or `paths.plans` MUST be written in `artifact_language`.
 For ultra this applies to `index.md` and every linked phase file.
 
-Templates and examples define structure, not fixed English output. If `artifact_language` is not `en`, translate human-readable headings, labels, task prose, roadmap rationale, research summaries, settings explanations, and dependency notes before saving. Preserve markdown structure, checkbox syntax, task IDs, branch names, commit messages, commands, file paths, config keys, package names, API names, `WARN`/`INFO` labels, raw errors, and the exact ultra marker `<!-- aif:plan-mode:ultra -->` unchanged. Keep `## Research Context`, `Source:`, `Active Summary`, `Updated:`, and `SHA256:` exact because downstream research drift checks parse them as compatibility tokens. Keep `## Spec Context` and `## Requirements Reconciliation` exact because downstream workflow checks parse them as compatibility tokens. Keep the plan-control tokens `## Settings`, `Commit strategy:`, `Development methodology:`, and `TDD granularity:` exact and untranslated; their values must use the canonical identifiers shown in the template. Apply `technical_terms_policy` to other human-readable terminology.
+Templates and examples define structure, not fixed English output. If `artifact_language` is not `en`, translate human-readable headings, labels, task prose, roadmap rationale, research summaries, settings explanations, and dependency notes before saving. Preserve markdown structure, checkbox syntax, task IDs, branch names, commit messages, commands, file paths, config keys, package names, API names, `WARN`/`INFO` labels, raw errors, and the exact ultra marker `<!-- aif:plan-mode:ultra -->` unchanged. Keep `## Research Context`, `Source:`, `Active Summary`, `Updated:`, and `SHA256:` exact because downstream research drift checks parse them as compatibility tokens. Keep `## Spec Context` (including `Specs:`, `Version:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Excluded (Out of Scope):`, and `SHA256:`) and `## Requirements Reconciliation` exact because downstream workflow checks parse them as compatibility tokens. Keep the plan-control tokens `## Settings`, `Commit strategy:`, `Development methodology:`, and `TDD granularity:` exact and untranslated; their values must use the canonical identifiers shown in the template. Apply `technical_terms_policy` to other human-readable terminology.
 
 Exception: the section heading and body of `## Original Request` are fixed raw-source structure and must not be translated, summarized, normalized, or rewritten.
 
@@ -794,7 +794,7 @@ implementation:
 
 #### Spec Gap & No-Silent-Assumptions Gate
 
-When `paths.specs` contains active specs (or `workflow.spec_policy: required`):
+When `paths.specs` contains active specs (or `workflow.spec_policy: required` for `full` or `ultra`):
 1. **No undeclared product decisions:** Never silently invent or assume behavior that changes the data model, entity state machine, deletion/archiving/snapshot policy, concurrency/idempotency strategy, auth/ownership rules, pagination/limits, or `[Out of Scope]` boundaries.
 2. **Detect spec gaps or ambiguities early:** If a required behavioral rule, NFR bound, or edge-case transition is missing from the relevant spec context:
    - manual mode → ask a focused clarification question or recommend updating the spec via `/aif-spec update` and STOP before finalizing the plan;
@@ -1097,6 +1097,11 @@ If the resolved roadmap artifact exists:
 
 - If the user linked milestones, write `## Roadmap Linkage` with the first as `Milestone: "..."`, each remaining name/ID on a separate quoted `Also completes: "..."` line, and `Rationale: ...`. Preserve the complete selected group in fast/full files and ultra `index.md`; omit `Also completes:` for a single milestone. Verify every selected milestone is present before presenting the saved plan.
 - If the user skipped linkage, write `## Roadmap Linkage` with `Milestone: "none"` and `Rationale: "Skipped by user"`
+
+If active files in `paths.specs` govern or constrain this plan:
+
+- Include `## Spec Context` using the canonical structure from `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` (`Specs:` with each selected file's path, `Version`, and `SHA256` from `shasum -a 256` / `sha256sum`, `In-Scope Requirements:`, `Extension Points Reserved:`, and `Excluded (Out of Scope):`) without duplicating full spec prose.
+- Keep the `## Spec Context` heading and field keys exact (`Specs:`, `Version:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Excluded (Out of Scope):`, `SHA256:`) so downstream drift checks parse them reliably.
 
 If research content influenced this plan:
 

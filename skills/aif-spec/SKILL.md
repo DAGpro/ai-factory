@@ -53,10 +53,10 @@ Create, maintain, and audit the long-lived product specification under configure
   - `language.technical_terms` (`keep` | `translate` | `mixed`, default `keep`)
 
 **Preserve machine-readable tokens across all artifact languages:**
-- `<!-- aif:spec-mode:modular -->` marker in `00-overview.md`
+- `<!-- aif:spec-mode:modular -->` marker in `00-overview.md` and `<NN>-<context>.md`
 - YAML frontmatter keys/enums for `ai-factory audit-artifacts`: `id`, `type: spec`, `status` (`draft`, `accepted`, `superseded`), `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`
-- Requirement/AC IDs (`SPEC-<CTX>-REQ-NNN`, `SPEC-<CTX>-NFR-NNN`, `SPEC-<CTX>-INV-NNN`, `SPEC-<CTX>-AC-NNN`)
-- Scope status tags: `[MVP]`, `[Backlog + extension point]` (or localized `[Backlog + точка расширения]` paired with stable contract ID), `[Backlog]`, `[Out of Scope]`
+- Requirement/AC IDs (`SPEC-<CTX>-REQ-NNN`, `SPEC-<CTX>-NFR-NNN`, `SPEC-<CTX>-INV-NNN`, `SPEC-<CTX>-EXT-NNN`, `SPEC-<CTX>-AC-NNN`, `SPEC-NFR-*`)
+- Scope status tags: `[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`
 - EARS keywords (`THE SYSTEM SHALL`, `WHEN`, `IF`, `THEN`, `WHILE`, `WHERE`) and `Given` / `When` / `Then` labels (keep uppercase/canonical tokens intact; write domain clauses in `artifact_language`)
 
 **Read context artifacts (read-only) if present:**
@@ -75,7 +75,7 @@ Create, maintain, and audit the long-lived product specification under configure
 Historical AI Factory versions documented `paths.specs` as a legacy directory for archived plans (now owned by `paths.archive`). Before creating or modifying files in `paths.specs`:
 
 1. `Glob` all `*.md` files inside `paths.specs`.
-2. If files exist that lack BOTH `<!-- aif:spec-mode:modular -->` and `type: spec` frontmatter (e.g., legacy implementation plans or notes):
+2. If files exist that have neither `<!-- aif:spec-mode:modular -->` nor `type: spec` frontmatter (e.g., legacy implementation plans or notes):
    - Do **NOT** overwrite, delete, or automatically move those legacy files.
    - Report the exact paths found and ask the user whether to:
      1. Keep them untouched and write new spec files alongside (only if filenames do not collide with `00-overview.md` or `<NN>-<context>.md`),

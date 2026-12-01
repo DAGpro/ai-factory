@@ -72,6 +72,7 @@ If config.yaml doesn't exist, use defaults:
 - patches/: `.ai-factory/patches/`
 - DESCRIPTION.md: `.ai-factory/DESCRIPTION.md`
 - architecture: `.ai-factory/ARCHITECTURE.md`
+- specs: `.ai-factory/specs/`
 - roadmap: `.ai-factory/ROADMAP.md`
 - rules file: `.ai-factory/RULES.md`
 - rules directory: `.ai-factory/rules/`
@@ -93,7 +94,7 @@ Any generated or updated plan artifact content under `paths.plan`, `paths.plans`
 
 Exception: an existing `## Original Request` section is raw source input, not generated artifact prose. Preserve its heading and body exactly as read from the plan file on every edit or regeneration, even when `artifact_language` differs. Do not translate, summarize, normalize, trim, or rewrite it.
 
-Templates and examples define structure, not fixed English output. If `artifact_language` is not `en`, translate human-readable headings, labels, task prose, roadmap rationale, research summaries, improvement notes, and dependency notes before saving. Preserve markdown structure, checkbox syntax, task IDs, numeric prefixes, branch names, commit messages, commands, file paths, config keys, package names, API names, `WARN`/`INFO` labels, and raw errors unchanged. Keep `## Research Context`, `Source:`, `Active Summary`, `Updated:`, and `SHA256:` exact because downstream research drift checks parse them as compatibility tokens. Keep `## Spec Context` and `## Requirements Reconciliation` exact because downstream workflow checks parse them as compatibility tokens. Apply `technical_terms_policy` to other human-readable terminology.
+Templates and examples define structure, not fixed English output. If `artifact_language` is not `en`, translate human-readable headings, labels, task prose, roadmap rationale, research summaries, improvement notes, and dependency notes before saving. Preserve markdown structure, checkbox syntax, task IDs, numeric prefixes, branch names, commit messages, commands, file paths, config keys, package names, API names, `WARN`/`INFO` labels, and raw errors unchanged. Keep `## Research Context`, `Source:`, `Active Summary`, `Updated:`, and `SHA256:` exact because downstream research drift checks parse them as compatibility tokens. Keep `## Spec Context` (including `Specs:`, `Version:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Excluded (Out of Scope):`, and `SHA256:`) and `## Requirements Reconciliation` exact because downstream workflow checks parse them as compatibility tokens. Apply `technical_terms_policy` to other human-readable terminology.
 
 **First parse arguments:**
 
@@ -324,6 +325,7 @@ Compare the plan against what you found. Use `## Original Request` as the origin
 **4.1: Missing tasks**
 - Tasks that should exist but don't (e.g., migration, config update, index creation)
 - Tasks for edge cases not covered
+- Missing tasks for `[MVP]` or `[Backlog + extension point]` `SPEC-*` requirements, state-machine forbidden transitions, pagination/limits, deletion/archiving, or concurrency safeguards defined in `paths.specs` that the plan omitted
 
 **4.2: Task quality issues**
 - Descriptions too vague (no file paths, no specific implementation details)
@@ -352,7 +354,7 @@ Compare the plan against what you found. Use `## Original Request` as the origin
 - Split/merge findings go into the "📝 Task Improvements" report section (`improvements` group, alongside 4.2) — they restructure existing tasks rather than add or remove them.
 
 **4.6: Out-of-scope tasks**
-- Tasks already in the plan that look useful in themselves but are unrelated to the feature this plan is about (gold-plating)
+- Tasks already in the plan that look useful in themselves but are unrelated to the feature this plan is about (gold-plating), plus any task implementing an `[Out of Scope]` or unscheduled `[Backlog]` capability from `paths.specs`
 - On approval these are removed from the active plan — the same drop action as `removals` (see Step 6.4). The difference is the report only: an out-of-scope task goes to its own "💡 Out of scope" section instead of being lumped into "🗑️ Removals", so the user sees a useful-but-unrelated idea before it is dropped and can choose to capture it elsewhere. The skill itself does not persist out-of-scope items anywhere.
 
 **4.7: User-prompted improvements (if $ARGUMENTS provided)**
@@ -516,6 +518,7 @@ changes must be identified separately from editorial rewrites.
 - Preserve all selected `Milestone:` and `Also completes:` entries in `## Roadmap Linkage` (including clear localized equivalents) on edits/regeneration unless the user explicitly changes the linked scope.
 - Preserve existing `## Original Request` exactly, including heading, body text, whitespace, and line breaks. Do not translate, summarize, normalize, trim, or rewrite it; this section is raw source input and is exempt from `artifact_language` rewriting.
 - Preserve existing `## Research Context` and its `Source:` / revision marker exactly on any rewrite, unless the user explicitly asks to rebase the plan to current research
+- Preserve existing `## Spec Context` and its pinned `SHA256` values unless the user explicitly requests a spec rebase (`WARN [spec-drift]` if drifted)
 - Preserve or update `## Requirements Reconciliation` from the plan's committed
   evidence; keep the exact heading, declared authority, citations, applicable
   combination table, and verification scenarios synchronized with the refined
@@ -574,10 +577,7 @@ Suggest the user to free up context space if needed: `/clear` (full reset) or `/
 
 - Primary ownership: the plan artifact being refined (resolved branch-plan path, named full-plan path, resolved fast plan path, or resolved fix plan path when explicitly targeted).
 - Config use: resolve full-plan directory via `paths.plans`, fast/fix plans via `paths.plan` and `paths.fix_plan`, git behavior via `git.enabled` and `git.create_branches`, optional legacy/bundled research context from `paths.research` and its derived sibling `research/` directory, and patch fallback via `paths.patches`.
-- **4.1: Missing tasks** — also flag missing tasks for `[MVP]` or `[Backlog + extension point]` `SPEC-*` requirements, state-machine forbidden transitions, pagination/limits, deletion/archiving, or concurrency safeguards defined in `paths.specs` that the plan omitted.
-- **4.6: Out-of-scope tasks** — also route any task implementing a `[Out of Scope]` or unscheduled `[Backlog]` capability from `paths.specs` into `out_of_scope`.
-- **6.5:** Preserve existing `## Spec Context` and its pinned `SHA256` values unless the user explicitly requests a spec rebase (`WARN [spec-drift]` if drifted).
-- **Ownership:** Read-only context: description, architecture, roadmap, specs (`paths.specs`), rules, and research artifacts except where the active plan file itself is being updated.
+- Read-only context: description, architecture, roadmap, specs (`paths.specs`), rules, and research artifacts except where the active plan file itself is being updated.
 
 ## Important Rules
 

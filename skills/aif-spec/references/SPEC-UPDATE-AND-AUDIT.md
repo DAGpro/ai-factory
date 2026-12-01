@@ -23,7 +23,7 @@ Specification changes mid-project must never silently invalidate active work. Fo
      - Active plans whose `## Spec Context` SHA256 will drift (`WARN [spec-drift]`) and `ROADMAP.md` milestones affected.
    - Ask for explicit confirmation before writing. In `HANDOFF_MODE=1` or non-interactive runs, do **NOT** execute spec mutations — return the proposed impact as a blocker for human/spec-team decision.
 4. **Apply Update Atomically:**
-   - Update target `<NN>-<context>.md` and `00-overview.md` (Glossary, Domino table, Scope Register, `version` bump, `updated` date, `Spec Changelog`).
+   - Update target `<NN>-<context>.md` and `00-overview.md` (Glossary, Domino table, Scope Register, `affects` links when contexts are added or superseded, `version` bump, `updated` date, `Spec Changelog`).
    - Do **NOT** edit `paths.plan`, `paths.plans/*`, or `paths.roadmap` from `/aif-spec`. Output the exact follow-up commands (`/aif-improve` / `/aif-plan` rebase, `/aif-roadmap`) for the user.
 
 ## 2. Read-Only Spec Audit (`check`)

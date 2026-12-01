@@ -74,13 +74,9 @@ Resolve reference paths beside this installed entrypoint, including flat workflo
 3. Default → `normal`
 
 If config.yaml doesn't exist, use defaults:
-- Paths: `.ai-factory/` for all artifacts
-- research: `.ai-factory/RESEARCH.md`
-- verify_mode: `normal`
-- `workflow.spec_policy`: `optional`
-- Rules: RULES.md only
-- `ui_language`: `en`
-- `workflow.plan_id_format`: `slug`
+- Paths: `.ai-factory/` for all artifacts (research: `.ai-factory/RESEARCH.md`)
+- Workflow defaults: `verify_mode: normal`, `workflow.spec_policy: optional`, `workflow.plan_id_format: slug`
+- Rules: RULES.md only; `ui_language`: `en`
 
 Resolved language value:
 - `ui_language = language.ui || "en"`
@@ -233,7 +229,7 @@ When invoked with `--strict`:
 - **Rules gate must pass** — fail on clear rule violations
 - **Roadmap gate must pass** — fail on clear roadmap mismatch
 - **Requirements & spec consistency gate must pass** — fail on clear requirement/spec
-  conflicts, `[Out of Scope]` leakage, unresolved source ambiguity, or missing evidence for material
+  conflicts, `[Out of Scope]` leakage, unresolved source ambiguity, missing `paths.specs` under `workflow.spec_policy: required`, or missing evidence for material
   supported combinations and `SPEC-*` ACs
 - Missing milestone linkage for `feat`/`fix`/`perf` is a warning even in strict mode
 - Do not fail strict verification solely because milestone linkage is missing
