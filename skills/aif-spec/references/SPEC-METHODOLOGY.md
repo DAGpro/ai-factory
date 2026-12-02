@@ -72,7 +72,7 @@ Enumerate secondary, growth, or edge capabilities for the context and classify *
 
 | Status Tag | Meaning | Planning / Implementation Rule |
 |---|---|---|
-| `[MVP]` | Required in initial release | Must have EARS requirements, ACs, and be scheduled in `ROADMAP.md` / `/aif-plan`. |
+| `[MVP]` | Required in initial release | Must have EARS requirements, ACs, and be scheduled in `00-sequence.md` for `/aif-roadmap-next` / `/aif-plan`. |
 | `[Backlog + extension point]` | Deferred feature, but MVP must reserve a clean seam | **Must** specify the exact MVP extension contract (e.g., interface/port name, domain event, nullable DB column, reserved enum value, config hook) so future work does not require breaking rewrites. |
 | `[Backlog]` | Deferred feature with no MVP work | Explicitly excluded from MVP tasks; no stubs or speculative abstractions allowed in MVP code. |
 | `[Out of Scope]` | Explicitly forbidden/excluded from the project boundaries | Downstream `/aif-plan`, `/aif-implement`, `/aif-verify`, and `/aif-review` MUST reject attempts to implement it as scope creep. |

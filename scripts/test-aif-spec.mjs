@@ -56,6 +56,12 @@ try {
   assert.ok(specTemplates.includes('Market Landscape & Competitor Pain-Point Matrix')
     && specTemplates.includes('System Requirements & Solution Options Matrix'),
     'SPEC-TEMPLATES.md must include market pain-point and system solution options matrices in 00-overview.md');
+  assert.ok(specTemplates.includes('00-sequence.md')
+    && specTemplates.includes('## Delivery Stages')
+    && specTemplates.includes('id: spec-sequence'),
+    'SPEC-TEMPLATES.md must define 00-sequence.md delivery stages template');
+  assert.ok(specEntrypoint.includes('00-sequence.md'),
+    'aif-spec must generate and maintain 00-sequence.md');
 
   const refOwners = new Map();
   for (const dir of fs.readdirSync(path.join(ROOT_DIR, 'skills'))) {
@@ -117,22 +123,33 @@ try {
   assert.ok(planSkill.includes('ERROR [spec-gap]'), 'aif-plan must enforce No-Silent-Assumptions Gate');
   assert.ok(planSkill.includes('blocked_external'), 'aif-plan must return blocked_external in HANDOFF_MODE=1 on spec gap');
   assert.ok(planSkill.includes('## Spec Context'), 'aif-plan must emit ## Spec Context');
+  assert.ok(planSkill.includes('00-sequence.md'), 'aif-plan must resolve 00-sequence.md as direction source when present');
 
   const improveSkill = read('skills/aif-improve/SKILL.md');
   assert.ok(improveSkill.includes('## Spec Context'), 'aif-improve must preserve ## Spec Context');
   assert.ok(improveSkill.includes('WARN [spec-drift]'), 'aif-improve must detect spec drift');
 
   const implementDiscovery = read('skills/aif-implement/references/IMPLEMENT-DISCOVERY.md');
+  const implementCompletion = read('skills/aif-implement/references/IMPLEMENT-COMPLETION.md');
   const implementTask = read('skills/aif-implement/references/IMPLEMENT-TASK.md');
-  assert.ok(implementDiscovery.includes('WARN [spec-drift]'), 'aif-implement must check spec drift');
+  assert.ok(implementDiscovery.includes('WARN [spec-drift]') && implementDiscovery.includes('00-sequence.md'),
+    'aif-implement must check spec drift excluding 00-sequence.md');
+  assert.ok(implementCompletion.includes('00-sequence.md') && implementCompletion.includes('## Delivery Stages'),
+    'aif-implement must mark completed stages in 00-sequence.md');
   assert.ok(implementTask.includes('ERROR [spec-gap]') && implementTask.includes('blocked_external'),
     'aif-implement must halt with blocked_external on spec-gap');
 
   const verifyOwnership = read('skills/aif-verify/references/CONTEXT-GATES-AND-OWNERSHIP.md');
   const verifyConsistency = read('skills/aif-verify/references/VERIFY-CONSISTENCY.md');
   assert.ok(verifyOwnership.includes('| `aif-spec`'), 'aif-verify ownership table must include aif-spec');
-  assert.ok(verifyOwnership.includes('Spec Gate'), 'aif-verify context gates must define Spec Gate');
-  assert.ok(verifyConsistency.includes('[Out of Scope]'), 'aif-verify consistency must check [Out of Scope] leakage');
+  assert.ok(verifyOwnership.includes('Spec Gate') && verifyOwnership.includes('00-sequence.md'),
+    'aif-verify context gates must define Spec Gate and 00-sequence.md precedence');
+  assert.ok(verifyConsistency.includes('[Out of Scope]') && verifyConsistency.includes('00-sequence.md'),
+    'aif-verify consistency must check [Out of Scope] leakage and 00-sequence.md');
+  assert.ok(read('skills/aif-roadmap-next/SKILL.md').includes('00-sequence.md'),
+    'aif-roadmap-next must read 00-sequence.md directly when specs exist');
+  assert.ok(read('skills/aif-roadmap/SKILL.md').includes('00-sequence.md'),
+    'aif-roadmap must avoid forcing duplicate ROADMAP.md when 00-sequence.md exists');
   assert.ok(verifyOwnership.includes('suggested_next.command: null') && verifyConsistency.includes('suggested_next.command: null'),
     'aif-verify must preserve suggested_next.command allowlist via null when routing to /aif-spec');
 
@@ -200,6 +217,16 @@ affects: [plan-feature-auth]
 <!-- aif:spec-mode:modular -->
 # Product Specification Overview
 `);
+  fs.writeFileSync(path.join(auditDir, '.ai-factory/specs/00-sequence.md'), `---
+id: spec-sequence
+type: roadmap
+status: accepted
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+# Spec Delivery Sequence
+`);
   fs.writeFileSync(path.join(auditDir, '.ai-factory/specs/01-auth.md'), `---
 id: spec-ctx-auth
 type: spec
@@ -228,7 +255,7 @@ implements: [spec-overview, spec-ctx-auth]
   });
   const parsed = JSON.parse(auditOut);
   assert.equal(parsed.status, 'pass', `audit-artifacts must pass on linked spec+plan fixture: ${auditOut}`);
-  assert.equal(parsed.artifacts, 3, 'audit-artifacts must index 2 spec files + 1 plan file');
+  assert.equal(parsed.artifacts, 4, 'audit-artifacts must index 2 spec files + 00-sequence + 1 plan file');
 
   console.log('aif-spec lifecycle, rendering, traceability, and audit-artifacts regressions passed.');
 } finally {

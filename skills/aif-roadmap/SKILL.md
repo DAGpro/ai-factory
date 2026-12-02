@@ -55,11 +55,13 @@ If config.yaml doesn't exist, use defaults:
 - Chosen architecture pattern and folder structure
 - Module boundaries and communication patterns
 
-**Read the resolved specs directory** if it exists (`paths.specs`, default: `.ai-factory/specs/`, specifically `00-overview.md` and context files marked with `<!-- aif:spec-mode:modular -->` or `type: spec`) in read-only mode:
-- Align milestones with `[MVP]` capabilities and `[Backlog + extension point]` seams from the Master Scope Register instead of inventing ad-hoc scope.
-- Respect `[Out of Scope]` exclusions; do not schedule excluded items as milestones.
-- Respect cross-context dependencies and domino contracts when ordering milestones.
-- When the spec identifies contexts introducing user input, UI forms, file uploads, or auth, note an early `/aif-security-checklist` gate on those first delivery milestones rather than deferring security to the end.
+**Read the resolved specs directory** if it exists (`paths.specs`, default: `.ai-factory/specs/`, specifically `00-overview.md`, `00-sequence.md`, and context files marked with `<!-- aif:spec-mode:modular -->` or `type: spec`) in read-only mode:
+- When `paths.specs` contains `00-overview.md` and `00-sequence.md`: delivery stages and completion tracking already live in `<paths.specs>/00-sequence.md` (and are consumed directly by `/aif-roadmap-next`, `/aif-plan`, `/aif-implement`, and `/aif-verify`). Do **not** create a duplicate `ROADMAP.md` unless the user explicitly asks to maintain a standalone `ROADMAP.md` (e.g., if `paths.roadmap` already exists on a hybrid/legacy project). Inform the user that `/aif-spec` / `/aif-roadmap-next` drive execution directly from `00-sequence.md`, and only proceed with `ROADMAP.md` if explicitly confirmed.
+- If `paths.specs` exists without `00-sequence.md` (legacy spec) or the user explicitly chooses to maintain a standalone `ROADMAP.md`:
+  - Align milestones with `[MVP]` capabilities and `[Backlog + extension point]` seams from the Master Scope Register instead of inventing ad-hoc scope.
+  - Respect `[Out of Scope]` exclusions; do not schedule excluded items as milestones.
+  - Respect cross-context dependencies and domino contracts when ordering milestones.
+  - When the spec identifies contexts introducing user input, UI forms, file uploads, or auth, note an early `/aif-security-checklist` gate on those first delivery milestones rather than deferring security to the end.
 
 **Optionally read one relevant research source:** the configured `paths.research`
 file or a clearly topic-matching active direct child bundle. Recognize one as

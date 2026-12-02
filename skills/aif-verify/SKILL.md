@@ -119,7 +119,7 @@ Before selecting a plan or standalone verification target, read [plan discovery]
   1. **RULES.md** — axioms (universal project rules)
   2. **rules/base.md** — project-specific base conventions
   3. **rules.<area>** — area-specific rule entries resolved from config (for example `rules.api`, `rules.frontend`)
-- Read `.ai-factory/ROADMAP.md` (use path from config) for milestone alignment checks (if present)
+- Read `.ai-factory/ROADMAP.md` (or `<paths.specs>/00-sequence.md` when specs exist) for stage/milestone alignment checks
 - If the plan entrypoint contains `## Original Request`, treat it as useful original scope context. Use it to understand the user's starting intent, while the task list, committed `## Research Context`, and ultra phase specifications remain the executable verification inputs.
 - If the plan entrypoint contains `## Research Context`, treat its embedded copy as the committed requirements snapshot. Parse the first `Source:` / `Reference:` line with canonical `^(?:Source|Reference):\s+\x60([^\x60]+)\x60\s+\(` syntax; for older bare-path lines, fall back to `^(?:Source|Reference):\s+(.+?)\s+\(`. Fall back to configured `paths.research` only when neither form identifies a usable path.
 - If the parsed source is inside `research_bundles_dir`, require its sibling `INDEX.md` to contain `<!-- aif:research-mode:ultra -->` exactly once and link that `RESEARCH.md` from `## Artifact Index`; otherwise emit `WARN [research-drift]`. Sibling C4/ADR/dependency files remain rationale only.

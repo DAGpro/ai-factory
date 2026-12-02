@@ -87,8 +87,8 @@ Read every resolved file that exists, in this order:
 
 1. DESCRIPTION
 2. ARCHITECTURE
-3. SPECS (`paths.specs/00-overview.md` only when marked with `<!-- aif:spec-mode:modular -->` or `type: spec`; inventory `<NN>-*.md` context filenames without preloading every context file body until a concrete task needs it)
-4. ROADMAP
+3. SPECS (`paths.specs/00-overview.md` and `paths.specs/00-sequence.md` when marked with `<!-- aif:spec-mode:modular -->` or `type: spec`; inventory `<NN>-*.md` context filenames without preloading every context file body until a concrete task needs it)
+4. ROADMAP (when `paths.specs/00-sequence.md` is absent, or if `ROADMAP.md` exists alongside specs)
 5. RESEARCH
 6. RULES: load from broadest to most specific: the top-level rules file,
    `rules.base`, then every named `rules.<area>` entry. Later, more specific
@@ -140,7 +140,7 @@ Return a concise summary with these sections:
   `warmup.paths`
 - **Project** — purpose, stack, and current state
 - **Architecture** — important boundaries and entry points
-- **Direction** — active roadmap priorities, spec overview/context map (when `paths.specs` exists), and research conclusions
+- **Direction** — active delivery sequence from `00-sequence.md` / roadmap priorities, spec overview/context map (when `paths.specs` exists), and research conclusions
 - **Rules** — non-negotiable instructions and conventions
 - **Gaps** — missing artifacts, contradictions, or open research questions
 - **Loaded** — exact paths read

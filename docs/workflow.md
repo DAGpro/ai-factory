@@ -250,7 +250,7 @@ Ownership is command-scoped to avoid conflicting writers:
 | `/aif`                                    | `.ai-factory/DESCRIPTION.md`, setup `AGENTS.md`                                               | invokes `/aif-architecture` for architecture file         |
 | `/aif-architecture`                       | `paths.architecture` (default: `.ai-factory/ARCHITECTURE.md`)                                 | may update architecture pointer in DESCRIPTION/AGENTS     |
 | `/aif-roadmap`                            | `paths.roadmap` (default: `.ai-factory/ROADMAP.md`)                                           | `/aif-implement` may mark completed milestones            |
-| `/aif-spec`                               | `paths.specs/*` (default: `.ai-factory/specs/00-overview.md`, `<NN>-<context>.md`)           | Domain-Driven product specs, EARS/GWT rules, NFRs, `[MVP]`/`[Out of Scope]` boundaries; downstream skills treat as read-only |
+| `/aif-spec`                               | `paths.specs/*` (default: `.ai-factory/specs/00-overview.md`, `00-sequence.md`, `<NN>-<context>.md`) | Domain-Driven product specs, EARS/GWT rules, NFRs, `[MVP]`/`[Out of Scope]` boundaries, and ordered delivery sequence (`00-sequence.md`); `/aif-implement` marks completed stages `[x]` in `00-sequence.md` without altering normative spec `SHA256` digests |
 | `/aif-rules`                              | `paths.rules_file` (default: `.ai-factory/RULES.md`), `paths.rules/<area>.md`, `rules.<area>` | top-level axioms plus area-rule files and registration    |
 | `/aif-plan`                               | `paths.plan`, full `paths.plans/<id>.md`, ultra `paths.plans/<id>/`                            | `/aif-improve` refines existing plans/bundles             |
 | `/aif-explore`                            | regular `paths.research`; ultra `<parent>/research/<english-slug>/`                            | ultra always has `INDEX.md` + `RESEARCH.md`; supporting files are conditional |
@@ -325,7 +325,7 @@ Reliability-gate mode for evidence-backed answers. Use it when the task is alrea
 /aif-roadmap check                        # Auto-scan: find completed milestones
 ```
 
-High-level project planning. Creates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`) — a strategic checklist of major milestones (not granular tasks). Use `check` to automatically scan the codebase and mark milestones that appear done. `/aif-implement` also checks the roadmap after completing all tasks.
+High-level project planning for projects without `paths.specs`. Creates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`) — a strategic checklist of major milestones (not granular tasks). When `paths.specs/00-sequence.md` is active, delivery stages live inside the spec bundle directly and do not require a separate `ROADMAP.md`. Use `check` to automatically scan the codebase and mark milestones that appear done. `/aif-implement` also checks the active direction source (`00-sequence.md` or `ROADMAP.md`) after completing all tasks.
 
 ### `/aif-plan [fast|full|ultra] <description>` — plan the work
 

@@ -35,7 +35,7 @@ See [entry points by subsystem](docs/architecture.md#entry-points) for other fil
 | `.ai-factory/config.yaml` | Artifact paths, workflow, Git, language, and registered rules |
 | `paths.description` (default `.ai-factory/DESCRIPTION.md`) | Project description, stack, and requirements |
 | `paths.architecture` (default `.ai-factory/ARCHITECTURE.md`) | Architecture, module boundaries, and dependency rules |
-| `paths.specs` (default `.ai-factory/specs/`) | Modular domain-driven specs (`00-overview.md`, `<NN>-<context>.md`) |
+| `paths.specs` (default `.ai-factory/specs/`) | Modular domain-driven specs (`00-overview.md`, `00-sequence.md`, `<NN>-<context>.md`) |
 | `paths.rules_file`, `rules.base`, `rules.<area>` | Project axioms, base conventions, and area rules |
 | `paths.roadmap`, `paths.research` | Milestones and exploration context |
 | `paths.plan`, `paths.plans`, `paths.fix_plan` | Fast plan, named full/ultra plans, and fix plan |
@@ -49,7 +49,7 @@ Load applicable skill-context layers in global → build → individual order. B
 
 Apply [workflow ownership and context gates](docs/workflow.md#artifact-ownership-and-context-gates) and the [verification matrix](skills/aif-verify/references/CONTEXT-GATES-AND-OWNERSHIP.md). Configured paths relocate artifacts within the same ownership contract.
 
-- `/aif` owns setup and managed context configuration. `/aif-rules` owns project and area rules and their registration. `/aif-spec` owns `paths.specs/*` (`00-overview.md` and `<NN>-<context>.md`); downstream planning, implementation, and verification keep specs read-only. `/aif-architecture` and `/aif-roadmap` own their respective artifacts. Implementation may update description or architecture only for material factual or structural changes, and may mark roadmap work complete only with evidence.
+- `/aif` owns setup and managed context configuration. `/aif-rules` owns project and area rules and their registration. `/aif-spec` owns `paths.specs/*` (`00-overview.md`, `00-sequence.md`, and `<NN>-<context>.md`); downstream planning, implementation, and verification keep normative specs read-only while `/aif-implement` may mark completed delivery stages `[x]` in `00-sequence.md`. `/aif-architecture` and `/aif-roadmap` own their respective artifacts (`00-sequence.md` replaces a separate `ROADMAP.md` when specs are active). Implementation may update description or architecture only for material factual or structural changes, and may mark roadmap/sequence work complete only with evidence.
 - `/aif-explore` owns the selected research file or ultra bundle. `/aif-plan` writes fast/full/ultra plans. `/aif-improve` refines them, and `/aif-implement` tracks execution. `/aif-fix` owns the fix plan and learning patches, with context artifacts read-only by default. `/aif-archive` owns archived plans and roadmap snapshots.
 - `/aif-docs` owns README and the configured documentation directory. `/aif-skills-audit` is read-only for installed skills and settings, with a new report only when `--output` is explicit.
 - `/aif-quality-setup` owns selected native quality configuration, dependency and script entries, and hooks. CI, build, rules, and docs changes go through their owners. Preserve existing tools, scripts, and hooks. Source edits require the selected autofix mode and verified staging support.
