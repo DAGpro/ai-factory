@@ -117,11 +117,10 @@ Create, maintain, and validate Domain-Driven Technical Specifications in `paths.
 /aif-spec check          # Validate EARS/GWT format and cross-context consistency
 /aif-spec status         # Read-only coverage summary and active revisions
 ```
-- Decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`), a shared glossary, and an ordered delivery sequence (`00-sequence.md`) so spec-driven projects do not require a separate `ROADMAP.md`
+- Decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`) and a shared domain glossary
 - Runs three-layer analysis per context: presets, core capabilities with cross-context domino effects, and extension classification (`[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`)
 - Captures entity state machines, deletion/snapshot/concurrency policies, cross-cutting NFRs (security, auth, rate limiting, list pagination), EARS behavioral rules (`SPEC-<CTX>-REQ-*`, `SPEC-<CTX>-INV-*`, `SPEC-<CTX>-NFR-*`), and `Given/When/Then` criteria (`SPEC-<CTX>-AC-*`)
-- Tracks completed stages in `00-sequence.md` (marked `[x]` by `/aif-implement` without changing normative spec `SHA256` digests) and reports live `[MVP]` completion in `/aif-spec status`
-- Checks legacy files in `paths.specs` safely before overwriting; see [Domain Specifications](specs.md)
+- Checks legacy files in `paths.specs` safely before overwriting and feeds downstream `/aif-roadmap` and `/aif-plan`; see [Domain Specifications](specs.md)
 
 ### `/aif-explore [regular|ultra] [topic or plan name]`
 Explore ideas, constraints, and trade-offs before planning:
@@ -257,7 +256,7 @@ It does not update checkboxes, sync Handoff, invoke fix, or verify execution. Se
 
 ### `/aif-roadmap-next [fast | full | ultra]`
 
-Recommends the next scope from `<paths.specs>/00-sequence.md` (when specs are active) or `ROADMAP.md`, considering dependencies, active plans
+Recommends the next scope from `ROADMAP.md`, considering dependencies, active plans
 and coarse S/M/L/XL estimates (1/2/3/4+ points). Default capacity is fast=1,
 full=2, ultra=3. It starts with the first ready unclaimed milestone and adds only
 related ready work that fits. Oversized work is proposed alone with split/ultra
@@ -297,8 +296,7 @@ Creates or updates a strategic project roadmap:
 /aif-roadmap                              # Update existing roadmap (interactive)
 /aif-roadmap check                        # Auto-scan codebase, mark done milestones
 ```
-- Strategic checklist for projects without `paths.specs` (when `00-sequence.md` exists in `paths.specs`, `/aif-spec` and `/aif-roadmap-next` drive delivery stages directly without requiring a duplicate `ROADMAP.md`)
-- Reads the resolved description and architecture artifacts for context
+- Reads the resolved description, architecture, and (when present) `paths.specs` artifacts for context (aligning milestones with `[MVP]` capabilities, extension points, cross-context dependencies, and `[Out of Scope]` boundaries)
 - **First run** — explores codebase, asks for major goals, generates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`)
 - **Subsequent runs** — review progress, add milestones, reprioritize, mark completed
 - **`check`** — automated progress scan: analyzes codebase for evidence of completed milestones, reports done/partial/not started, marks completed with confirmation
@@ -605,9 +603,9 @@ Generates architecture guidelines tailored to your project:
   - Any other unresolved material decision returns a `BLOCKED` payload.
 
 **How it works:**
-- Reads the resolved description artifact (and active `paths.specs` specs as read-only supporting context, when present)
-- Recommends architecture pattern based on team size, domain complexity, bounded contexts, and tech stack
-- Reads `.ai-factory/config.yaml` for `paths.description`, `paths.architecture`, `paths.specs`, `language.ui`, and `language.artifacts`
+- Reads the resolved description artifact for project context
+- Recommends architecture pattern based on team size, domain complexity, and tech stack
+- Reads `.ai-factory/config.yaml` for `paths.description`, `paths.architecture`, `language.ui`, and `language.artifacts`
 - Generates the resolved architecture artifact (default: `.ai-factory/ARCHITECTURE.md`) with folder structure, dependency rules, code examples
 - All examples adapted to your project's language and framework
 - Called automatically by `/aif` during setup, but can also be used standalone

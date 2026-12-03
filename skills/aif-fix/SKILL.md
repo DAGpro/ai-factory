@@ -103,7 +103,7 @@ When creating a new FIX_PLAN.md: if there is no existing annotation and no Hando
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
 
-- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.rules`, `paths.specs`, `paths.research`, `paths.fix_plan`, and `paths.patches`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
+- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.rules`, `paths.research`, `paths.fix_plan`, and `paths.patches`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
 - **Language:** `language.ui` for prompts and summaries, `language.artifacts` for `FIX_PLAN.md` and patch artifacts, and `language.technical_terms` for human-readable technical terminology in artifacts
 - **Rules:** `rules.base` plus any named `rules.<area>` entries
 - **Fix defaults:** `workflow.fix_mode` (`ask`, `now`, `plan`; default `ask`) and `workflow.fix_patch` (YAML boolean; default `true`). Invalid values/types emit `WARN [config]` and fall back independently to those defaults; quoted booleans are invalid. Preserve `false`, never resolve the patch policy with `value || true`.
@@ -279,7 +279,7 @@ Read [fix examples](references/FIX-EXAMPLES.md) only when a worked example is ne
 10. **Minimal changes** - Don't refactor unrelated code
 11. **One fix at a time** - Don't scope creep
 12. **Clean up** - Delete only the default fix plan after verified execution; preserve custom/non-default fix plan files
-13. **Ownership boundary** - `/aif-fix` owns `paths.fix_plan` and `paths.patches`; treat `.ai-factory/DESCRIPTION.md`, `paths.specs`, roadmap, rules, and architecture context artifacts as read-only unless the user explicitly requests otherwise
+13. **Ownership boundary** - `/aif-fix` owns `paths.fix_plan` and `paths.patches`; treat `.ai-factory/DESCRIPTION.md`, roadmap, rules, and architecture context artifacts as read-only unless the user explicitly requests otherwise
 14. **Logging scope** - Keep `[FIX]` logging requirements for fixes; context-gate outputs in this command should use `WARN`/`ERROR` and must not change global logging policy in other skills
 
 ## Result format

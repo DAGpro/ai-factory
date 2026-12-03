@@ -202,10 +202,10 @@ Read `.ai-factory/DESCRIPTION.md` (use path from config) if it exists:
 - Non-functional requirements
 
 Read the resolved architecture and roadmap artifacts when present. Also read
-resolved specs (`paths.specs`, when marked `00-overview.md` / `00-sequence.md` / `type: spec` files
-exist) when present (note: `00-sequence.md` is the spec delivery-stage tracker and is not hashed in `## Spec Context`). Read the resolved rules hierarchy in order: `paths.rules_file`, `rules.base`, then named
+resolved specs (`paths.specs`, when `00-overview.md` or `type: spec` files
+exist) when present. Read the resolved rules hierarchy in order: `paths.rules_file`, `rules.base`, then named
 `rules.<area>` entries relevant to the plan. More-specific rules override
-general ones. Treat roadmap/sequence text as scope unless the project explicitly declares
+general ones. Treat roadmap text as scope unless the project explicitly declares
 it authoritative for detailed behavior; treat `paths.specs` as authoritative
 behavioral contracts and `[Out of Scope]` boundaries.
 

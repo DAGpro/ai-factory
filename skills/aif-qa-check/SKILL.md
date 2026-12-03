@@ -70,7 +70,7 @@ If no mode is provided, ask the user which mode to run.
 ### Step 0: Load Config
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
-- **Paths:** `paths.description`, `paths.architecture`, `paths.specs` (default: `.ai-factory/specs/`), `paths.qa` (default: `.ai-factory/qa`)
+- **Paths:** `paths.description`, `paths.architecture`, `paths.qa` (default: `.ai-factory/qa`)
 - **Language:**
   - `language.ui` for AskUserQuestion prompts, progress messages, summaries, and next-step guidance
   - `language.artifacts` for the persisted `qa-check.md` artifact
@@ -115,8 +115,6 @@ Apply `technical_terms_policy` while writing artifacts:
 Read the resolved description path if it exists.
 
 Read the resolved architecture path if it exists.
-
-Read the resolved specs directory (`paths.specs`, read-only) if `test-cases.md` references `Spec ID` (`SPEC-*`) or active specs exist, to validate expected invariants and bounds accurately.
 
 Read `.ai-factory/skill-context/aif-qa-check/SKILL.md` — MANDATORY if the file exists. Treat it as project-level overrides for this skill.
 
@@ -385,7 +383,7 @@ If human-verifiable cases remain blocked after an agent-mode run and the user di
 - Primary ownership: `<paths.qa>/<branch-slug>/qa-check.md`, canonical `<paths.qa>/<branch-slug>/browser-replay/TC-NNN.js`, preserved `<paths.qa>/<branch-slug>/browser-replay/history/*.js`, `<paths.qa>/agent-context.md`, and `<paths.qa>/agent-history.md`.
 - Read policy: may read `<paths.qa>/<branch-slug>/change-summary.md`, `test-plan.md`, `test-cases.md`, `<paths.qa>/agent-context.md`, and `<paths.qa>/agent-history.md` as QA context.
 - Write policy: persistent writes are limited to `qa-check.md`, branch-specific `browser-replay/TC-NNN.js` and `browser-replay/history/*.js`, `agent-context.md`, and `agent-history.md`; do not rewrite `test-cases.md`, `test-plan.md`, `change-summary.md`, or `config.yaml`.
-- Config policy: config-aware, read-only. Reads `paths.description`, `paths.architecture`, `paths.specs`, `paths.qa`, `language.ui`, `language.artifacts`, `language.technical_terms`, and `git.enabled`; never writes `config.yaml` or `paths.specs`.
+- Config policy: config-aware, read-only. Reads `paths.description`, `paths.architecture`, `paths.qa`, `language.ui`, `language.artifacts`, `language.technical_terms`, and `git.enabled`; never writes `config.yaml`.
 
 ## Critical Rules
 

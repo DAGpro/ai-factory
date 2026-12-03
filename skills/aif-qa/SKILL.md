@@ -56,7 +56,7 @@ make the session background/non-interactive or supply consent.
 ### Step 0: Load Config
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
-- **Paths:** `paths.description`, `paths.architecture`, `paths.specs` (default: `.ai-factory/specs/`), `paths.qa` (default: `.ai-factory/qa`)
+- **Paths:** `paths.description`, `paths.architecture`, `paths.qa` (default: `.ai-factory/qa`)
 - **Language:**
   - `language.ui` for AskUserQuestion prompts, progress messages, final summaries, and next-step guidance
   - `language.artifacts` for generated QA artifacts
@@ -68,7 +68,6 @@ make the session background/non-interactive or supply consent.
 If config.yaml doesn't exist, use defaults:
 - DESCRIPTION.md: `.ai-factory/DESCRIPTION.md`
 - ARCHITECTURE.md: `.ai-factory/ARCHITECTURE.md`
-- Specs: `.ai-factory/specs/`
 - QA artifacts: `.ai-factory/qa/`
 - `ui_language`: `en`
 - `artifact_language`: `en`
@@ -111,8 +110,6 @@ If `git_enabled = false` or the current directory is not a git work tree, do not
 - Chosen architecture pattern
 - Folder structure conventions
 - Layer/module boundaries and dependency rules
-
-**Read** the resolved `paths.specs` files (`00-overview.md` and relevant `<NN>-<context>.md`) if present to extract `SPEC-*` behavioral rules, state machines, `Given/When/Then` acceptance criteria, NFRs, and `[Out of Scope]` items. Keep `paths.specs` strictly read-only.
 
 Use this context when generating summaries, test plans, and test cases.
 
@@ -250,7 +247,7 @@ You may mention existing automated checks only as supporting verification; the p
 
 - Primary ownership: QA artifacts under `<paths.qa>/<branch-slug>/` — specifically `change-summary.md`, `test-plan.md`, and `test-cases.md`. The `--all` flag respects the same boundary.
 - Write policy: persistent writes are limited to the three owned artifacts above; no other files are created or modified.
-- Config policy: config-aware, read-only. Reads `paths.description`, `paths.architecture`, `paths.specs`, `paths.qa`, `language.ui`, `language.artifacts`, `language.technical_terms`, `git.enabled`, and `git.base_branch`; never writes `config.yaml` or `paths.specs`.
+- Config policy: config-aware, read-only. Reads `paths.description`, `paths.architecture`, `paths.qa`, `language.ui`, `language.artifacts`, `language.technical_terms`, `git.enabled`, and `git.base_branch`; never writes `config.yaml`.
 
 ## Critical Rules
 

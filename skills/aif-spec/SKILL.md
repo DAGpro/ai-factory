@@ -53,12 +53,11 @@ Create, maintain, and audit the long-lived product specification under configure
   - `language.technical_terms` (`keep` | `translate` | `mixed`, default `keep`)
 
 **Preserve machine-readable tokens across all artifact languages:**
-- `<!-- aif:spec-mode:modular -->` marker in `00-overview.md`, `00-sequence.md`, and `<NN>-<context>.md`
-- YAML frontmatter keys/enums for `ai-factory audit-artifacts`: `id`, `type: spec` (and `type: roadmap` for `00-sequence.md`), `status` (`draft`, `accepted`, `superseded`), `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`
+- `<!-- aif:spec-mode:modular -->` marker in `00-overview.md` and `<NN>-<context>.md`
+- YAML frontmatter keys/enums for `ai-factory audit-artifacts`: `id`, `type: spec`, `status` (`draft`, `accepted`, `superseded`), `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`
 - Requirement/AC IDs (`SPEC-<CTX>-REQ-NNN`, `SPEC-<CTX>-NFR-NNN`, `SPEC-<CTX>-INV-NNN`, `SPEC-<CTX>-EXT-NNN`, `SPEC-<CTX>-AC-NNN`, `SPEC-NFR-*`)
 - Scope status tags: `[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`
 - EARS keywords (`THE SYSTEM SHALL`, `WHEN`, `IF`, `THEN`, `WHILE`, `WHERE`) and `Given` / `When` / `Then` labels (keep uppercase/canonical tokens intact; write domain clauses in `artifact_language`)
-- Sequence stage format in `00-sequence.md`: `## Delivery Stages`, `## Completed`, `Contexts:`, `Covers:`, `Depends on:`, `Size:`
 
 **Read context artifacts (read-only) if present:**
 - Resolved `paths.description` — initial product summary and tech stack (treat as a starting draft, not complete behavioral scope)
@@ -125,8 +124,8 @@ Workflow:
    - Ask focused **positioning questions** (one decision at a time per `Runtime-aware questions`) along separated axes — target audience & chosen competitor pain points, **delivery & tenancy model** (self-hosted vs. managed SaaS vs. hybrid), **deployment & scaling topology** (modular monolith vs. API + workers vs. microservices/edge), extensibility/isolation boundary, and **operational & complexity budget**. Flag incompatible expectations immediately (e.g., microservices topology vs. zero-DevOps shared hosting) and propose pragmatic compromises.
 5. **Propose Bounded Contexts & Glossary:** Derive contexts from the **confirmed positioning, paradigm, system decisions, and verified codebase** (never copying speculative `ARCHITECTURE.md` folders blindly), explain domain terms simply without jargon, and confirm boundaries + glossary with the user one decision at a time. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture` after `/aif-spec`.
 6. **Cross-Cutting NFRs:** Walk through auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, observability, and confirm concrete rules.
-7. Write `<paths.specs>/00-overview.md` (with `<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts, market landscape & system decision matrix, benchmark/positioning summary, `SPEC-NFR-*` IDs, glossary, context map, scope register) and `<paths.specs>/00-sequence.md` (initial ordered delivery sequence and dependency links across contexts/NFRs).
-8. Offer to immediately specify the first context via Mode 2 (`context <slug>`) or stop so user can review `00-overview.md` and `00-sequence.md` (and update `/aif-architecture` if misaligned).
+7. Write `<paths.specs>/00-overview.md` (with `<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts, market landscape & system decision matrix, benchmark/positioning summary, `SPEC-NFR-*` IDs, glossary, context map, scope register).
+8. Offer to immediately specify the first context via Mode 2 (`context <slug>`) or stop so user can review `00-overview.md` (and update `/aif-architecture` if misaligned, or run `/aif-roadmap` once contexts are ready).
 
 ### Mode 2: 3-Layer Context Specification (`context <slug>`)
 Read in full before starting:
@@ -136,13 +135,13 @@ Read in full before starting:
 4. [Spec file templates](references/SPEC-TEMPLATES.md)
 
 Workflow:
-1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `init` or ask user to confirm creating overview first). Read `00-overview.md`, `00-sequence.md` (if present), and existing `<NN>-*.md` contexts to detect cross-context dependencies. If introducing a major new subsystem not yet benchmarked, compare modern implementation practices and ask clarifying positioning questions first.
+1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `init` or ask user to confirm creating overview first). Read `00-overview.md` and existing `<NN>-*.md` contexts to detect cross-context dependencies. If introducing a major new subsystem not yet benchmarked, compare modern implementation practices and ask clarifying positioning questions first.
 2. **Layer 1 (Work Model & Presets):** Present 2–4 realistic business modes/presets from basic to advanced, explain trade-offs simply, and get user selection.
 3. **Layer 2 (Core Functionality & Domino Effect):** Break down mandatory components, present implementation options with pros/limitations and **cross-context domino impact** on sibling contexts. Confirm choices.
 4. **Layer 3 (Extensions & Scope Triage):** List optional/advanced capabilities and classify each with the user as `[MVP]`, `[Backlog + extension point]` (defining the exact MVP stub/port/event/column), `[Backlog]`, or `[Out of Scope]`.
 5. **Hidden Requirements & Lifecycle Probe:** Define State Machines (states, allowed transitions + guards, **explicitly forbidden transitions**), deletion/archiving/snapshot rules, concurrency/race protections, and context-specific pagination/limits/NFRs. Check logical consistency against sibling contexts and `00-overview.md`.
 6. **Formalize:** Author EARS requirements (`SPEC-<CTX>-REQ-*`, `SPEC-<CTX>-INV-*`, `SPEC-<CTX>-NFR-*`) and `Given / When / Then` acceptance criteria (`SPEC-<CTX>-AC-*`) with verification methods (`unit`, `integration`, `e2e`, `qa-manual`, `qa-agent`, `security-audit`, `static`).
-7. Ask user whether to mark status as `accepted` or keep `draft`. Write `<paths.specs>/<NN>-<slug>.md`, synchronize `00-overview.md` (context table, domino matrix, scope register with `Target Stage`, glossary, `affects` links), and update `00-sequence.md` so all `[MVP]` and `[Backlog + extension point]` `SPEC-*` IDs are mapped into ordered vertical delivery stages (`Contexts:`, `Covers:`, `Depends on:`, `Size:`).
+7. Ask user whether to mark status as `accepted` or keep `draft`. Write `<paths.specs>/<NN>-<slug>.md` and synchronize `00-overview.md` (context table, domino matrix, scope register, glossary, `affects` links).
 
 ### Mode 3: Controlled Spec Update (`update <target>`)
 Read in full before starting:
@@ -150,22 +149,22 @@ Read in full before starting:
 2. [EARS and GWT specification guide](references/SPEC-EARS-AND-GWT.md)
 
 Workflow:
-1. Read `00-overview.md`, `00-sequence.md` (if present), target context(s), and scan active plans (`paths.plan`, `paths.plans/*.md`, `paths.plans/*/index.md`) + `paths.roadmap` (only if present in hybrid/legacy projects) in read-only mode for references to affected `SPEC-*` IDs.
+1. Read `00-overview.md`, target context(s), `paths.roadmap` (if present), and scan active plans (`paths.plan`, `paths.plans/*.md`, `paths.plans/*/index.md`) in read-only mode for references to affected `SPEC-*` IDs.
 2. Perform cross-context domino & contradiction analysis for the requested change.
-3. Present exact proposed changes, affected `SPEC-*` IDs, delivery sequence stage changes, and impacted downstream plans; require **explicit user approval** before any write.
-4. Update the target spec file(s), `00-overview.md` (`version`, `updated`, `Spec Changelog`), and `00-sequence.md` (preserving existing `[x]` completed stages unless reopened with user confirmation). Never silently rewrite active plans — instruct the user to rebase affected plans with `/aif-improve` or `/aif-plan`.
+3. Present exact proposed changes, affected `SPEC-*` IDs, and impacted downstream roadmap/plans; require **explicit user approval** before any write.
+4. Update the target spec file(s) and `00-overview.md` (`version`, `updated`, `Spec Changelog`). Never silently rewrite `ROADMAP.md` or active plans — instruct the user to update `/aif-roadmap` or rebase affected plans with `/aif-improve` or `/aif-plan`.
 
 ### Mode 4 & Mode 5: Audit (`check`) and Summary (`status`)
 Read in full before starting:
 - [Update and audit protocol](references/SPEC-UPDATE-AND-AUDIT.md)
 - For `check`, also read [NFR and lifecycle checklist](references/SPEC-NFR-AND-LIFECYCLES.md).
 
-Both `check` and `status` are strictly **read-only** (no file edits). `check` reports gaps, cross-context contradictions, missing NFRs (e.g. missing pagination or deletion policy), vague EARS wording, unverified ACs, sequence coverage gaps in `00-sequence.md`, or broken `audit-artifacts` metadata. `status` reports context coverage plus `00-sequence.md` delivery stage completion (`X/Y` stages and resolved vs. remaining `SPEC-*` coverage).
+Both `check` and `status` are strictly **read-only** (no file edits). `check` reports gaps, cross-context contradictions, missing NFRs (e.g. missing pagination or deletion policy), vague EARS wording, unverified ACs, or broken `audit-artifacts` metadata. `status` reports context coverage (`[MVP]` / `[Backlog + extension point]` / `[Backlog]` / `[Out of Scope]` counts) and active `## Spec Context` plan drift.
 
 ---
 
 ## Artifact Ownership
 
-- **Primary write ownership:** `paths.specs/*` (`00-overview.md`, `00-sequence.md`, and `<NN>-<context>.md`) ONLY.
+- **Primary write ownership:** `paths.specs/*` (`00-overview.md` and `<NN>-<context>.md`) ONLY.
 - **Read-only context:** `paths.description`, `paths.architecture`, `paths.roadmap`, `paths.research`, `paths.rules_file`, `paths.rules`, `paths.plan`, `paths.plans`, `config.yaml`, and all application source code.
-- **No implementation / no plan creation:** When `paths.specs` is active, `00-sequence.md` serves as the ordered delivery sequence directly (no separate `/aif-roadmap` run is required). After finalizing or updating specs, recommend `/aif-roadmap-next` (to pick the next ready stage from `00-sequence.md`) or `/aif-plan` (to plan a stage/context), and stop.
+- **No implementation / no plan or roadmap creation:** After finalizing or updating specs, recommend `/aif-roadmap` (to sequence `[MVP]` and extension points into `ROADMAP.md`) or `/aif-plan` (to plan a milestone/context), and stop.

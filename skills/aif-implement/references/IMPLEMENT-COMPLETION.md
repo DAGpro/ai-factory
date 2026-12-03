@@ -23,23 +23,18 @@ Documentation: updated existing docs | created docs/<feature-slug>.md | skipped 
 What's next?
 
 1. 🔍 /aif-verify — Verify nothing was missed (recommended)
-2. 🔒 /aif-security-checklist — Run early if this task introduced user input, UI forms, uploads, or auth
-3. 💾 /aif-commit — Commit the changes directly
+2. 💾 /aif-commit — Commit the changes directly
 ```
 
-**Check delivery sequence (`paths.specs/00-sequence.md`) and `ROADMAP.md` progress:**
+**Check ROADMAP.md progress:**
 
-1. If `<paths.specs>/00-sequence.md` exists (marked `<!-- aif:spec-mode:modular -->`):
-   - Read `00-sequence.md` (and `## Roadmap Linkage` when present; consider every non-`none` `Milestone:` and `Also completes:` entry).
-   - Check each linked unchecked stage independently against the completed work and its `Covers:` `SPEC-*` requirements (do **not** mark normative `00-overview.md` or `<NN>-*.md` files, so their `SHA256` digests never drift).
-   - Mark a stage `- [x]` in `## Delivery Stages` and add a row to `## Completed` (`| Stage | Covers (SPEC-*) | Date |`) with today's date only when its own scope and `Covers:` requirements are satisfied.
-   - Report which spec stages and `SPEC-*` groups were marked resolved and which remain open; ambiguous/partial matches stay open with `WARN [spec-sequence]` and `/aif-spec check` review.
-2. If the resolved roadmap artifact (`paths.roadmap`) exists:
-   - Read it. Recognize clear localized equivalents of the plan's Roadmap Linkage, primary milestone and additional-milestone labels; ambiguous matches stay open for owner review.
-   - If the plan entrypoint includes `## Roadmap Linkage`, consider every non-`none` `Milestone:` and `Also completes:` entry; preserve quoted names/IDs, including embedded commas. Never reduce a group to its first milestone.
-   - Check each linked unchecked milestone independently against the completed work; when no linkage exists, check for supported milestone matches.
-   - Mark a milestone `[x]` and add it to the Completed table with today's date only when its own scope is fully satisfied; finishing all plan tasks alone does not prove every linked milestone complete.
-   - Tell the user which milestones were marked done and which remain open; ambiguous/partial matches stay open with `WARN [roadmap]` and owner review.
+If the resolved roadmap artifact exists:
+
+1. Read it. Recognize clear localized equivalents of the plan's Roadmap Linkage, primary milestone and additional-milestone labels; ambiguous matches stay open for owner review.
+   1.1. If the plan entrypoint includes `## Roadmap Linkage`, consider every non-`none` `Milestone:` and `Also completes:` entry; preserve quoted names/IDs, including embedded commas. Never reduce a group to its first milestone.
+2. Check each linked unchecked milestone independently against the completed work; when no linkage exists, check for supported milestone matches
+3. Mark a milestone `[x]` and add it to the Completed table with today's date only when its own scope is fully satisfied; finishing all plan tasks alone does not prove every linked milestone complete
+4. Tell the user which milestones were marked done and which remain open; ambiguous/partial matches stay open with `WARN [roadmap]` and owner review
 
 ### Context Maintenance (Artifacts)
 
@@ -55,10 +50,11 @@ Only do this step when there is something concrete to capture.
 - If new modules/layers/folders were added (or dependency rules changed), update the resolved architecture artifact to reflect the new structure and constraints.
 - If you maintain `AGENTS.md` structure maps or entry points, refresh them only when they are now incorrect.
 
-**`paths.specs/00-sequence.md` & `ROADMAP.md` (allowed, limited):**
+**ROADMAP.md (allowed, limited):**
 
-- This command may mark completed delivery stages in `<paths.specs>/00-sequence.md` (never modifying normative `00-overview.md` or `<NN>-*.md`) and completed milestones in `ROADMAP.md` when evidence is clear.
-- If stage/milestone mapping is ambiguous, emit `WARN [roadmap]` (or `WARN [spec-sequence]`) and suggest `/aif-spec check` or `/aif-roadmap check`.
+- This command may mark milestone completion when evidence is clear.
+- If milestone mapping is ambiguous, emit `WARN [roadmap]` and suggest `/aif-roadmap check`.
+- Keep `paths.specs` strictly read-only.
 
 **RULES.md (NOT allowed in this command):**
 

@@ -119,8 +119,8 @@ Before selecting a plan or standalone verification target, read [plan discovery]
   1. **RULES.md** — axioms (universal project rules)
   2. **rules/base.md** — project-specific base conventions
   3. **rules.<area>** — area-specific rule entries resolved from config (for example `rules.api`, `rules.frontend`)
-- Read `.ai-factory/ROADMAP.md` (or `<paths.specs>/00-sequence.md` when specs exist) for stage/milestone alignment checks
-- If the plan entrypoint contains `## Original Request`, treat it as useful original scope context. Use it to understand the user's starting intent, while the task list, committed `## Research Context`, and ultra phase specifications remain the executable verification inputs.
+- Read `.ai-factory/ROADMAP.md` (use path from config) for milestone alignment checks, and read active `paths.specs` (`00-overview.md`, `<NN>-*.md`) read-only when present
+- If the plan entrypoint contains `## Original Request`, treat it as useful original scope context. Use it to understand the user's starting intent, while the task list, committed `## Spec Context`, committed `## Research Context`, and ultra phase specifications remain the executable verification inputs.
 - If the plan entrypoint contains `## Research Context`, treat its embedded copy as the committed requirements snapshot. Parse the first `Source:` / `Reference:` line with canonical `^(?:Source|Reference):\s+\x60([^\x60]+)\x60\s+\(` syntax; for older bare-path lines, fall back to `^(?:Source|Reference):\s+(.+?)\s+\(`. Fall back to configured `paths.research` only when neither form identifies a usable path.
 - If the parsed source is inside `research_bundles_dir`, require its sibling `INDEX.md` to contain `<!-- aif:research-mode:ultra -->` exactly once and link that `RESEARCH.md` from `## Artifact Index`; otherwise emit `WARN [research-drift]`. Sibling C4/ADR/dependency files remain rationale only.
 - When `SHA256:` is present, extract the current source text strictly between `<!-- aif:active-summary:start -->` and `<!-- aif:active-summary:end -->`, remove HTML comment blocks, preserve line order and leading whitespace, trim trailing spaces from every line, use LF endings, and end with one newline. Hash through stdin with `shasum -a 256` or `sha256sum`; the digest is authoritative. Use `Updated:` only as a legacy fallback when `SHA256:` is absent. A missing/invalid source or revision mismatch emits `WARN [research-drift]`; verify against the embedded Research Context and do not expand scope unless the user explicitly requests a rebase/refinement. Skipping this drift check is a verification bug.
@@ -147,7 +147,7 @@ codebase conventions, and tech-stack analysis. These rules are tailored to the c
 **Enforcement:** After generating any output artifact, verify it against all skill-context rules.
 If any rule is violated — fix the output before presenting it to the user.
 
-### 0.3 Gather Changed Files
+### 0.4 Gather Changed Files
 
 ```bash
 # All files changed during this feature/plan
@@ -229,7 +229,7 @@ When invoked with `--strict`:
 - **Rules gate must pass** — fail on clear rule violations
 - **Roadmap gate must pass** — fail on clear roadmap mismatch
 - **Requirements & spec consistency gate must pass** — fail on clear requirement/spec
-  conflicts, `[Out of Scope]` leakage, unresolved source ambiguity, missing `paths.specs` under `workflow.spec_policy: required`, or missing evidence for material
+  conflicts, `[Out of Scope]` leakage, unresolved source ambiguity, missing `paths.specs` under `workflow.spec_policy: required` (except `fast`/`fix` plans without `## Spec Context`), or missing evidence for material
   supported combinations and `SPEC-*` ACs
 - Missing milestone linkage for `feat`/`fix`/`perf` is a warning even in strict mode
 - Do not fail strict verification solely because milestone linkage is missing

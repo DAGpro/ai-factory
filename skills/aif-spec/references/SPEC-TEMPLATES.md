@@ -66,9 +66,9 @@ affects: []
 | [01-ctx: Core choice] | [02-other] | [What must be stored/exposed/preserved] |
 
 ## 5. Master Scope Register
-| Context | Item | Status | Extension Contract (if `[Backlog + extension point]`) | Target Stage |
+| Context | Item | Status | Extension Contract (if `[Backlog + extension point]`) | Target Milestone |
 |---|---|---|---|---|
-| `CTX` | [Capability] | `[MVP]` | `—` | [Stage ID or TBD] |
+| `CTX` | [Capability] | `[MVP]` | `—` | [Milestone or TBD] |
 | `CTX` | [Deferred hook] | `[Backlog + extension point]` | [Interface / Event / Column] | `Backlog` |
 | `CTX` | [Excluded item] | `[Out of Scope]` | `—` | `Excluded` |
 
@@ -84,47 +84,8 @@ affects: []
 ## 7. Spec Changelog
 | Version | Date | Author / Session | Summary of Changes | Affected Downstream Artifacts |
 |---|---|---|---|---|
-| 1.0.0 | YYYY-MM-DD | `/aif-spec init` | Initial overview, NFR baseline, and delivery sequence | `00-sequence.md` |
+| 1.0.0 | YYYY-MM-DD | `/aif-spec init` | Initial overview and NFR baseline | `—` |
 ```
-
----
-
-## 1b. Template: `<paths.specs>/00-sequence.md`
-
-`00-sequence.md` owns the **ordered delivery sequence and stage completion state** derived directly from the specification so spec-driven projects do not need a separate `ROADMAP.md`. Because `/aif-implement` checks off completed stages here, `00-sequence.md` is **never hashed** in `## Spec Context` (preventing false `WARN [spec-drift]` on active/parallel plans when a stage finishes). Keep `type: roadmap` so `audit-artifacts` indexes it alongside `00-overview.md` without requiring reverse `implements:` links on the tracker itself.
-
-```markdown
----
-id: spec-sequence
-type: roadmap
-status: draft
-owners: [product]
-version: 1.0.0
-updated: YYYY-MM-DD
-depends_on: [spec-overview]
-affects: []
----
-<!-- aif:spec-mode:modular -->
-
-# Spec Delivery Sequence: [Project Name]
-
-> Ordered implementation stages derived from `00-overview.md` and `<NN>-<context>.md`. When `paths.specs` is active, downstream `/aif-roadmap-next`, `/aif-plan`, `/aif-implement`, and `/aif-verify` follow this sequence directly instead of requiring a separate `ROADMAP.md`.
-
-## Delivery Stages
-
-- [ ] **Stage 1: [Name]** — [Goal summary] | Contexts: `01-<ctx>.md` | Covers: `SPEC-<CTX>-REQ-001..003, SPEC-NFR-AUTH-001` | Depends on: `none` | Size: `M`
-- [ ] **Stage 2: [Name]** — [Goal summary] | Contexts: `01-<ctx>.md`, `02-<other>.md` | Covers: `SPEC-<CTX>-EXT-002, SPEC-<OTHER>-REQ-001..004` | Depends on: `Stage 1` | Size: `M`
-
-## Completed
-
-| Stage | Covers (`SPEC-*`) | Date |
-|-------|-------------------|------|
-```
-
-**Stage formatting rules:**
-- Order stages by vertical delivery dependencies (foundational auth/data/contracts first, then vertical slices, then `[Backlog + extension point]` seams).
-- Quote exact stage names in plan `## Roadmap Linkage` (`Milestone: "Stage 1: [Name]"`); downstream tools resolve stages in order from `## Delivery Stages` just like `## Milestones`.
-- Mark a stage `- [x]` and add a row to `## Completed` only when all its `Covers:` requirements/ACs are implemented and verified.
 
 ---
 

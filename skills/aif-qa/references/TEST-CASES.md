@@ -85,7 +85,6 @@ Use the canonical English template `templates/TEST-CASES.md` as the structure so
 Write test cases following these rules:
 
 - Fill in all placeholders with actual data for the current change.
-- When `paths.specs` is present, link each covered scenario to its `Spec ID` (`SPEC-<CTX>-AC-NNN` / `REQ-NNN` / `NFR-NNN`), translate its `Given / When / Then` into concrete steps, and include negative/boundary cases for forbidden state transitions, pagination bounds, concurrency, and absence of `[Out of Scope]` features.
 - Optional fields in the template may be omitted when not applicable.
 - Negative tests are optional but recommended.
 - High-priority tests are mandatory.

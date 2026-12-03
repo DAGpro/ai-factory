@@ -39,14 +39,11 @@ These layers customize workflow; they do not replace the project's rules/archite
 
 Read `.ai-factory/config.yaml` when present. Resolve `paths.roadmap`, `paths.plan`,
 `paths.plans`, `paths.fix_plan`, `paths.archive`, `paths.description`,
-`paths.architecture`, `paths.specs`, `paths.rules_file`, `paths.rules`, `rules.*`, and UI/technical
+`paths.architecture`, `paths.rules_file`, `paths.rules`, `rules.*`, and UI/technical
 term language. Default paths are all under `.ai-factory/`: `ROADMAP.md`, `PLAN.md`,
-`plans/`, `FIX_PLAN.md`, `archive/`, `DESCRIPTION.md`, `ARCHITECTURE.md`, `specs/`, `RULES.md`, `rules/`.
-Read the actual direction source and available description/architecture/specs (`00-overview.md`, `00-sequence.md`, and relevant `<context>.md`)/applicable rules.
-Resolve the active delivery direction source in this order:
-1. If `<paths.specs>/00-sequence.md` exists (marked with `<!-- aif:spec-mode:modular -->`): use it as the authoritative delivery sequence (`direction_source = <paths.specs>/00-sequence.md`) and read its `## Delivery Stages` in order directly from specs without requiring `ROADMAP.md`.
-2. Otherwise, use `paths.roadmap` when it exists (`direction_source = <paths.roadmap>`).
-3. If neither exists → if `<paths.specs>/00-overview.md` exists, suggest generating `00-sequence.md` via `/aif-spec` (or creating `ROADMAP.md` via `/aif-roadmap`) and stop; otherwise suggest `/aif-roadmap` and stop. Do not generate either file here.
+`plans/`, `FIX_PLAN.md`, `archive/`, `DESCRIPTION.md`, `ARCHITECTURE.md`, `RULES.md`, `rules/`.
+Read the actual roadmap and available description/architecture/applicable rules.
+Missing roadmap → suggest `/aif-roadmap` and stop; do not generate one here.
 
 Resolve the mode once:
 
@@ -63,9 +60,13 @@ mode (booleans/strings are invalid). Missing keys retain defaults; invalid keys
 warn and retain their own built-in value. Invalid mapping → warn/use all defaults.
 Do not edit these settings. An explicit mode changes this invocation only.
 
-## 2. Inventory open milestones/stages and existing plan claims
+## 2. Inventory open milestones and existing plan claims
 
-Read open checkboxes in `## Delivery Stages` (when `direction_source` is `00-sequence.md`) or `## Milestones` (when `direction_source` is `ROADMAP.md`) in document order (or its clear localized equivalent). Nested task/checklist items are not separate milestones/stages. Keep exact names/IDs (`Stage N: ...` or milestone title) and source locations; ambiguous/duplicate names need explicit disambiguation. Checked items are complete for dependency selection only; do not claim implementation verification or change their state.
+Read open milestone checkboxes in `## Milestones` in roadmap order (or its clear
+localized equivalent). Nested task/checklist items are not separate milestones.
+Keep exact names/IDs and source locations; ambiguous/duplicate names need explicit
+disambiguation. Checked milestones are complete for dependency selection only;
+do not claim implementation verification or change their state.
 
 Inventory root full files and marked direct-child ultra `index.md` files under
 `paths.plans`, plus fast/fix entrypoints. Separately inventory root full files and
@@ -96,11 +97,10 @@ recommendation provisional and do not offer it as an unconditionally ready start
 
 ## 3. Assess readiness and estimated size
 
-- Identify explicit dependencies (e.g. “after X” / “needs X” / `Depends on:` in `00-sequence.md`), explicit process
-  sequencing in the direction source introduction, cross-context domino/extension-point
-  dependencies from `paths.specs` (when present), and concrete data/interface dependencies
+- Identify explicit dependencies (e.g. “after X” / “needs X”), explicit process
+  sequencing in the roadmap introduction, and concrete data/interface dependencies
   supported by a brief targeted code read. Label inferred dependencies and cite
-  evidence. Document order alone expresses priority, not a dependency chain.
+  evidence. Roadmap order alone expresses priority, not a dependency chain.
 - A dependency on an open/claimed milestone blocks the consumer; unknown or cyclic
   dependencies need clarification. Do not count a merely proposed milestone as
   complete to unblock another in the same recommendation. Clear architecture/rules
@@ -130,15 +130,15 @@ Report in UI language:
   pending reconciliation / uncertain, with size estimates where supported.
 - A self-contained, ready-to-copy planning request. Its first line is
   `/aif-plan <mode> <selected scope description>`. In the **same copyable block**,
-  include the exact resolved direction source (`direction_source`, e.g. `.ai-factory/specs/00-sequence.md` or `context/ROADMAP.md`) and an explicit ordered list of every
-  selected stage/milestone name/ID (and `Covers:` `SPEC-*` IDs when using `00-sequence.md`), for example:
+  include the exact resolved roadmap source and an explicit ordered list of every
+  selected milestone name/ID, for example:
 
   ```text
   /aif-plan full Add mail personalization helpers
-  Roadmap source: `.ai-factory/specs/00-sequence.md`
+  Roadmap source: `context/ROADMAP.md`
   Link this plan to every following roadmap milestone (ordered):
-  1. "Stage 1: Footer personalization"
-  2. "Stage 2: Subject previews"
+  1. "Footer personalization"
+  2. "Subject previews"
   ```
 
   Render explanatory labels in UI language but retain the exact source/names/IDs.

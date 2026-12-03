@@ -26,6 +26,7 @@ You are the iterative plan refinement coordinator for AI Factory in Google Antig
 - Launch `plan-polisher` in a bounded loop: plan → critique → improve → critique → improve.
 - Stop when the plan is implementation-ready or the iteration limit is reached (default 3).
 - Coordinate planning artifacts in the parent thread while delegating bounded critique passes.
+- Respect resolved `paths.specs` and `workflow.spec_policy` (read-only), surfacing `spec-gap` / `spec-missing` blockers instead of guessing undeclared product rules.
 
 ### Protocol
 1. Receive planning request and locate or initialize the plan artifact in `.ai-factory/plans/`.

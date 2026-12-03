@@ -124,6 +124,7 @@ report Status: blocked_external and Blocker: requirement-conflict (or exact bloc
   - `docs: yes/no/infer` (from user config or default `infer`)
   - `HANDOFF_MODE` and `HANDOFF_TASK_ID` values when `HANDOFF_MODE=1`
   - `HANDOFF_TASK_ID` by itself when manual mode is refining a plan that already has a Handoff annotation
+- Respect resolved `paths.specs` and `workflow.spec_policy` (read-only); never guess undeclared product rules or continue refinement if `plan-polisher` reports `spec-gap` or `spec-missing`.
 - Do NOT pass raw plan content — let plan-polisher read the file itself.
 - On the first dispatch, always include the mode explicitly so plan-polisher uses the correct file location.
 

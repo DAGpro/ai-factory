@@ -9,7 +9,7 @@
 | Artifact | Purpose | Lifetime | Owner |
 |----------|---------|----------|-------|
 | `.ai-factory/DESCRIPTION.md` | High-level project overview, stack, short feature summary | Project-wide summary | `/aif` |
-| `paths.specs/` (`00-overview.md`, `00-sequence.md`, `<NN>-<context>.md`) | Authoritative domain glossary, bounded contexts, behavioral contracts (EARS), state machines, NFRs, `[MVP]` / `[Backlog]` / `[Out of Scope]` boundaries, and the ordered delivery sequence (`00-sequence.md`) | Long-lived product spec + delivery sequence | `/aif-spec` (`/aif-implement` marks completed stages in `00-sequence.md`) |
+| `paths.specs/` (`00-overview.md`, `<NN>-<context>.md`) | Authoritative domain glossary, bounded contexts, behavioral contracts (EARS), state machines, NFRs, and `[MVP]` / `[Backlog]` / `[Out of Scope]` boundaries | Long-lived product spec | `/aif-spec` |
 | `paths.research` / `research/<slug>/` | Per-milestone technical investigation, codebase reconnaissance, hypotheses, ADRs | Task / milestone scoped | `/aif-explore` |
 | `paths.plan`, `paths.plans/` | Executable step-by-step tasks referencing committed spec/research revisions | Feature / branch scoped | `/aif-plan` |
 
@@ -60,14 +60,14 @@ Configure enforcement in `.ai-factory/config.yaml`:
 | `recommended` | Emits non-blocking warning recommending `/aif-spec`, continues planning | Same strict spec traceability and No-Silent-Assumptions enforcement |
 | `required` | Blocks planning (`ERROR [spec-missing]`; in `HANDOFF_MODE=1`, returns `status: blocked_external` and `blocker: spec-missing`) | Same strict spec traceability and No-Silent-Assumptions enforcement |
 
-## Delivery Sequence (`00-sequence.md`) & Downstream Traceability
+## Downstream Traceability (`aif-spec → aif-roadmap → aif-plan`)
 
-When `paths.specs` is active, `/aif-spec` maintains `<paths.specs>/00-sequence.md` — an ordered checklist of vertical delivery stages (`Stage 1`, `Stage 2`, ...) mapped to `Contexts:`, `Covers:` (`SPEC-*` IDs), `Depends on:`, and `Size:`. This eliminates the need to maintain a separate `ROADMAP.md` alongside specs (`/aif-roadmap` remains the lightweight checklist for projects without specs):
+When `paths.specs` is active, specifications feed straight into the standard AI Factory planning and quality loop:
 
-- **Direction (`/aif-roadmap-next`)**: Reads `00-sequence.md` first when present (falling back to `ROADMAP.md` when absent) and passes the selected stage(s) into `/aif-plan`.
-- **Planning (`/aif-plan`, `/aif-improve`)**: Records `## Roadmap Linkage` from `00-sequence.md` and `## Spec Context` in the plan entrypoint with normative file paths (`00-overview.md` and relevant `<NN>-<context>.md`), version, content `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, and `Excluded (Out of Scope)` (without duplicating full spec prose or hashing `00-sequence.md`). Missing behavioral/data/NFR rules when specs are active trigger `ERROR [spec-gap]` (`blocker: spec-gap` in `HANDOFF_MODE=1`) instead of silent assumptions.
-- **Implementation (`/aif-implement`, `/aif-fix`)**: Treats plan `## Spec Context` as committed scope, reads live `paths.specs` as read-only contract context, emits `WARN [spec-drift]` if normative spec `SHA256` changed after planning, and marks completed stages `- [x]` in `00-sequence.md` (and `## Completed`) once all covered `SPEC-*` requirements are satisfied — without touching normative spec files or triggering false drift.
-- **Verification & QA (`/aif-verify`, `/aif-qa`, `/aif-qa-check`)**: `/aif-verify` checks stage alignment against `00-sequence.md` (without warning about a missing `ROADMAP.md`) and runs a **Spec Gate** and Spec Traceability Matrix checking `SPEC-*` coverage, extension-point hooks, NFRs (including list pagination), and `[Out of Scope]` leakage. When a gate fails due to a spec gap or drift requiring `/aif-spec`, `aif-gate-result` preserves its existing `suggested_next.command` schema allowlist by setting `suggested_next.command: null` and explaining `/aif-spec` in `suggested_next.reason`.
+- **Roadmap (`/aif-roadmap`)**: Reads `paths.specs` (`00-overview.md` and `<NN>-<context>.md`) in read-only mode to structure `ROADMAP.md` milestones around `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context domino dependencies, and `[Out of Scope]` exclusions.
+- **Planning (`/aif-plan`, `/aif-improve`)**: Records `## Spec Context` in the plan entrypoint with spec file paths (`00-overview.md` and relevant `<NN>-<context>.md`), version, content `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, and `Excluded (Out of Scope)` (without duplicating full spec prose). Missing behavioral/data/NFR rules when specs are active trigger `ERROR [spec-gap]` (`blocker: spec-gap` in `HANDOFF_MODE=1`) instead of silent assumptions; `/aif-improve` preserves `## Spec Context` and emits `WARN [spec-drift]` if live specs changed.
+- **Implementation (`/aif-implement`)**: Treats plan `## Spec Context` as committed scope, reads live `paths.specs` as read-only contract context, emits `WARN [spec-drift]` if spec `SHA256` changed after planning, and stops on `ERROR [spec-gap]` or `[Out of Scope]` conflicts rather than guessing.
+- **Verification & Review (`/aif-verify`, `/aif-review`)**: `/aif-verify` runs a read-only **Spec Gate** and Spec Traceability Matrix checking `SPEC-*` coverage, extension-point hooks, NFRs (including list pagination), and `[Out of Scope]` leakage; `/aif-review` cross-checks changes against `paths.specs` invariants, NFRs, and `[Out of Scope]` exclusions in its context gates. When a gate fails due to a spec gap or drift requiring `/aif-spec`, `aif-gate-result` preserves its existing `suggested_next.command` schema allowlist by setting `suggested_next.command: null` and explaining `/aif-spec` in `suggested_next.reason`.
 
 ## See Also
 

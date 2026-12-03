@@ -6,7 +6,6 @@
 
 **Priority:** [High / Medium / Low]
 **Type:** [Positive / Negative]
-**Spec ID:** (optional — `SPEC-<CTX>-AC-NNN` / `REQ-NNN` when `paths.specs` applies)
 
 **Precondition:** (optional field)
 

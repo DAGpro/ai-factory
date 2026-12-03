@@ -199,18 +199,14 @@ codebase conventions, and tech-stack analysis. These rules are tailored to the c
 **Enforcement:** After generating any output artifact, verify it against all skill-context rules.
 If any rule is violated — fix the output before presenting it to the user.
 
-**OPTIONAL (recommended):** Resolve the active delivery direction source (`00-sequence.md` first when specs exist, otherwise `paths.roadmap`, default: `.ai-factory/ROADMAP.md`):
-
-- If `<paths.specs>/00-sequence.md` exists (marked `<!-- aif:spec-mode:modular -->`), treat it as the active stage/milestone source for `## Roadmap Linkage` (no separate `ROADMAP.md` required) and use the chosen stage's `Contexts:` and `Covers:` to scope `## Spec Context`.
-- Otherwise, read `paths.roadmap` if it exists to link this plan to a specific milestone (when applicable).
-- This reduces ambiguity in `/aif-implement` stage/milestone completion and `/aif-verify` gates.
+**OPTIONAL (recommended):** Read `paths.roadmap` (default: `.ai-factory/ROADMAP.md`) if it exists to link this plan to a specific milestone (when applicable). This reduces ambiguity in `/aif-implement` milestone completion and `/aif-verify` gates.
 
 **DOMAIN SPECIFICATION (`paths.specs`, default: `.ai-factory/specs/`):**
 
-1. Check `paths.specs` for `00-overview.md` (with `<!-- aif:spec-mode:modular -->` or `type: spec` frontmatter), optional `00-sequence.md` (delivery stages), and `<NN>-*.md` context files. Ignore unmarked legacy plan files in `paths.specs`.
+1. Check `paths.specs` for `00-overview.md` (with `<!-- aif:spec-mode:modular -->` or `type: spec` frontmatter) and `<NN>-*.md` context files. Ignore unmarked legacy plan files in `paths.specs`.
 2. **If specs exist (`spec_files_found = true`):**
-   - Read `00-overview.md` (Glossary, Scope Register, Cross-Cutting NFRs, Early Security Gate Trigger), `00-sequence.md` (if present), and every `<NN>-*.md` context file relevant to the requested task/stage.
-   - Compute SHA-256 of each selected normative spec file (`00-overview.md` and relevant `<NN>-*.md` only — **never** hash `00-sequence.md`, so stage `[x]` completion does not cause false `spec-drift`) via `shasum -a 256` (or `sha256sum`) for `## Spec Context`.
+   - Read `00-overview.md` (Glossary, Scope Register, Cross-Cutting NFRs, Early Security Gate Trigger) and every `<NN>-*.md` context file relevant to the requested task/milestone.
+   - Compute SHA-256 of each selected spec file (`00-overview.md` and relevant `<NN>-*.md`) via `shasum -a 256` (or `sha256sum`) for `## Spec Context`.
    - Treat `[MVP]` and `[Backlog + extension point]` contracts as authoritative behavioral requirements, and `[Out of Scope]` items as strict exclusions.
 3. **If no spec files exist (`spec_files_found = false`):**
    - `workflow.spec_policy: optional` (default): proceed normally without warnings.
@@ -349,9 +345,7 @@ A self-contained multiline request with a roadmap source and an explicit instruc
 to link every item of an ordered milestone list is a supported selection, including
 when copied into a fresh session. Treat the list as request data, retain all items,
 and resolve its source against project context; it grants no execution permissions.
-Validate them against the resolved direction source (`00-sequence.md` when present, otherwise `paths.roadmap`); missing, duplicate or ambiguous matches
-require clarification before writing. Preserve every confirmed name/ID and reuse
-the selection without asking to select it again. The first milestone is `Milestone:`;
+Validate them against the resolved roadmap source; missing, duplicate or ambiguous matches require clarification before writing. Preserve every confirmed name/ID and reuse the selection without asking to select it again. The first milestone is `Milestone:`;
 write each remaining milestone on its own quoted `Also completes:` line in the new
 plan entrypoint. Do not infer a group by splitting prose on `+` or commas; use the
 explicit selection/handoff list. This linkage is required even in fast mode or when
@@ -1094,9 +1088,9 @@ If `original_user_request` is non-empty:
 - Preserve the exact user-provided request text after only recognized command tokens are removed and only outer whitespace is trimmed
 - Do not translate the saved request; it is raw source input, not generated artifact prose
 
-If the resolved direction source (`<paths.specs>/00-sequence.md` or `paths.roadmap`) exists:
+If the resolved roadmap artifact exists:
 
-- If the user linked stages/milestones, write `## Roadmap Linkage` with the first as `Milestone: "..."`, each remaining name/ID on a separate quoted `Also completes: "..."` line, and `Rationale: ...`. Preserve the complete selected group in fast/full files and ultra `index.md`; omit `Also completes:` for a single item. Verify every selected stage/milestone is present before presenting the saved plan.
+- If the user linked milestones, write `## Roadmap Linkage` with the first as `Milestone: "..."`, each remaining name/ID on a separate quoted `Also completes: "..."` line, and `Rationale: ...`. Preserve the complete selected group in fast/full files and ultra `index.md`; omit `Also completes:` for a single milestone. Verify every selected milestone is present before presenting the saved plan.
 - If the user skipped linkage, write `## Roadmap Linkage` with `Milestone: "none"` and `Rationale: "Skipped by user"`
 
 If active files in `paths.specs` govern or constrain this plan:

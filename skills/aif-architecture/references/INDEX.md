@@ -98,16 +98,15 @@ IF pattern is MICROSERVICES:
 
 ---
 
-### 2.4 DESCRIPTION.md and `paths.specs` Extraction Signals (AI-Agent Guidance)
+### 2.4 DESCRIPTION.md Extraction Signals (AI-Agent Guidance)
 
-When evaluating project context from `.ai-factory/DESCRIPTION.md` (and active `paths.specs` when present), the AI agent looks for these explicit text signals:
+When evaluating project context from `.ai-factory/DESCRIPTION.md`, the AI agent looks for these explicit text signals:
 
 - **Layered signals:** `CRUD`, `prototype`, `MVP`, `internal tool`, `admin dashboard`, `simple REST`, `hackathon`, `small team (1-2)`.
 - **Structured Modules signals:** `SaaS`, `modular`, `e-commerce`, `multi-feature`, `growing team (3-10)`, `Postgres + ORM (Prisma/Drizzle/SQLAlchemy)`, `FastAPI`, `NestJS`.
 - **Explicit Architecture signals:** `DDD`, `Clean Architecture`, `complex business logic`, `fintech`, `banking`, `compliance`, `multi-tenant`, `event-driven`, `domain events`, `hexagonal`.
 - **Microservices signals:** `distributed`, `independent scaling`, `multi-repo`, `Kubernetes`, `Kafka`, `polyglot persistence`, `autonomous squads`, `large engineering org`.
 - **Vertical Slices signals:** `many independent features`, `high velocity`, `AI-assisted development`, `feature-sliced`, `modular endpoints`.
-- **Spec-driven signals (`paths.specs`):** ≥3 bounded contexts with cross-context domino contracts favors `Structured Modules` or `Explicit Architecture`; explicit domain events / immutable state-machine invariants / `[Backlog + extension point]` ports favor `Explicit Architecture`; independent bounded contexts with separate scaling/deployment targets favor `Microservices`.
 
 ---
 
