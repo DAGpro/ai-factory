@@ -1,0 +1,88 @@
+# Domain-Driven Specification Methodology
+
+Use this methodology in `/aif-roadmap ultra init` and `/aif-roadmap ultra context <slug>`.
+The goal is to eliminate guesswork for downstream planning and autonomous execution without requiring deep domain-engineering expertise from the user.
+
+## Communication Principles
+
+- **Plain language first:** Explain every domain or technical concept (idempotency, soft delete, optimistic locking, cursor pagination, event port) in plain terms tied to concrete business consequences before asking the user to decide.
+- **One decision at a time:** Follow the Runtime-aware questions contract. Never dump a 20-question form on the user.
+- **Surface trade-offs explicitly:** Every option must state what the user gains, what it limits, and how it affects other contexts.
+- **Never guess product behavior:** If the user is unsure, propose a concrete safe default with its consequences and get explicit confirmation.
+
+## 0. Pre-Spec Discovery, Benchmarking, and Anti-Anchoring Protocol
+
+Never jump directly from a brief prompt or early setup drafts into decomposing bounded contexts:
+
+1. **Separate Facts from Setup Hypotheses:** `DESCRIPTION.md` captures only an initial brief, and `ARCHITECTURE.md` (often generated during `/aif` setup before product discovery) frequently contains speculative example folders or starter-template assumptions. Audit what actually exists:
+   - **Verified facts:** real domain models, workflows, and constraints already implemented in code or confirmed by the user.
+   - **Unverified hypotheses:** example directory trees in `ARCHITECTURE.md`, framework boilerplate, and high-level guesses in `DESCRIPTION.md`.
+   Never promote unverified example folders into product bounded contexts. If confirmed positioning diverges from `ARCHITECTURE.md`, surface the drift explicitly and recommend updating `/aif-architecture`.
+2. **Intent & Ambition Disambiguation (Before Benchmarking):**
+   - Whenever the user's prompt is broad, multi-interpretable, or references a famous incumbent (e.g., *"a competitor to WordPress"*), ask **1 focused clarifying question first** before running deep market research along the wrong axis:
+     - **Modern-stack replacement:** preserve the incumbent's deployment/UX ergonomics (e.g., easy self-hosting, low friction) on a cleaner modern stack;
+     - **Category-wide next-gen platform:** compete against multiple classes of tools in the category (e.g., traditional monoliths + headless + composable/distributed platforms);
+     - **Vertical / niche solution:** optimize deeply for one specific workflow or industry.
+3. **Domain Benchmarking & Anti-Anchoring Analysis:**
+   - Evaluate the **problem space independently** of any single legacy incumbent.
+   - Use `WebSearch`/`WebFetch` when available and online to inspect current industry practices, modern reference implementations, and architectural trade-offs; if offline or unavailable, conduct structured engineering comparison and explicitly note that external web lookup was skipped.
+   - Compare **3–4 distinct architectural/product archetypes** and competitor classes relevant to the clarified intent (covering traditional integrated models, decoupled/API-first models, modern specialized/composable designs, and distributed/edge topologies). Record a **Market Landscape & Pain-Point Matrix**:
+     - concrete strengths that make incumbents successful (UX, ecosystem, low friction);
+     - systemic design flaws and pain points to target as differentiators or avoid inheriting (e.g., tight layer/presentation coupling, untyped meta-tables, unisolated extension hooks, scaling bottlenecks).
+   - Synthesize a **System Requirements & Solution Options Matrix**: for each major system-level capability (e.g., content modeling, rendering/delivery, extensibility/plugins, caching/invalidation, migration/DX), list 2–3 realistic technical/product approaches with explicit **Pros** and **Limitations** before proposing bounded contexts. For broad greenfield requests without `RESEARCH.md`, confirm this discovery matrix with the user before locking `00-overview.md`.
+4. **Clarify Positioning Axes & Operational Feasibility Before Context Design:** Resolve the foundational product axes one question at a time via `Runtime-aware questions`:
+   - **Audience & Differentiator:** primary user persona and which competitor pain points from the benchmark matrix become core product advantages;
+   - **Delivery & Ownership Model:** how the software is packaged and operated (one-click self-hosted vs. managed multi-tenant Cloud SaaS vs. hybrid);
+   - **Deployment & Scaling Topology:** how the runtime scales (modular monolith vs. API + async workers vs. microservices / edge-distributed);
+   - **Core & Extensibility Boundary:** how customization, integrations, or third-party extensions work safely without corrupting core invariants;
+   - **Data, Scale & Operational Complexity Budget:** tenancy model, consistency/latency needs, localization, team size, DevOps capacity, and acceptable onboarding friction.
+   - **Feasibility Check:** If the requested topology contradicts the delivery model or ops budget (e.g., full microservices + zero-DevOps shared-hosting install), stop and highlight the conflict explicitly, offering pragmatic middle-ground options (such as a modular monolith with clean async ports and extractable workers).
+
+## 1. Domain Decomposition & Glossary (`init`)
+
+1. **Identify Bounded Contexts:** Derive subsystems strictly from the **confirmed positioning, chosen paradigm, and verified domain responsibilities** (for example: `identity`, `core-catalog`, `workflow-engine`, `billing`, `extensibility`, `audit`), rather than copying an analog's legacy structure or technical layers (`controllers`, `database`). Split by business responsibility and owned data.
+2. **Define Context Boundaries:** For each context, state:
+   - What entities and business rules it **owns**;
+   - What it explicitly **does not own** (delegated to sibling contexts);
+   - Which external actors or systems interact with it.
+3. **Build the Unified Glossary (`00-overview.md`):**
+   - Every ambiguous term (e.g., "Order", "Draft", "Customer", "Workspace", "Active") gets one canonical name, one crisp definition, one owning context, and a list of forbidden synonyms so plans and code never drift into naming ambiguity.
+
+## 2. Three-Layer Breakdown Per Context (`context <slug>`)
+
+Walk through each context in three explicit layers:
+
+### Layer 1: Work Model and Presets (Business Modes)
+Present 2–4 coherent operating presets ordered from simplest to most feature-rich:
+- **Basic / Minimal preset:** smallest viable operating model (e.g., single-tenant, single currency, email/password only).
+- **Standard preset:** typical production operating model (e.g., multi-role, verification, audit trail).
+- **Advanced / Enterprise preset:** strict compliance or multi-org workflows (e.g., approval chains, quotas, SSO).
+
+Record the chosen preset and any explicit per-dimension overrides.
+
+### Layer 2: Core Functionality (Mandatory Components)
+Identify the non-negotiable components required for the context to work at all. For each core component:
+1. Present 2–3 realistic implementation approaches.
+2. List **Pros**, **Constraints/Limitations**, and **Domino Effect** on other contexts.
+   - Example domino effect: Choosing "immutable order snapshots at checkout" in `orders` requires `catalog` to preserve historical SKU prices/names (or store snapshots in `orders`) and affects `billing` refunds.
+3. Record the agreed decision and propagate domino impacts into `00-overview.md` and affected sibling contexts.
+
+### Layer 3: Extensible Functionality (Scope Triage)
+Enumerate secondary, growth, or edge capabilities for the context and classify **every** item into exactly one of four statuses:
+
+| Status Tag | Meaning | Planning / Implementation Rule |
+|---|---|---|
+| `[MVP]` | Required in initial release | Must have EARS requirements and ACs; scheduled into `ROADMAP.md` milestones by `/aif-roadmap` (`ultra` or `regular`) and executed via `/aif-plan`. |
+| `[Backlog + extension point]` | Deferred feature, but MVP must reserve a clean seam | **Must** specify the exact MVP extension contract (e.g., interface/port name, domain event, nullable DB column, reserved enum value, config hook) so future work does not require breaking rewrites. |
+| `[Backlog]` | Deferred feature with no MVP work | Explicitly excluded from MVP tasks; no stubs or speculative abstractions allowed in MVP code. |
+| `[Out of Scope]` | Explicitly forbidden/excluded from the project boundaries | Downstream `/aif-plan`, `/aif-implement`, `/aif-verify`, and `/aif-review` MUST reject attempts to implement it as scope creep. |
+
+## 3. Cross-Context Contradiction Check
+
+Before finalizing `00-overview.md` or any `<NN>-<context>.md`, explicitly verify:
+1. **Authority & Ownership:** No two contexts claim write ownership of the same entity or state transition.
+2. **Lifecycle Alignment:** If Context A archives or deletes Entity X, Context B (which references X) defines matching behavior (snapshot copy, cascade, restrict, or tombstone).
+3. **Preset Consistency:** Choices in Layer 2/3 do not contradict the Layer 1 preset or Cross-Cutting NFRs (e.g., choosing anonymous checkout while NFR requires strict per-user audit attribution).
+4. **Extension Seam Integrity:** Every `[Backlog + extension point]` names a real boundary compatible with `ARCHITECTURE.md`.
+
+Resolve any contradiction with the user before setting `status: accepted`.

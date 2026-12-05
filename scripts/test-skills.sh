@@ -2483,6 +2483,14 @@ else
     fail "quality setup packaging or installation"
 fi
 
+echo -e "\n${BOLD}=== Domain specification (/aif-spec) lifecycle and integration ===${NC}\n"
+
+if node "$ROOT_DIR/scripts/test-aif-spec.mjs"; then
+    pass "aif-spec methodology, installation, multi-agent rendering, and traceability contracts"
+else
+    fail "aif-spec methodology, installation, multi-agent rendering, or traceability contracts"
+fi
+
 echo -e "\n${BOLD}=== Results ===${NC}"
 echo -e "  Total:    $TOTAL"
 echo -e "  Passed:   ${GREEN}$PASSED${NC}"

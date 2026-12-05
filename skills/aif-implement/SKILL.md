@@ -84,7 +84,7 @@ Handoff sync is handled inline — see **Step 0.2** (after reading the plan file
 
 ```
 1. Read `.ai-factory/config.yaml` if it exists to resolve:
-   - `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
+   - `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.specs`, `paths.research`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
    - `paths.plan`, `paths.plans`, `paths.fix_plan`, `paths.patches`
    - `paths.archive`
    - `paths.rules`
@@ -260,7 +260,7 @@ Read [usage examples](references/IMPLEMENT-COMMANDS.md) only when the user needs
 
 - Primary ownership in this command: task execution state and plan progress checkboxes.
 - Allowed context artifact updates: the resolved description artifact, the resolved architecture artifact, and roadmap milestone completion in the resolved roadmap artifact when implementation evidence justifies it.
-- Read-only context in this command by default: the resolved `paths.rules_file`, configured `paths.research`, and any exact research source linked from the plan entrypoint.
+- Read-only context in this command by default: the resolved `paths.rules_file`, `paths.specs`, configured `paths.research`, and any exact research source linked from the plan entrypoint.
 - Context-gate findings should be communicated as `WARN`/`ERROR` outputs only; this does not replace the required verbose implementation logging rules below.
 
 For progress display format, blocker handling, session continuity examples, and full flow examples → see `references/IMPLEMENTATION-GUIDE.md`

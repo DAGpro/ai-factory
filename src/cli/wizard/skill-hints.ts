@@ -23,7 +23,7 @@ const SKILL_HINTS: Record<string, string> = {
     'aif-quality-setup': 'Set up stack-aware checks and Git hooks',
     'aif-reference': 'Create knowledge refs from URLs/docs',
     'aif-review': 'Review staged changes/PR',
-    'aif-roadmap': 'Roadmap and milestones',
+    'aif-roadmap': 'Roadmap milestones & ultra domain specs',
     'aif-roadmap-next': 'Choose the next roadmap planning scope',
     'aif-rules': 'Project rules and conventions',
     'aif-rules-check': 'Standalone project rules gate',

@@ -174,7 +174,9 @@ created solely from `RESEARCH.md` without an explicit user request.
 
 If a relevant configured or marked ultra-bundle `RESEARCH.md` exists, `/aif-plan` may read its `Active Summary` as optional context. It selects at most one source, never by recency alone. It includes `Research Context` only when research content influenced the generated plan.
 
-Linked plans include the exact `Source:` path with revision metadata so downstream skills treat the embedded context as committed requirements and warn if live research has drifted.
+When `paths.specs` contains active Domain-Driven Specifications (or `workflow.spec_policy` is `recommended` / `required`), `/aif-plan` enforces the No-Silent-Assumptions Gate (stopping with `ERROR [spec-gap]` / `ERROR [spec-missing]`, or `blocked_external` in `HANDOFF_MODE=1`, instead of guessing missing product rules) and writes `## Spec Context` with spec paths, version, `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, and `Excluded (Out of Scope)`. See [Domain Specifications](specs.md).
+
+Linked plans include the exact `Source:` path with revision metadata so downstream skills treat the embedded context as committed requirements and warn if live research or specs have drifted.
 
 If the resolved roadmap artifact exists, `/aif-plan` may also capture a `Roadmap Linkage` section (primary milestone, any additional selected milestones, and brief rationale) to make milestone alignment explicit.
 
@@ -241,7 +243,7 @@ It does not update checkboxes, sync Handoff, invoke fix, or verify execution. Se
 
 ### `/aif-roadmap-next [fast | full | ultra]`
 
-Recommends the next scope from the roadmap, considering dependencies, active plans
+Recommends the next scope from `ROADMAP.md`, considering dependencies, active plans
 and coarse S/M/L/XL estimates (1/2/3/4+ points). Default capacity is fast=1,
 full=2, ultra=3. It starts with the first ready unclaimed milestone and adds only
 related ready work that fits. Oversized work is proposed alone with split/ultra
@@ -273,18 +275,19 @@ Unavailable UI uses plain-text choices; background runs return pending choices.
 See [roadmap-next settings](config-reference.md#roadmap-next-defaults) for fallback
 precedence, user-owned capacities and invalid-value behavior.
 
-### `/aif-roadmap [check | vision or requirements]`
-Creates or updates a strategic project roadmap:
+### `/aif-roadmap [regular|ultra [init|context <name>|update|check|status]|check|vision]`
+Creates or updates a strategic project roadmap, or runs `ultra` mode to author Domain-Driven Technical Specifications in `paths.specs` and sequence `ROADMAP.md` from them:
 ```
-/aif-roadmap                              # Analyze project and create roadmap
+/aif-roadmap                              # Analyze project and create/update roadmap (regular)
 /aif-roadmap SaaS for project management  # Create roadmap from vision
-/aif-roadmap                              # Update existing roadmap (interactive)
 /aif-roadmap check                        # Auto-scan codebase, mark done milestones
+/aif-roadmap ultra                        # Interactive Domain-Driven specs + sequenced ROADMAP.md
+/aif-roadmap ultra context billing        # Add/deepen bounded context spec and sync ROADMAP.md
+/aif-roadmap ultra check                  # Validate EARS/GWT format and cross-context consistency
+/aif-roadmap ultra status                 # Read-only coverage summary and active revisions
 ```
-- Reads the resolved description and architecture artifacts for context
-- **First run** — explores codebase, asks for major goals, generates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`)
-- **Subsequent runs** — review progress, add milestones, reprioritize, mark completed
-- **`check`** — automated progress scan: analyzes codebase for evidence of completed milestones, reports done/partial/not started, marks completed with confirmation
+- **Regular mode:** reads resolved description, architecture, and (when present) `paths.specs` read-only to align milestones with `[MVP]` capabilities, extension points, cross-context dependencies, and `[Out of Scope]` boundaries; supports `check` for automated codebase progress scanning
+- **Ultra mode** (leading `ultra` token or `workflow.roadmap_mode: ultra`; leading `regular` overrides config): decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`), runs 3-layer analysis, state machines, NFRs, EARS rules (`SPEC-<CTX>-*`), and `Given/When/Then` criteria, checks legacy files in `paths.specs` safely, and derives/syncs `ROADMAP.md` milestones in delivery order; see [Domain Specifications](specs.md)
 - Milestones are high-level goals (not granular tasks — that's `/aif-plan`)
 - `/aif-implement` automatically marks roadmap milestones done when work completes
 
@@ -305,7 +308,7 @@ Refine an existing plan with a second iteration:
 - `--list` mode is read-only: shows available plan files and exits
 - Performs deeper codebase analysis than the initial `/aif-plan` planning
 - Treats `## Original Request` as the immutable original intent / scope anchor, preserves it verbatim on every plan edit or regeneration, and does not translate it when `language.artifacts` differs
-- Preserves embedded `Research Context` as committed requirements, checks its exact legacy or bundled `RESEARCH.md` source for revision drift, and adds a source revision when research informs a previously unlinked plan
+- Preserves embedded `Research Context` and `## Spec Context` as committed requirements, checks their exact `RESEARCH.md` / `paths.specs` sources for revision/`SHA256` drift (`WARN [research-drift]` / `WARN [spec-drift]`), filters `[Out of Scope]` proposals, and adds a source revision when research informs a previously unlinked plan
 - Finds missing tasks (migrations, configs, middleware)
 - Fixes task dependencies and descriptions
 - Removes redundant tasks
@@ -371,7 +374,8 @@ Executes the plan:
   then `paths.plan`, then `paths.fix_plan` → redirects to `/aif-fix`)
 - For ultra, reads `index.md` and the complete phase file for the active task;
   updates task progress only in `index.md`
-- Treats `## Original Request` as useful original scope context while executing the task list and committed `Research Context` as the executable plan inputs
+- Treats `## Original Request` as useful original scope context while executing the task list, committed `## Spec Context`, and committed `Research Context` as the executable plan inputs
+- Uses embedded `Research Context` and `## Spec Context` as committed scope, reads `paths.specs` read-only for contracts and `WARN [spec-drift]`, and blocks on missing product rules (`spec-gap`) or `[Out of Scope]` leakage rather than guessing
 - Uses embedded `Research Context` as committed scope and checks the exact legacy or bundled `RESEARCH.md` source only for revision drift
 - `--list` mode is read-only: shows available plan files and exits
 - `--without-plan <description>` mode (inline):
@@ -410,7 +414,7 @@ Verifies completed implementation against the plan:
 
 - **Task completion audit** — goes through every task in the plan, uses `Glob`/`Grep`/`Read` to confirm the code actually implements each requirement. Reports `COMPLETE`, `PARTIAL`, or `NOT FOUND` per task
 - **Original request context** — uses `## Original Request` as the original scope context when present, while the task list and committed `Research Context` remain the executable verification inputs
-- **Research-backed plan audit** — verifies against embedded `Research Context` when present, checks its exact legacy or bundled source for revision drift, and emits `WARN [research-drift]` instead of applying newer Active Summary requirements silently
+- **Research & Spec audit** — verifies against embedded `Research Context` and `## Spec Context` when present, checks their exact sources for revision/`SHA256` drift (`WARN [research-drift]` / `WARN [spec-drift]`), and runs a read-only **Spec Gate** (Spec Traceability Matrix, extension points, NFR/pagination checks, `[Out of Scope]` leakage)
 - **Build & test check** — runs the project's build command, test suite, and linters on changed files
 - **Consistency checks** — searches for leftover `TODO`/`FIXME`/`HACK`, undocumented environment variables, missing dependencies, plan-vs-code naming drift
 - **Context gates (read-only)** — checks architecture/roadmap/rules alignment before final status; missing optional roadmap/rules files are warnings

@@ -49,6 +49,15 @@ Milestone: "[milestone name from ROADMAP.md]"  # or "none"
 Also completes: "[additional selected milestone]"  # optional; repeat once per remaining milestone
 Rationale: [1 short sentence]
 
+## Spec Context (optional)
+<!-- Required when active files in paths.specs govern this plan. Do not duplicate full spec prose; pin exact paths, versions, and SHA256 digests for drift checks. -->
+Specs:
+- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, SHA256: <file-sha256>)
+- `.ai-factory/specs/01-<context>.md` (Version: 1.0.0, SHA256: <file-sha256>)
+In-Scope Requirements: SPEC-<CTX>-REQ-001..005, SPEC-<CTX>-INV-001, SPEC-NFR-PAGE-001
+Extension Points Reserved: SPEC-<CTX>-EXT-002 (<PortOrField>)
+Excluded (Out of Scope): SPEC-<CTX>-EXT-004 (<ExcludedFeature>)
+
 ## Research Context (optional)
 <!-- Only when a selected legacy or ultra-bundle RESEARCH.md influenced this plan, copy/paste the relevant Active Summary here -->
 Source: `.ai-factory/RESEARCH.md` (Active Summary, Updated: YYYY-MM-DD HH:MM, SHA256: <active-summary-sha256>)

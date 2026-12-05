@@ -861,7 +861,9 @@ warmup:
 # Workflow Settings
 workflow:
   explore_mode: regular            # regular | ultra; explicit mode wins
+  roadmap_mode: regular            # regular | ultra; explicit regular/ultra wins
   plan_mode: ask                   # ask | fast | full | ultra; explicit mode wins
+  spec_policy: optional            # optional | recommended | required (missing-spec behavior)
   improve_check: false             # true enables +check; --no-check overrides once
   fix_mode: ask                    # ask | now | plan; --fix-now / --plan-first wins
   fix_patch: true                  # learning patch; --patch / --no-patch wins
@@ -1162,9 +1164,9 @@ advances the current patch cursor for transferred evidence.
 ## Best Practices
 
 ### Artifact Ownership and Context Gates
-- Keep context artifact ownership command-scoped (roadmap by `/aif-roadmap`, rules by `/aif-rules`, architecture by `/aif-architecture`, research by `/aif-explore`).
+- Keep context artifact ownership command-scoped (roadmap and `ultra` specs by `/aif-roadmap`, rules by `/aif-rules`, architecture by `/aif-architecture`, research by `/aif-explore`).
 - Treat `/aif-rules-check`, `/aif-commit`, `/aif-review`, and `/aif-verify` as read-only consumers of context artifacts by default.
-- Use `WARN` for non-blocking gate findings (missing optional files, ambiguous mapping) and `ERROR` for blocking violations.
+- Use `WARN` for non-blocking gate findings (missing optional files, ambiguous mapping, `WARN [spec-drift]`) and `ERROR` for blocking violations.
 - Parseable quality gates append a final `aif-gate-result` JSON block with lowercase `pass` / `warn` / `fail` status values; see [Quality Gates](quality-gates.md).
 
 ### Logging
