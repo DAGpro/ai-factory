@@ -10,19 +10,20 @@ Specification changes mid-project must never silently invalidate active work. Fo
    - Read `<paths.specs>/00-overview.md` and all `<NN>-*.md` context files.
    - Read `paths.roadmap` (if present) and scan active plans (`paths.plan`, `paths.plans/*.md`, `paths.plans/*/index.md`) in read-only mode to find any `## Spec Context` or `SPEC-*` IDs affected by the change.
 2. **Impact & Domino Analysis:**
-   - Classify the requested change:
-     - **Clarification (non-breaking):** resolves ambiguity without changing existing `accepted` behavior;
-     - **Behavioral change / Extension promotion:** alters an existing `REQ`/`INV`/`NFR`, state transition, data model, or moves an item between `[Out of Scope]` / `[Backlog]` / `[MVP]`;
-     - **Superseding change:** replaces an earlier rule (`status: superseded` or explicit changelog deprecation).
+   - Classify the requested change and its downstream impact (never blindly invalidate an entire active plan on `spec-drift`; re-evaluate only the affected `SPEC-*` IDs and tasks):
+     - **Clarification (non-breaking):** resolves ambiguity without changing existing `accepted` behavior (no task replanning required);
+     - **Behavioral change / Extension promotion:** alters an existing `REQ`/`INV`/`NFR`, state transition, data model, or moves an item between `[Out of Scope]` / `[Backlog]` / `[MVP]` (re-evaluate affected tasks, architecture/interfaces, and tests);
+     - **Superseding change:** replaces an earlier rule (`status: superseded` with valid `supersedes` target and explicit changelog deprecation; audit active tasks and implemented code against the replacement).
+   - **Dependency-closure check:** across `update`, adding/modifying a bounded context, and `supersede` (as well as `promote`), verify no `accepted` capability or context depends on an unpromoted `[Backlog]` capability or `superseded` context without an explicit migration path.
    - Check every sibling context for domino effects (shared entities, events, deletion rules, NFR overrides).
    - Check `paths.roadmap` milestones and every active plan referencing the affected files/IDs.
-3. **Explicit User Confirmation (Mandatory):**
+3. **Explicit User Confirmation & Lifecycle Approval (Mandatory):**
    - Present a concise Impact Summary:
      - Modified spec files and `SPEC-*` IDs;
      - Domino impacts on sibling contexts;
      - Affected milestones in `paths.roadmap` (if any);
      - Active plans whose `## Spec Context` SHA256 will drift (`WARN [spec-drift]`).
-   - Ask for explicit confirmation before writing. In `HANDOFF_MODE=1` or non-interactive runs, do **NOT** execute spec mutations — return the proposed impact as a blocker for human/spec-team decision.
+   - Ask for explicit confirmation before writing. Specification completeness (`Open Questions` empty and checks passing) is distinct from user approval: never transition `draft → accepted` without explicit user/owner confirmation, and record the confirming role/session in `Spec Changelog`. In `HANDOFF_MODE=1` or non-interactive runs, do **NOT** execute spec mutations — return the proposed impact as a blocker for human/spec-team decision.
 4. **Apply Update Atomically (Staging & Recovery):**
    - Prepare and validate all modified contents first (`<NN>-<context>.md`, `00-overview.md`, and `paths.roadmap` if affected), checking ID uniqueness and cross-context consistency before writing.
    - Read existing `paths.roadmap` before editing it so `[x]` milestones and `## Completed` history are never lost.
@@ -46,9 +47,9 @@ When running `/aif-roadmap [ultra] promote` (or `update` with no `<target>` when
 Run all checks below without modifying any file (use `ai-factory spec check --json` and `ai-factory audit-artifacts --json` when available; if CLI binaries are unavailable in the runtime, perform the markdown checks below and explicitly report which CLI checks were skipped rather than claiming a full pass). Classify findings as `FAIL` (blocking) or `WARN` (advisory):
 
 1. **Structural & Discovery Integrity (`is_active_spec`):**
-   - `00-overview.md` exists, contains `<!-- aif:spec-mode:modular -->` exactly once, AND carries valid YAML frontmatter `type: spec` (`FAIL` if missing or malformed).
-   - Every `<NN>-*.md` context file carries `<!-- aif:spec-mode:modular -->` + `type: spec` and is listed in `00-overview.md` Bounded Contexts Map (`WARN` if unindexed).
-   - YAML frontmatter `id` values are unique; `depends_on` / `affects` point to existing `id`s with no cycles (consistent with `ai-factory audit-artifacts`).
+   - `00-overview.md` exists, contains `<!-- aif:spec-mode:modular -->` exactly once outside fenced code blocks, AND carries valid YAML frontmatter `type: spec` and valid `status` (`draft | accepted | superseded`) (`FAIL` if missing or malformed; `WARN [spec-inactive-dir]` if `paths.specs` contains only unmarked legacy files with no `00-overview.md` and no active contexts).
+   - Every `<NN>-*.md` context file carries `<!-- aif:spec-mode:modular -->` + `type: spec` + valid `status` (`draft | accepted | superseded`), preserves section anchors (`<!-- aif:section:scope-register -->`, `<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`, `<!-- aif:section:changelog -->`), and is listed in `00-overview.md` Bounded Contexts Map (`WARN` if unindexed).
+   - YAML frontmatter `id` values are unique; `depends_on` and `supersedes` (required on `status: superseded`) point to existing `id`s with no dependency cycles and no active spec depending on a `superseded` spec (`FAIL`).
 2. **ID, Traceability & `ROADMAP.md` Alignment:**
    - No duplicate `SPEC-*` IDs across all files (`FAIL`); `SPEC-<CTX>-EXT-*` is used only for `[Backlog + extension point]` contracts, while scope rows use `SPEC-<CTX>-CAP-*`.
    - Every `[MVP]` capability links via `Linked Reqs` to at least one EARS `REQ`/`INV`/`NFR` and at least one `AC` (`FAIL`).
@@ -64,7 +65,7 @@ Run all checks below without modifying any file (use `ai-factory spec check --js
    - Scan for vague adjectives/phrases without observable criteria (*"properly", "fast", "as needed", "etc."*).
    - Ensure no `Open Questions` remain on contexts marked `status: accepted` (`FAIL` if `accepted` still has blocking open questions).
 5. **Downstream Drift Check (Advisory):**
-   - Compare normalized `SHA256` of normative spec files (`00-overview.md` and `<NN>-*.md`, excluding `Spec Changelog` and volatile frontmatter metadata) against `## Spec Context` in active plans; report any stale active plan as `WARN [spec-drift]` and draft specs as `WARN [spec-draft]`.
+   - Compare normalized `SHA256` of normative spec files (`00-overview.md` and `<NN>-*.md`, excluding `Spec Changelog` / `<!-- aif:section:changelog -->` and volatile frontmatter metadata) against `## Spec Context` in active plans; report stale plans as `WARN [spec-drift]`, draft specs as `WARN [spec-draft]`, missing/unverified `SHA256` pins as `WARN [spec-unpinned]`, malformed pin metadata as `WARN [spec-context-invalid]`, and missing target files as `WARN [spec-ref-missing]`.
 
 ## 3. Coverage & Status Summary (`status`)
 

@@ -49,11 +49,12 @@ export function registerSpecCommands(program: Command): void {
   spec
     .command('check [specsDir]')
     .description('Run deterministic read-only integrity, coverage, and plan-drift checks on paths.specs')
+    .option('--dir <specsDir>', 'Override paths.specs directory')
     .option('--json', 'Print machine-readable JSON')
     .option('--strict', 'Treat warnings as failures')
     .action(async (specsDir: string | undefined, options: SpecCommandOptions) => {
       try {
-        const report = await checkSpecs(process.cwd(), specsDir);
+        const report = await checkSpecs(process.cwd(), options.dir ?? specsDir);
         const failCount = report.findings.filter(f => f.level === 'fail').length;
         const warnCount = report.findings.filter(f => f.level === 'warn').length;
         const shouldFail = options.strict ? failCount + warnCount > 0 : failCount > 0;
@@ -94,10 +95,11 @@ export function registerSpecCommands(program: Command): void {
   spec
     .command('status [specsDir]')
     .description('Show read-only spec coverage counts and plan SHA-256 drift status')
+    .option('--dir <specsDir>', 'Override paths.specs directory')
     .option('--json', 'Print machine-readable JSON')
     .action(async (specsDir: string | undefined, options: SpecCommandOptions) => {
       try {
-        const report = await getSpecStatus(process.cwd(), specsDir);
+        const report = await getSpecStatus(process.cwd(), options.dir ?? specsDir);
         if (options.json) {
           console.log(JSON.stringify(report, null, 2));
           return;

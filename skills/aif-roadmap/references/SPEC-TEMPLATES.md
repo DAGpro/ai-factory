@@ -4,6 +4,7 @@ Use these canonical templates when creating `00-overview.md` and `<NN>-<context>
 Adapt human-readable headings, table captions, and prose to `language.artifacts` and `language.technical_terms`.
 **Keep exact compatibility tokens unchanged:**
 - `<!-- aif:spec-mode:modular -->`
+- Section anchors (`<!-- aif:section:contexts-map -->`, `<!-- aif:section:scope-register -->`, `<!-- aif:section:changelog -->`, `<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`)
 - YAML frontmatter keys (`id`, `type`, `status`, `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`)
 - Requirement/AC IDs (`SPEC-*`)
 - Status tags (`[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`)
@@ -57,6 +58,7 @@ affects: []
 | [Term] | [Clear definition] | [context-slug] | [synonyms to avoid] |
 
 ## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
 |---|---|---|---|---|---|
 | 01 | `CTX` | [01-ctx.md](01-ctx.md) | [Core responsibility] | [Preset name] | `draft` |
@@ -67,6 +69,7 @@ affects: []
 | [01-ctx: Core choice] | [02-other] | [What must be stored/exposed/preserved] |
 
 ## 5. Master Scope Register
+<!-- aif:section:scope-register -->
 <!-- `[MVP]` marks items scheduled in the active delivery wave (initial release or promoted wave); distinguish waves via `Target Milestone`. -->
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract (if `[Backlog + extension point]`) | Target Milestone |
 |---|---|---|---|---|---|---|
@@ -85,6 +88,7 @@ affects: []
 - `SPEC-NFR-LOG-001` [MVP]: [Structured logging & audit trail]
 
 ## 7. Spec Changelog
+<!-- aif:section:changelog -->
 | Version | Date | Author / Session | Summary of Changes | Affected Downstream Artifacts |
 |---|---|---|---|---|
 | 1.0.0 | YYYY-MM-DD | `/aif-roadmap ultra init` | Initial overview, NFR baseline, and `ROADMAP.md` sequence | `—` |
@@ -127,6 +131,7 @@ affects: []
 | [Core item] | [Opt A vs Opt B] | [Trade-offs] | [Opt A] | [Impact or none] |
 
 ## 4. Layer 3 — Extensions & Scope Triage
+<!-- aif:section:extensions -->
 | Cap ID | Capability | Status | Linked Reqs | Extension Point Contract (if applicable) | Rationale |
 |---|---|---|---|---|---|
 | `SPEC-<CTX>-CAP-001` | [Feature] | `[MVP]` | `SPEC-<CTX>-REQ-001, SPEC-<CTX>-INV-001, SPEC-<CTX>-AC-001` | `—` | [Why MVP] |
@@ -152,6 +157,7 @@ affects: []
 - `SPEC-<CTX>-EXT-001` [Backlog + extension point]: THE SYSTEM SHALL expose `[Port/Event/Field]` without active implementation in MVP.
 
 ## 7. Acceptance Criteria (`Given / When / Then`)
+<!-- aif:section:acceptance-criteria -->
 | AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
 |---|---|---|---|---|
 | `SPEC-<CTX>-AC-001` | `SPEC-<CTX>-REQ-001` | `Positive` | **Given** ... **When** ... **Then** ... | `integration` |
@@ -160,6 +166,7 @@ affects: []
 | `SPEC-<CTX>-AC-004` | `SPEC-<CTX>-EXT-001` | `Extension-Contract` | **Given** ... **When** ... **Then** ... | `unit` |
 
 ## 8. Open Questions / Blockers
+<!-- aif:section:open-questions -->
 - [None, or explicit unresolved items blocking `status: accepted`]
 ```
 

@@ -2,6 +2,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import chalk from 'chalk';
 import { readTextFile } from '../../utils/fs.js';
+import { compareCodePoints, detectDependencyCycles, isInsideProject, parsePlanSpecContext } from '../../core/spec.js';
 
 type RelationField = 'depends_on' | 'affects' | 'implements' | 'verifies' | 'documents' | 'supersedes';
 
@@ -65,11 +66,6 @@ function emptyRelations(): Record<RelationField, string[]> {
 
 function normalizeRelPath(projectDir: string, filePath: string): string {
   return path.relative(projectDir, filePath).replaceAll('\\', '/');
-}
-
-function isInsideProject(canonicalProjectDir: string, candidate: string): boolean {
-  const relative = path.relative(canonicalProjectDir, candidate);
-  return relative === '' || (!relative.startsWith('..') && !path.isAbsolute(relative));
 }
 
 function stripInlineComment(value: string): string {
@@ -235,7 +231,7 @@ async function collectMarkdownFiles(projectDir: string, targets: string[], isExp
     }
 
     const entries = await fs.readdir(canonicalPath, { withFileTypes: true });
-    entries.sort((a, b) => a.name.localeCompare(b.name));
+    entries.sort((a, b) => compareCodePoints(a.name, b.name));
 
     for (const entry of entries) {
       const entryPath = path.join(canonicalPath, entry.name);
@@ -270,7 +266,7 @@ async function collectMarkdownFiles(projectDir: string, targets: string[], isExp
   }
 
   return {
-    files: [...files].sort((a, b) => a.localeCompare(b)),
+    files: [...files].sort(compareCodePoints),
     findings,
   };
 }
@@ -283,58 +279,6 @@ function hasIncomingRelation(artifactId: string, artifacts: ArtifactRecord[], fi
   return artifacts.some(artifact =>
     fields.some(field => artifact.relations[field].includes(artifactId)),
   );
-}
-
-function detectDependencyCycles(artifacts: ArtifactRecord[]): string[][] {
-  const byId = new Map(artifacts.map(artifact => [artifact.id, artifact]));
-  const cycles: string[][] = [];
-  const visiting = new Set<string>();
-  const visited = new Set<string>();
-  const stack: string[] = [];
-
-  function visit(id: string): void {
-    if (visiting.has(id)) {
-      const start = stack.indexOf(id);
-      if (start >= 0) {
-        cycles.push([...stack.slice(start), id]);
-      }
-      return;
-    }
-
-    if (visited.has(id)) return;
-
-    const artifact = byId.get(id);
-    if (!artifact) return;
-
-    visiting.add(id);
-    stack.push(id);
-    for (const targetId of artifact.relations.depends_on) {
-      visit(targetId);
-    }
-    stack.pop();
-    visiting.delete(id);
-    visited.add(id);
-  }
-
-  for (const artifact of artifacts) {
-    visit(artifact.id);
-  }
-
-  return cycles;
-}
-
-function extractImplicitSpecPaths(content: string): string[] {
-  const match = content.match(/^##\s+Spec Context[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
-  if (!match) return [];
-
-  const paths: string[] = [];
-  for (const line of match[1].split(/\r?\n/)) {
-    const bullet = line.match(/^\s*-\s+`([^`]+\.md)`/);
-    if (bullet) {
-      paths.push(bullet[1].replaceAll('\\', '/').replace(/^\.\//, ''));
-    }
-  }
-  return paths;
 }
 
 function auditRecords(
@@ -423,7 +367,8 @@ function auditRecords(
     }
   }
 
-  for (const cycle of detectDependencyCycles(artifacts)) {
+  const dependencyAdjacency = new Map(artifacts.map(artifact => [artifact.id, artifact.relations.depends_on]));
+  for (const cycle of detectDependencyCycles(dependencyAdjacency)) {
     findings.push({
       level: 'fail',
       message: `Dependency cycle: ${cycle.join(' -> ')}`,
@@ -472,6 +417,7 @@ function printHumanReport(artifacts: ArtifactRecord[], findings: Finding[], mark
 
 export async function auditArtifactsCommand(paths: string[] = [], options: AuditOptions = {}): Promise<void> {
   const projectDir = process.cwd();
+  const canonicalProjectDir = await fs.realpath(projectDir);
   const targets = paths.length > 0 ? paths : DEFAULT_TARGETS;
   const explicitTargets = paths.length > 0;
   const { files: markdownFiles, findings: collectionFindings } = await collectMarkdownFiles(projectDir, targets, explicitTargets);
@@ -483,17 +429,20 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
     const content = await readTextFile(file);
     if (!content) continue;
 
-    for (const refPath of extractImplicitSpecPaths(content)) {
-      implicitSpecRefs.add(refPath);
+    const fields = parseFrontmatter(content);
+    const artifactType = fields ? first(fields, 'type')?.toLowerCase() : undefined;
+    if (artifactType !== 'spec' && artifactType !== 'requirement' && artifactType !== 'requirements') {
+      for (const ref of parsePlanSpecContext(content)) {
+        implicitSpecRefs.add(ref.specFile.replace(/^\.\//, ''));
+      }
     }
 
-    const fields = parseFrontmatter(content);
     if (!fields) {
       markdownWithoutMetadata += 1;
       continue;
     }
 
-    const artifact = toArtifact(projectDir, file, fields);
+    const artifact = toArtifact(canonicalProjectDir, file, fields);
     if (artifact) {
       artifacts.push(artifact);
     } else {

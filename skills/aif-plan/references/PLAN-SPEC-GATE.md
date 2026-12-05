@@ -21,7 +21,7 @@ When `spec_files_found = false`:
 
 ## 3. Lifecycle Status Gate (`draft` / `accepted` / `superseded`)
 
-Inspect `status` independently on `00-overview.md` and every selected `<NN>-<context>.md` (plus transitive `depends_on` contexts):
+Inspect `status` independently on `00-overview.md` and every selected `<NN>-<context>.md` (plus transitive `depends_on` contexts). Completeness (`Open Questions: None`) is distinct from approval — only specs explicitly confirmed by the user/owner carry `status: accepted`:
 - `accepted`: authoritative contract for planning.
 - `draft`: working draft, NOT yet an accepted contract:
   - Under `workflow.spec_policy: required` (or in `HANDOFF_MODE=1` when `draft` leaves unresolved rules): emit `ERROR [spec-draft]` (with `handoff_outcome: blocked_external` / `blocker: spec-gap` in `HANDOFF_MODE=1`) and STOP, directing the user to review and accept the spec via `/aif-roadmap ultra`.
@@ -50,7 +50,8 @@ Inspect `status` independently on `00-overview.md` and every selected `<NN>-<con
 
 1. Compute the normalized `SHA256` digest of each pinned spec file (`00-overview.md`, relevant `<NN>-*.md`, and transitive `depends_on` contexts):
    - Prefer `ai-factory spec hash <file...>` when the CLI is available.
-   - Otherwise normalize each file in memory (CRLF → LF, remove HTML comment blocks, omit volatile frontmatter keys `version:`/`updated:`/`affects:`/`owners:` and the `## ... Spec Changelog` section, trim trailing whitespace per line, single trailing newline) and compute SHA-256 via `shasum -a 256` / `sha256sum` stdin.
+   - Otherwise run the bundled zero-dependency helper `node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" <file...>` (or `references/spec-hash.mjs` in flat workflow installations).
+   - Never normalize spec files "in memory" or guess digests. If neither `ai-factory spec hash` nor `node` is available in the runtime, record `SHA256: unverified` and note in the plan output that deterministic spec hashing could not run (`WARN [spec-unpinned]`).
 2. Write `## Spec Context` using `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` with exact compatibility keys:
    - `Specs:` (each file path, `Version:`, `Status:`, `SHA256:`)
    - `In-Scope Requirements:` (explicit comma-separated `SPEC-*` IDs — never `..` ranges)

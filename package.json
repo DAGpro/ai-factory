@@ -106,7 +106,8 @@
       "examples/**",
       "skills/aif-quality-setup/tests/fixtures/**",
       "skills/aif/references/update-config.mjs",
-      "skills/aif-review/references/pr-source.mjs"
+      "skills/aif-review/references/pr-source.mjs",
+      "skills/aif-roadmap/references/spec-hash.mjs"
     ],
     "ignoreDependencies": [
       "@cutcode/ai-tester"
