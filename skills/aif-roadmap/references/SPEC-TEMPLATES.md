@@ -41,6 +41,7 @@ affects: []
 - **Early Security Gate Trigger:** [Yes/No — contexts with user input, UI, uploads, or auth requiring `/aif-security-checklist` on first delivery milestones]
 
 ### Market Landscape & Competitor Pain-Point Matrix
+<!-- For internal tools, CLIs, or user-supplied specs where competitive analysis does not apply, record "N/A — focused/user-specified scope". -->
 | Class / Analog | Strengths | Systemic Weaknesses | Our Stance (Adopt / Reject / Differentiate) |
 |---|---|---|---|
 | [Incumbent / Archetype] | [What works well] | [Structural pain points] | [What we keep, avoid, or beat] |
@@ -66,6 +67,7 @@ affects: []
 | [01-ctx: Core choice] | [02-other] | [What must be stored/exposed/preserved] |
 
 ## 5. Master Scope Register
+<!-- `[MVP]` marks items scheduled in the active delivery wave (initial release or promoted wave); distinguish waves via `Target Milestone`. -->
 | Context | Item | Status | Extension Contract (if `[Backlog + extension point]`) | Target Milestone |
 |---|---|---|---|---|
 | `CTX` | [Capability] | `[MVP]` | `—` | [Milestone or TBD] |

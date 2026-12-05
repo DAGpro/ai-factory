@@ -275,19 +275,20 @@ Unavailable UI uses plain-text choices; background runs return pending choices.
 See [roadmap-next settings](config-reference.md#roadmap-next-defaults) for fallback
 precedence, user-owned capacities and invalid-value behavior.
 
-### `/aif-roadmap [regular|ultra [init|context <name>|update|check|status]|check|vision]`
+### `/aif-roadmap [regular|ultra|init|context <name>|promote|update [<target>]|spec-check|status|check|vision]`
 Creates or updates a strategic project roadmap, or runs `ultra` mode to author Domain-Driven Technical Specifications in `paths.specs` and sequence `ROADMAP.md` from them:
 ```
 /aif-roadmap                              # Analyze project and create/update roadmap (regular)
 /aif-roadmap SaaS for project management  # Create roadmap from vision
 /aif-roadmap check                        # Auto-scan codebase, mark done milestones
 /aif-roadmap ultra                        # Interactive Domain-Driven specs + sequenced ROADMAP.md
-/aif-roadmap ultra context billing        # Add/deepen bounded context spec and sync ROADMAP.md
-/aif-roadmap ultra check                  # Validate EARS/GWT format and cross-context consistency
-/aif-roadmap ultra status                 # Read-only coverage summary and active revisions
+/aif-roadmap context billing              # Add/deepen bounded context (auto-routed when 00-overview.md exists)
+/aif-roadmap promote                      # Interactively promote [Backlog] items to active scope + ROADMAP.md
+/aif-roadmap spec-check                   # Validate EARS/GWT format and cross-context consistency (also `ultra check`)
+/aif-roadmap status                       # Read-only coverage summary and active revisions
 ```
 - **Regular mode:** reads resolved description, architecture, and (when present) `paths.specs` read-only to align milestones with `[MVP]` capabilities, extension points, cross-context dependencies, and `[Out of Scope]` boundaries; supports `check` for automated codebase progress scanning
-- **Ultra mode** (leading `ultra` token or `workflow.roadmap_mode: ultra`; leading `regular` overrides config): decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`), runs 3-layer analysis, state machines, NFRs, EARS rules (`SPEC-<CTX>-*`), and `Given/When/Then` criteria, checks legacy files in `paths.specs` safely, and derives/syncs `ROADMAP.md` milestones in delivery order; see [Domain Specifications](specs.md)
+- **Ultra mode** (leading `ultra` token, `workflow.roadmap_mode: ultra`, or automatically for `context`/`promote`/`update`/`spec-check`/`status` once `00-overview.md` exists; leading `regular` overrides config): decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`) with adaptive fast-track discovery for focused/pre-researched tools, runs 3-layer analysis, state machines, NFRs, EARS rules (`SPEC-<CTX>-*`), and `Given/When/Then` criteria, checks legacy files in `paths.specs` safely, supports interactive backlog promotion (`promote`), and derives/syncs `ROADMAP.md` milestones in delivery order; see [Domain Specifications](specs.md)
 - Milestones are high-level goals (not granular tasks — that's `/aif-plan`)
 - `/aif-implement` automatically marks roadmap milestones done when work completes
 

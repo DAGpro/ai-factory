@@ -18,10 +18,11 @@
 ```text
 /aif-roadmap ultra                  # Full interactive Domain-Driven Specification + sequenced ROADMAP.md
 /aif-roadmap ultra init             # Initialize 00-overview.md, first contexts, and ROADMAP.md
-/aif-roadmap ultra context <name>   # Add/deepen a bounded context file and sync ROADMAP.md
-/aif-roadmap ultra update           # Propose spec amendments via Change Log + revision bump
-/aif-roadmap ultra check            # Audit internal consistency, EARS/GWT format, and cross-context conflicts
-/aif-roadmap ultra status           # Read-only coverage summary, context map, and active SHA256 revisions
+/aif-roadmap context <name>         # Add/deepen bounded context (auto-routed once 00-overview.md exists; or `ultra context <name>`)
+/aif-roadmap promote                # Interactively promote [Backlog] / [Backlog + extension point] items to active scope + ROADMAP.md
+/aif-roadmap update [target]        # Propose spec amendments via Change Log + revision bump
+/aif-roadmap spec-check             # Audit EARS/GWT format and cross-context consistency (also `ultra check`)
+/aif-roadmap status                 # Read-only coverage summary, context map, and active SHA256 revisions
 ```
 
 ### Legacy `paths.specs` Safety Check
@@ -32,11 +33,11 @@ AI Factory 2.x previously documented `paths.specs` as an unused placeholder for 
 
 ## Pre-Spec Discovery & Three-Layer Methodology
 
-Before creating `00-overview.md` or proposing bounded contexts, `/aif-roadmap ultra init` runs a **Domain Discovery, Benchmarking & Clarification** step:
+Before creating `00-overview.md` or proposing bounded contexts, `/aif-roadmap ultra init` runs an **Adaptive Domain Discovery, Benchmarking & Clarification** step:
 - Audits `DESCRIPTION.md`, starter scaffolding, and speculative/example folders in `ARCHITECTURE.md` as **unverified hypotheses** rather than fixed product contexts, separating real domain code from setup drafts.
 - Runs an **Intent & Scope Gate** for broad or benchmark-anchored prompts to clarify product ambition (modern-stack replacement, category-wide next-gen platform, or vertical niche) before deep benchmarking.
-- Compares 3–4 modern implementation archetypes and competitor classes (using `WebSearch`/`WebFetch` when available, or structured domain analysis offline), capturing a **Market Landscape & Competitor Pain-Point Matrix** and a **System Requirements & Solution Options Matrix** while explicitly rejecting legacy anti-patterns (*Anti-Anchoring rule*).
-- Clarifies foundational positioning axes one decision at a time — target audience & differentiator, separated **delivery & ownership model** vs. **deployment & scaling topology**, extensibility/isolation boundary, and operational complexity budget — running an explicit **Feasibility Check** before locking bounded contexts.
+- For broad/greenfield or analog-anchored products, compares 3–4 modern implementation archetypes and competitor classes (using `WebSearch`/`WebFetch` when available, or structured domain analysis offline), capturing a **Market Landscape & Competitor Pain-Point Matrix** and a **System Requirements & Solution Options Matrix** while explicitly rejecting legacy anti-patterns (*Anti-Anchoring rule*). For focused internal tools, CLIs, or user-supplied/pre-researched scopes, **Fast-Track Discovery** skips competitive matrices (`N/A — focused/user-specified scope`) and jumps directly to unresolved boundaries and contexts.
+- Clarifies only unresolved positioning axes — target audience & differentiator, separated **delivery & ownership model** vs. **deployment & scaling topology**, extensibility/isolation boundary, and operational complexity budget — running an explicit **Feasibility Check** before locking bounded contexts.
 
 Once positioning is confirmed, `/aif-roadmap ultra` decomposes the system into bounded contexts and guides the user (or product leads) through three structured layers per context without assuming deep domain jargon:
 

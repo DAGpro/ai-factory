@@ -1,7 +1,7 @@
 ---
 name: aif-roadmap
 description: Create or update a project roadmap with major milestones, or run ultra mode to build modular domain-driven product specifications (TZ) and sequence ROADMAP.md from them. Use when user says "roadmap", "project plan", "milestones", "what to build next", or "specify requirements".
-argument-hint: "[regular | ultra [init | context <slug> | update <target> | check | status] | check | topic]"
+argument-hint: "[regular | ultra | init | context <slug> | update [<target>] | promote | spec-check | status | check | topic]"
 allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) WebSearch WebFetch Task AskUserQuestion Questions
 disable-model-invocation: true
 ---
@@ -78,8 +78,9 @@ Parse leading mode and subcommand from `$ARGUMENTS`:
 
 - Leading `regular` token → strip `regular` and enter **Regular Mode** (overrides `workflow.roadmap_mode: ultra` for this run).
 - Leading `ultra` token → strip `ultra` and enter **Ultra Mode** (overrides `workflow.roadmap_mode: regular` for this run).
-- Exact `check` (without leading `ultra`) → enter **Regular Mode 3: Check Progress** (codebase scan against `ROADMAP.md` milestones).
-- No leading `regular` or `ultra` token:
+- Exact `check` (without leading `ultra`) → enter **Regular Mode 3: Check Progress** (codebase scan against `ROADMAP.md` milestones; when active `paths.specs` exists, note `/aif-roadmap spec-check` if spec audit is also desired).
+- Leading spec subcommand without `ultra` (`init`, `context <slug>`, `update`, `promote`, `spec-check`, `status`) → automatically route into **Ultra Mode** when `<paths.specs>/00-overview.md` exists (with `<!-- aif:spec-mode:modular -->` or `type: spec`), `workflow.roadmap_mode: ultra`, or the explicit subcommand is `init` / `spec-check` / `promote`.
+- No leading `regular`, `ultra`, or spec subcommand:
   - Resolve from `workflow.roadmap_mode` (`regular` by default; `ultra` enters **Ultra Mode**).
 
 ### Regular Mode Routing
@@ -88,21 +89,22 @@ Read in full before proceeding: [Regular roadmap procedures](references/ROADMAP-
 - If `paths.specs` already has active specs (`00-overview.md` with `<!-- aif:spec-mode:modular -->` or `type: spec`), read them read-only so `ROADMAP.md` milestones stay aligned with `[MVP]`, extension points, domino order, `[Out of Scope]` exclusions, and early `/aif-security-checklist` notes.
 - Otherwise run Regular Mode 1 (Create) if `paths.roadmap` is missing, or Regular Mode 2 (Update) if it exists.
 
-### Ultra Mode Routing (`/aif-roadmap ultra ...`)
+### Ultra Mode Routing (`/aif-roadmap ultra ...` or auto-routed spec subcommands)
 Parse subcommand from the remainder after optional `ultra`:
 - `init [topic/vision]` → **Mode U1: Initialize Spec Overview, Context Map & Sequenced `ROADMAP.md`**
 - `context <slug> [notes]` → **Mode U2: 3-Layer Context Specification & Sync `ROADMAP.md`**
 - `update <target> [change]` → **Mode U3: Controlled Spec Update & Sync `ROADMAP.md`**
-- `check` → **Mode U4: Read-Only Spec Consistency & Drift Audit**
+- `promote [notes]` (or `update` without `<target>` when backlog items exist) → **Mode U6: Interactive Backlog Promotion & Sync `ROADMAP.md`**
+- `check` or `spec-check` → **Mode U4: Read-Only Spec Consistency & Drift Audit**
 - `status` → **Mode U5: Read-Only Coverage & Scope Summary**
 - No explicit subcommand:
   - If `<paths.specs>/00-overview.md` does not exist → **Mode U1 (`init`)** using remaining `$ARGUMENTS` as `[topic/vision]`.
-  - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` contains free-text topic/notes → preserve text and ask whether to treat it as `context <slug>`, `update <target>`, or a fresh `init` re-baseline (or `check`/`status`).
-  - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` is empty → ask user which action to perform (`context`, `update`, `check`, `status`).
+  - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` contains free-text topic/notes → preserve text and ask whether to treat it as `context <slug>`, `update <target>`, `promote`, or a fresh `init` re-baseline.
+  - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` is empty → ask user which action to perform (`context`, `promote`, `update`, `spec-check`, `status`).
 
 In `HANDOFF_MODE=1` or subagent runs:
-- Ultra `check` and `status` may run read-only.
-- Ultra `init`, `context`, and `update` require interactive user product decisions — never invent product scope, presets, or `[MVP]`/`[Out of Scope]` choices autonomously. Stop and return unresolved material decisions to the caller.
+- Ultra `check`/`spec-check` and `status` may run read-only.
+- Ultra `init`, `context`, `update`, and `promote` require interactive user product decisions — never invent product scope, presets, or `[MVP]`/`[Out of Scope]` choices autonomously. Stop and return unresolved material decisions to the caller.
 
 ---
 
@@ -134,11 +136,10 @@ Workflow:
 2. **Evidence & Hypothesis Audit:** Read `$ARGUMENTS`, `DESCRIPTION.md`, `ARCHITECTURE.md`, and `RESEARCH.md` (if present); inspect existing code if not greenfield. Separate **verified domain code** from **setup drafts/starter boilerplate** so early guesses never lock product design.
 3. **Intent & Scope Gate (when the topic is broad or benchmark-anchored, e.g., "competitor to X"):**
    - Before running deep market benchmarking, ask 1 focused question to clarify product ambition: (a) modern-stack replacement preserving incumbent ergonomics, (b) category-wide next-gen platform, or (c) focused vertical/niche solution.
-4. **Domain Discovery, Benchmarking & Positioning (MANDATORY before context design):**
-   - Investigate modern architectural paradigms, best practices, and leading solutions in the target domain (`WebSearch`/`WebFetch` when exposed and online; otherwise structured comparative analysis noting external search was skipped).
-   - **Anti-Anchoring Rule:** Never clone a named analog, competitor, or stereotypical default template 1-to-1. Compare **3–4 modern implementation archetypes** and incumbent classes, contrasting strengths against systemic pain points.
-   - Synthesize a **System Requirements & Solution Options Matrix** before splitting into contexts. For broad greenfield requests without `RESEARCH.md`, align on this matrix before locking contexts and NFRs.
-   - Ask focused **positioning questions** (one decision at a time) along separated axes — audience & differentiator, **delivery & tenancy model**, **deployment & scaling topology**, extensibility boundary, and **operational complexity budget**. Flag incompatible expectations immediately and propose compromises.
+4. **Adaptive Domain Discovery, Benchmarking & Positioning (before context design):**
+   - **Full Benchmarking (broad/greenfield or analog-anchored products):** Investigate modern architectural paradigms, best practices, and leading solutions (`WebSearch`/`WebFetch` when exposed and online; otherwise structured comparative analysis noting external search was skipped). Apply the **Anti-Anchoring Rule** (never clone one analog 1-to-1; compare **3–4 modern archetypes** and build a **System Requirements & Solution Options Matrix**).
+   - **Fast-Track Discovery (when scope/positioning is already clear):** When the user supplies detailed requirements, `RESEARCH.md` already settled system choices, or the project is a focused internal tool / CLI / library without market competition, skip external competitor matrices (record `N/A — focused/user-specified scope` in `00-overview.md`) and jump directly to confirming remaining boundaries and topology.
+   - Ask only unresolved **positioning questions** along separated axes — audience & differentiator, **delivery & tenancy model**, **deployment & scaling topology**, extensibility boundary, and **operational complexity budget** (reuse answers already present in `$ARGUMENTS`/`RESEARCH.md`; batch independent axes only if the active question tool supports it per `Runtime-aware questions`). Flag incompatible expectations immediately and propose compromises.
 5. **Propose Bounded Contexts & Glossary:** Derive contexts from confirmed positioning, paradigm, system decisions, and verified codebase; confirm boundaries + glossary one decision at a time. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture`.
 6. **Cross-Cutting NFRs:** Confirm concrete rules for auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, and observability.
 7. Write `<paths.specs>/00-overview.md` (`<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts) AND generate or update `paths.roadmap` (`ROADMAP.md`) in dependency order from `[MVP]` capabilities, cross-context domino ordering, `[Backlog + extension point]` seams, and early `/aif-security-checklist` notes (excluding `[Out of Scope]` items).
@@ -152,7 +153,7 @@ Read in full before starting:
 4. [Spec file templates](references/SPEC-TEMPLATES.md)
 
 Workflow:
-1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `ultra init` or confirm creating overview first). Read `00-overview.md` and existing `<NN>-*.md` contexts to detect cross-context dependencies.
+1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `ultra init` or confirm creating overview first). Read `00-overview.md` and only sibling `<NN>-*.md` files linked via `depends_on` or `Cross-Context Interactions` (avoid loading unrelated context files) to detect cross-context dependencies.
 2. **Layer 1 (Work Model & Presets):** Present 2–4 business modes/presets from basic to advanced and get user selection.
 3. **Layer 2 (Core Functionality & Domino Effect):** Present implementation options with pros/limitations and **cross-context domino impact** on sibling contexts; confirm choices.
 4. **Layer 3 (Extensions & Scope Triage):** Classify optional capabilities as `[MVP]`, `[Backlog + extension point]` (exact MVP stub/port/event/column), `[Backlog]`, or `[Out of Scope]`.
@@ -171,12 +172,22 @@ Workflow:
 3. Present exact proposed changes, affected `SPEC-*` IDs, roadmap milestone impacts, and active plans that will hit `WARN [spec-drift]`; require **explicit user approval** before any write.
 4. Update target `<NN>-<context>.md`, `00-overview.md` (`version`, `updated`, `Spec Changelog`), and `paths.roadmap` (only if milestone sequence or `[MVP]` scope changed, preserving completed `[x]` history). Never silently rewrite active plans — instruct the user to rebase via `/aif-improve` or `/aif-plan`.
 
-### Mode U4 & U5: Read-Only Audit (`ultra check`) & Summary (`ultra status`)
+### Mode U4 & U5: Read-Only Audit (`spec-check` / `ultra check`) & Summary (`status`)
 Read in full before starting:
 - [Update and audit protocol](references/SPEC-UPDATE-AND-AUDIT.md)
-- For `ultra check`, also read [NFR and lifecycle checklist](references/SPEC-NFR-AND-LIFECYCLES.md).
+- For `spec-check` / `ultra check`, also read [NFR and lifecycle checklist](references/SPEC-NFR-AND-LIFECYCLES.md).
 
-Both `ultra check` and `ultra status` are strictly **read-only** (no file edits). `ultra check` audits spec integrity, `[MVP]`/`[Backlog + extension point]` coverage, NFRs, vague EARS wording, `ROADMAP.md` sequence alignment, and `audit-artifacts` metadata. `ultra status` reports context scope counts and `## Spec Context` `SHA256` drift across active plans.
+Both `spec-check` (`ultra check`) and `status` are strictly **read-only** (no file edits). `spec-check` audits spec integrity, `[MVP]`/`[Backlog + extension point]` coverage, NFRs, vague EARS wording, `ROADMAP.md` sequence alignment, and `audit-artifacts` metadata. `status` reports context scope counts and `## Spec Context` `SHA256` drift across active plans.
+
+### Mode U6: Interactive Backlog Promotion (`promote`)
+Read in full before starting:
+1. [Update and audit protocol](references/SPEC-UPDATE-AND-AUDIT.md)
+2. [EARS and GWT specification guide](references/SPEC-EARS-AND-GWT.md)
+
+Workflow:
+1. Scan `00-overview.md` and all `<NN>-*.md` context files for `[Backlog + extension point]` and `[Backlog]` capabilities. If none exist, report that all cataloged items are already active or excluded, and stop.
+2. Present a numbered list grouped by context (with `EXT` seam IDs and dependencies) and let the user select which items to promote into the next delivery wave via `AskUserQuestion` (multi-select when supported, or numbered selection).
+3. Run the Mode U3 Controlled Update domino/drift check + Impact Summary confirmation, then promote selected items to active `[MVP]` scope (with `Target Milestone`), author/refine missing EARS `REQ`/`INV` and `Given / When / Then` `AC` criteria, update `00-overview.md` (`version`, `updated`, `Spec Changelog`), and add/order corresponding `- [ ]` milestones in `paths.roadmap` (`ROADMAP.md`, preserving `[x]` history).
 
 ---
 
