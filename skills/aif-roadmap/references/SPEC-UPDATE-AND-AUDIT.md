@@ -23,34 +23,38 @@ Specification changes mid-project must never silently invalidate active work. Fo
      - Affected milestones in `paths.roadmap` (if any);
      - Active plans whose `## Spec Context` SHA256 will drift (`WARN [spec-drift]`).
    - Ask for explicit confirmation before writing. In `HANDOFF_MODE=1` or non-interactive runs, do **NOT** execute spec mutations — return the proposed impact as a blocker for human/spec-team decision.
-4. **Apply Update Atomically:**
-   - Update target `<NN>-<context>.md`, `00-overview.md` (Glossary, Domino table, Scope Register, `affects` links when contexts are added or superseded, `version` bump, `updated` date, `Spec Changelog`), and `paths.roadmap` if milestone order or `[MVP]` scope changed (preserving completed `[x]` history).
+4. **Apply Update Atomically (Staging & Recovery):**
+   - Prepare and validate all modified contents first (`<NN>-<context>.md`, `00-overview.md`, and `paths.roadmap` if affected), checking ID uniqueness and cross-context consistency before writing.
+   - Read existing `paths.roadmap` before editing it so `[x]` milestones and `## Completed` history are never lost.
+   - Bump `version` and `updated` on **every** modified `<NN>-<context>.md` as well as `00-overview.md` (Glossary, Domino table, Scope Register, `affects` links when contexts are added or superseded, `version` bump, `updated` date, `Spec Changelog`).
+   - Write the coherent set (`<NN>-*.md` → `00-overview.md` → `paths.roadmap`) and re-run `spec-check` (`ai-factory spec check` if available). If a partial write error occurs midway, restore prior file contents from the pre-edit snapshot or STOP with the exact list of written vs unwritten files.
    - Do **NOT** edit `paths.plan` or `paths.plans/*` from `/aif-roadmap`. Output the exact follow-up commands (`/aif-improve` or `/aif-plan` rebase) for affected active plans.
 
 ## 1.1 Interactive Backlog Promotion (`promote`)
 
 When running `/aif-roadmap [ultra] promote` (or `update` with no `<target>` when backlog items exist):
 
-1. **Collect Backlog Inventory:** Scan `00-overview.md` (`Master Scope Register`) and all `<NN>-*.md` files for items tagged `[Backlog + extension point]` or `[Backlog]`. If none exist, report that no promotable backlog items remain and stop.
-2. **Select Next Wave:** Display items grouped by context, showing their `EXT` seam IDs and cross-context dependencies. Let the user pick which items to promote via `AskUserQuestion` (multi-select when supported, or numbered selection). In `HANDOFF_MODE=1`, stop and return the candidate list instead of choosing scope autonomously.
+1. **Collect Backlog Inventory:** Scan `00-overview.md` (`Master Scope Register`) and all `<NN>-*.md` files for items tagged `[Backlog + extension point]` or `[Backlog]`. If none exist, report that no promotable backlog items remain and stop (if invoked via `update` without `<target>`, ask which `<target>` (`overview` or `<slug>`) to update via Mode U3).
+2. **Select Next Wave & Check Dependency Closure:** Display items grouped by context, showing their `CAP` / `EXT` IDs and cross-context dependencies. Let the user pick which items to promote via `AskUserQuestion` (multi-select when supported, or numbered selection). **Dependency-closure rule:** do NOT promote a capability if any required `depends_on` capability or context remains unpromoted in `[Backlog]` — detect the missing dependencies and ask the user to (a) include them in the same wave, (b) anchor on an existing active contract, or (c) skip that item. In `HANDOFF_MODE=1`, stop and return the candidate list instead of choosing scope autonomously.
 3. **Promote & Complete Contracts:** Run Steps 2–4 of the Controlled Update Protocol (`update`) for the selected items:
    - Promote chosen items to `[MVP]` (active delivery wave) and assign `Target Milestone` in `00-overview.md`;
-   - Replace/expand reserved extension-point stubs with complete EARS `REQ`/`INV`/`NFR` rules and `Given / When / Then` `AC` criteria in each affected `<NN>-<context>.md`;
-   - Bump `00-overview.md` `version`, `updated`, and `Spec Changelog`, and add/order the new `- [ ]` milestones in `paths.roadmap` (`ROADMAP.md`) while keeping completed `[x]` milestones intact.
+   - Replace/expand reserved extension-point stubs with complete EARS `REQ`/`INV`/`NFR` rules and `Given / When / Then` `AC` criteria in each affected `<NN>-<context>.md`, updating `Linked Reqs`;
+   - Bump `version` and `updated` on every modified `<NN>-<context>.md` and `00-overview.md` (`version`, `updated`, `Spec Changelog`), and add/order the new `- [ ]` milestones in `paths.roadmap` (`ROADMAP.md`) while keeping completed `[x]` milestones and `## Completed` intact.
 
 ## 2. Read-Only Spec Audit (`check`)
 
-Run all checks below without modifying any file. Classify findings as `FAIL` (blocking) or `WARN` (advisory):
+Run all checks below without modifying any file (use `ai-factory spec check --json` and `ai-factory audit-artifacts --json` when available; if CLI binaries are unavailable in the runtime, perform the markdown checks below and explicitly report which CLI checks were skipped rather than claiming a full pass). Classify findings as `FAIL` (blocking) or `WARN` (advisory):
 
-1. **Structural & Discovery Integrity:**
-   - `00-overview.md` exists and contains `<!-- aif:spec-mode:modular -->` exactly once (`FAIL` if missing when other spec files exist).
-   - Every `<NN>-*.md` context file is listed in `00-overview.md` Bounded Contexts Map (`WARN` if unindexed).
+1. **Structural & Discovery Integrity (`is_active_spec`):**
+   - `00-overview.md` exists, contains `<!-- aif:spec-mode:modular -->` exactly once, AND carries valid YAML frontmatter `type: spec` (`FAIL` if missing or malformed).
+   - Every `<NN>-*.md` context file carries `<!-- aif:spec-mode:modular -->` + `type: spec` and is listed in `00-overview.md` Bounded Contexts Map (`WARN` if unindexed).
    - YAML frontmatter `id` values are unique; `depends_on` / `affects` point to existing `id`s with no cycles (consistent with `ai-factory audit-artifacts`).
-2. **ID & Coverage Integrity:**
-   - No duplicate `SPEC-*` IDs across all files (`FAIL`).
-   - Every `[MVP]` capability has at least one EARS `REQ`/`INV`/`NFR` and at least one `AC` (`FAIL`).
-   - Every `[Backlog + extension point]` capability defines a concrete extension contract (`EXT` ID + interface/event/column) (`FAIL` if missing).
+2. **ID, Traceability & `ROADMAP.md` Alignment:**
+   - No duplicate `SPEC-*` IDs across all files (`FAIL`); `SPEC-<CTX>-EXT-*` is used only for `[Backlog + extension point]` contracts, while scope rows use `SPEC-<CTX>-CAP-*`.
+   - Every `[MVP]` capability links via `Linked Reqs` to at least one EARS `REQ`/`INV`/`NFR` and at least one `AC` (`FAIL`).
+   - Every `[Backlog + extension point]` capability defines a concrete extension contract (`EXT` ID + interface/event/column + `Extension-Contract` `AC`) (`FAIL` if missing).
    - No item is marked `[MVP]` while contradicting an `[Out of Scope]` exclusion (`FAIL`).
+   - Every `[MVP]` row's `Target Milestone` (other than `TBD`) exists in `paths.roadmap`, and milestone ordering respects cross-context `depends_on` / domino order (`WARN` if missing or misordered).
 3. **Lifecycle & Cross-Cutting NFR Completeness:**
    - Stateful entities have both allowed AND explicitly forbidden transitions (`WARN` if forbidden transitions omitted).
    - Deletion/archiving/snapshot and concurrency/idempotency policies are defined (`WARN`/`FAIL` if stateful mutations lack them).
@@ -60,7 +64,7 @@ Run all checks below without modifying any file. Classify findings as `FAIL` (bl
    - Scan for vague adjectives/phrases without observable criteria (*"properly", "fast", "as needed", "etc."*).
    - Ensure no `Open Questions` remain on contexts marked `status: accepted` (`FAIL` if `accepted` still has blocking open questions).
 5. **Downstream Drift Check (Advisory):**
-   - Compare SHA256 of normative spec files (`00-overview.md` and `<NN>-*.md`) against `## Spec Context` in active plans; report any stale active plan as `WARN [spec-drift]`.
+   - Compare normalized `SHA256` of normative spec files (`00-overview.md` and `<NN>-*.md`, excluding `Spec Changelog` and volatile frontmatter metadata) against `## Spec Context` in active plans; report any stale active plan as `WARN [spec-drift]` and draft specs as `WARN [spec-draft]`.
 
 ## 3. Coverage & Status Summary (`status`)
 

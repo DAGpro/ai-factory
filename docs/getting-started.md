@@ -159,6 +159,11 @@ ai-factory upgrade
 # Audit artifact metadata links (frontmatter id/depends_on/affects/etc.)
 ai-factory audit-artifacts
 
+# Hash, audit, or summarize modular specifications (paths.specs)
+ai-factory spec hash
+ai-factory spec check
+ai-factory spec status
+
 # Discover declared project commands without executing them
 ai-factory commands
 ai-factory commands . packages/api packages/web --json

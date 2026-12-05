@@ -25,7 +25,7 @@ Rules:
   require exactly one `<!-- aif:plan-mode:ultra -->` before refinement;
   otherwise stop with a plan-integrity error.
 - Before research lookup, resolve `paths.research` from `.ai-factory/config.yaml` and derive its sibling `research/` root. Treat a direct child as an ultra research bundle only when `INDEX.md` has the exact research marker once and links its `RESEARCH.md` from `## Artifact Index`.
-- Resolve `paths.specs` (default `.ai-factory/specs/`) and `workflow.spec_policy` (`optional`|`recommended`|`required`) read-only; when active specs exist, emit `## Spec Context` (`SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, `Excluded (Out of Scope)`).
+- Resolve `paths.specs` (default `.ai-factory/specs/`) and `workflow.spec_policy` (`optional`|`recommended`|`required`) read-only; recognize active specs by `<!-- aif:spec-mode:modular -->` once AND `type: spec`, ignore `status: superseded`, block `status: draft` under `workflow.spec_policy: required` (`spec-gap`), and emit `## Spec Context` (`Version`, `Status`, normalized `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, `Deferred (Backlog)`, `Excluded (Out of Scope)`).
 - Preserve the exact untranslated `<!-- aif:plan-mode:ultra -->` marker once in
   ultra `index.md`, immediately after an optional first-line Handoff annotation.
 - Keep output short, concrete, and findings-first.

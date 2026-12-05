@@ -51,11 +51,14 @@ Comprehensive security checklist based on OWASP Top 10 (2021) and industry best 
 ## Config
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
-- **Paths:** `paths.security`
+- **Paths:** `paths.security`, `paths.specs` (default: `.ai-factory/specs/`)
 - **Language:** `language.ui` for prompts, audit summaries, and next-step guidance; `language.artifacts` for the ignored-item state artifact; `language.technical_terms` for human-readable technical terminology in the ignored-item artifact
 
 If config.yaml doesn't exist, use defaults:
 - SECURITY.md: `.ai-factory/SECURITY.md`
+- `paths.specs`: `.ai-factory/specs/`
+
+If active specs exist in `paths.specs` (`00-overview.md` with `<!-- aif:spec-mode:modular -->` and `type: spec`), read `00-overview.md` read-only (`Early Security Gate Trigger`, `SPEC-NFR-AUTH-*`, `SPEC-NFR-SEC-*`, `SPEC-NFR-RATE-*`) and prioritize contexts/endpoints marked for security gating.
 - `ui_language`: `en`
 - `artifact_language`: `en`
 - `technical_terms_policy`: `keep`

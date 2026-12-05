@@ -180,9 +180,9 @@ path may not exist:
 
 ```
 Status: blocked_external
-Blocker: requirement-conflict
+Blocker: <exact blocker from plan-polisher: requirement-conflict | spec-gap | spec-missing>
 ```
 
-Preserve the exact `blocker` value returned by `plan-polisher` unchanged (replacing `requirement-conflict` with `spec-gap` or `spec-missing` when returned).
+Preserve the exact `blocker` value returned by `plan-polisher` unchanged (never emit a literal `requirement-conflict` when `plan-polisher` returned `spec-gap` or `spec-missing`).
 
 If status is `needs-work`, include actionable next steps so the user knows what to address manually.

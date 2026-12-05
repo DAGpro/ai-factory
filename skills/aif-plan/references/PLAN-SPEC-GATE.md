@@ -1,0 +1,59 @@
+# aif-plan Domain Specification Gate & `## Spec Context`
+
+Read this reference only when `paths.specs` contains files or `workflow.spec_policy` is `recommended` or `required`.
+
+## 1. Active Spec Recognition (`is_active_spec`)
+
+A specification set in `paths.specs` is active only when:
+1. `<paths.specs>/00-overview.md` exists, contains `<!-- aif:spec-mode:modular -->` exactly once, AND carries valid YAML frontmatter with `type: spec`.
+2. Each context file `<NN>-<context>.md` carries `<!-- aif:spec-mode:modular -->` and valid YAML frontmatter `type: spec`.
+
+Ignore unmarked markdown files in `paths.specs` (legacy archived plans).
+
+## 2. Missing Spec Policy (`workflow.spec_policy`)
+
+When `spec_files_found = false`:
+- `optional` (default): proceed normally without warnings.
+- `recommended`: for `full` or `ultra`, emit `WARN [spec-missing] No specification found in <paths.specs>; consider running /aif-roadmap ultra before full/ultra planning.` and proceed (stay silent for `fast`).
+- `required`: for `full` or `ultra`:
+  - interactive mode → inform the user that `workflow.spec_policy: required` requires a specification in `<paths.specs>`, offer `/aif-roadmap ultra`, and STOP;
+  - `HANDOFF_MODE=1` → emit `ERROR [spec-missing]`, return `handoff_outcome: blocked_external` (`blocker: spec-missing`), and STOP without publishing `plan_ready`.
+
+## 3. Lifecycle Status Gate (`draft` / `accepted` / `superseded`)
+
+Inspect `status` independently on `00-overview.md` and every selected `<NN>-<context>.md` (plus transitive `depends_on` contexts):
+- `accepted`: authoritative contract for planning.
+- `draft`: working draft, NOT yet an accepted contract:
+  - Under `workflow.spec_policy: required` (or in `HANDOFF_MODE=1` when `draft` leaves unresolved rules): emit `ERROR [spec-draft]` (with `handoff_outcome: blocked_external` / `blocker: spec-gap` in `HANDOFF_MODE=1`) and STOP, directing the user to review and accept the spec via `/aif-roadmap ultra`.
+  - Under `optional` / `recommended` in interactive mode: emit `WARN [spec-draft]` listing the draft file(s) and open questions, and ask the user for explicit confirmation before planning against draft rules (or suggest accepting them first via `/aif-roadmap ultra`).
+- `superseded`: historical only; ignore as an active requirement source and warn if explicitly referenced without its superseding replacement.
+
+## 4. Transitive Dependencies & Scope Triage Rules
+
+1. Read `00-overview.md` (Glossary, Cross-Cutting NFRs, Domino Matrix, Master Scope Register, Early Security Gate Trigger) and every relevant `<NN>-<context>.md`.
+2. Follow `depends_on` frontmatter links and `Cross-Context Interactions` transitively so dependent context invariants and NFRs are included in `## Spec Context`.
+3. Enforce the four scope categories strictly:
+   - `[MVP]`: authoritative behavioral scope; map explicit `SPEC-*` IDs into `In-Scope Requirements:`.
+   - `[Backlog + extension point]`: only the reserved `SPEC-<CTX>-EXT-NNN` seam (port/event/column) may be implemented; list in `Extension Points Reserved:`. Do NOT implement the deferred feature itself.
+   - `[Backlog]`: deferred without MVP stubs; list in `Deferred (Backlog):` (`SPEC-<CTX>-CAP-NNN`) and forbid implementation until promoted via `/aif-roadmap promote`.
+   - `[Out of Scope]`: hard exclusion; list in `Excluded (Out of Scope):` (`SPEC-<CTX>-CAP-NNN`) and reject even if mentioned in the user request.
+
+## 5. No-Silent-Assumptions Gate & Early Security Trigger
+
+1. **No undeclared product decisions:** Never silently invent or assume behavior changing the data model, state machine, deletion/archiving/snapshot policy, concurrency/idempotency strategy, auth/ownership rules, pagination/limits, `[Backlog]` scope, or `[Out of Scope]` boundaries.
+2. **Detect spec gaps early:** If a required rule, NFR bound, or transition is missing from the active spec context:
+   - interactive mode → ask a focused clarifying question or route to `/aif-roadmap ultra update` and STOP before finalizing the plan;
+   - `HANDOFF_MODE=1` (and subagents) → do **NOT** prompt or guess defaults. Emit `ERROR [spec-gap]`, return `handoff_outcome: blocked_external` (`blocker: spec-gap`) listing the exact missing decisions, and STOP without publishing `plan_ready`.
+3. **Early security gate trigger:** When the spec/feature introduces user input, UI forms, file uploads, or auth/sessions on an early milestone, add an explicit reminder to run `/aif-security-checklist` after implementation.
+
+## 6. Normalized `SHA256` & Writing `## Spec Context`
+
+1. Compute the normalized `SHA256` digest of each pinned spec file (`00-overview.md`, relevant `<NN>-*.md`, and transitive `depends_on` contexts):
+   - Prefer `ai-factory spec hash <file...>` when the CLI is available.
+   - Otherwise normalize each file in memory (CRLF → LF, remove HTML comment blocks, omit volatile frontmatter keys `version:`/`updated:`/`affects:`/`owners:` and the `## ... Spec Changelog` section, trim trailing whitespace per line, single trailing newline) and compute SHA-256 via `shasum -a 256` / `sha256sum` stdin.
+2. Write `## Spec Context` using `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` with exact compatibility keys:
+   - `Specs:` (each file path, `Version:`, `Status:`, `SHA256:`)
+   - `In-Scope Requirements:` (explicit comma-separated `SPEC-*` IDs — never `..` ranges)
+   - `Extension Points Reserved:`
+   - `Deferred (Backlog):`
+   - `Excluded (Out of Scope):`

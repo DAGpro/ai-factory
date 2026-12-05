@@ -2483,12 +2483,12 @@ else
     fail "quality setup packaging or installation"
 fi
 
-echo -e "\n${BOLD}=== Domain specification (/aif-spec) lifecycle and integration ===${NC}\n"
+echo -e "\n${BOLD}=== Domain specification (/aif-roadmap ultra) lifecycle and integration ===${NC}\n"
 
 if node "$ROOT_DIR/scripts/test-aif-spec.mjs"; then
-    pass "aif-spec methodology, installation, multi-agent rendering, and traceability contracts"
+    pass "aif-roadmap ultra spec methodology, installation, multi-agent rendering, CLI helpers, and traceability contracts"
 else
-    fail "aif-spec methodology, installation, multi-agent rendering, or traceability contracts"
+    fail "aif-roadmap ultra spec methodology, installation, multi-agent rendering, CLI helpers, or traceability contracts"
 fi
 
 echo -e "\n${BOLD}=== Results ===${NC}"

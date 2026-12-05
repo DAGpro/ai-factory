@@ -94,7 +94,7 @@ Any generated or updated plan artifact content under `paths.plan`, `paths.plans`
 
 Exception: an existing `## Original Request` section is raw source input, not generated artifact prose. Preserve its heading and body exactly as read from the plan file on every edit or regeneration, even when `artifact_language` differs. Do not translate, summarize, normalize, trim, or rewrite it.
 
-Templates and examples define structure, not fixed English output. If `artifact_language` is not `en`, translate human-readable headings, labels, task prose, roadmap rationale, research summaries, improvement notes, and dependency notes before saving. Preserve markdown structure, checkbox syntax, task IDs, numeric prefixes, branch names, commit messages, commands, file paths, config keys, package names, API names, `WARN`/`INFO` labels, and raw errors unchanged. Keep `## Research Context`, `Source:`, `Active Summary`, `Updated:`, and `SHA256:` exact because downstream research drift checks parse them as compatibility tokens. Keep `## Spec Context` (including `Specs:`, `Version:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Excluded (Out of Scope):`, and `SHA256:`) and `## Requirements Reconciliation` exact because downstream workflow checks parse them as compatibility tokens. Apply `technical_terms_policy` to other human-readable terminology.
+Templates and examples define structure, not fixed English output. If `artifact_language` is not `en`, translate human-readable headings, labels, task prose, roadmap rationale, research summaries, improvement notes, and dependency notes before saving. Preserve markdown structure, checkbox syntax, task IDs, numeric prefixes, branch names, commit messages, commands, file paths, config keys, package names, API names, `WARN`/`INFO` labels, and raw errors unchanged. Keep `## Research Context`, `Source:`, `Active Summary`, `Updated:`, and `SHA256:` exact because downstream research drift checks parse them as compatibility tokens. Keep `## Spec Context` (including `Specs:`, `Version:`, `Status:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Deferred (Backlog):`, `Excluded (Out of Scope):`, and `SHA256:`) and `## Requirements Reconciliation` exact because downstream workflow checks parse them as compatibility tokens. Apply `technical_terms_policy` to other human-readable terminology.
 
 **First parse arguments:**
 
@@ -202,14 +202,13 @@ Read `.ai-factory/DESCRIPTION.md` (use path from config) if it exists:
 - Non-functional requirements
 
 Read the resolved architecture and roadmap artifacts when present. Also read
-resolved specs (`paths.specs`, when `00-overview.md` or `type: spec` files
-exist) when present. Read the resolved rules hierarchy in order: `paths.rules_file`, `rules.base`, then named
+resolved specs (`paths.specs`, when active: `00-overview.md` carries `<!-- aif:spec-mode:modular -->` once and valid YAML frontmatter `type: spec`) when present. Read the resolved rules hierarchy in order: `paths.rules_file`, `rules.base`, then named
 `rules.<area>` entries relevant to the plan. More-specific rules override
 general ones. Treat roadmap text as scope unless the project explicitly declares
-it authoritative for detailed behavior; treat `paths.specs` as authoritative
-behavioral contracts and `[Out of Scope]` boundaries.
+it authoritative for detailed behavior; treat `accepted` `paths.specs` entries as authoritative
+behavioral contracts, `superseded` specs as historical-only, `[Backlog]` items as deferred (forbidden without `/aif-roadmap promote`), and `[Out of Scope]` items as hard exclusions. If any pinned or relevant spec context still has `status: draft`, emit `WARN [spec-draft]` (and block under `workflow.spec_policy: required` unless explicitly confirmed or resolved via `/aif-roadmap ultra`).
 
-If the plan contains `## Spec Context`, verify each referenced spec file's current `SHA256` against the pinned digest. If any spec file changed or is missing, emit `WARN [spec-drift]` and report affected `SPEC-*` IDs without silently rewriting `## Spec Context` unless the user explicitly asks to rebase the plan.
+If the plan contains `## Spec Context`, verify each referenced spec file's current normalized `SHA256` against the pinned digest (via `ai-factory spec hash` or LF-normalized stdin digest excluding `Spec Changelog` and volatile frontmatter metadata). If any spec file changed or is missing, emit `WARN [spec-drift]` and report affected `SPEC-*` IDs without silently rewriting `## Spec Context` unless the user explicitly asks to rebase the plan.
 
 If the plan contains `## Research Context`, treat its embedded copy as the committed requirements snapshot. Parse the first `Source:` / `Reference:` line with canonical `^(?:Source|Reference):\s+\x60([^\x60]+)\x60\s+\(` syntax; for older bare-path lines, fall back to `^(?:Source|Reference):\s+(.+?)\s+\(`. Fall back to configured `paths.research` only when neither form identifies a usable path.
 
@@ -518,7 +517,7 @@ changes must be identified separately from editorial rewrites.
 - Preserve all selected `Milestone:` and `Also completes:` entries in `## Roadmap Linkage` (including clear localized equivalents) on edits/regeneration unless the user explicitly changes the linked scope.
 - Preserve existing `## Original Request` exactly, including heading, body text, whitespace, and line breaks. Do not translate, summarize, normalize, trim, or rewrite it; this section is raw source input and is exempt from `artifact_language` rewriting.
 - Preserve existing `## Research Context` and its `Source:` / revision marker exactly on any rewrite, unless the user explicitly asks to rebase the plan to current research
-- Preserve existing `## Spec Context` and its pinned `SHA256` values unless the user explicitly requests a spec rebase (`WARN [spec-drift]` if drifted)
+- Preserve existing `## Spec Context` (including `Deferred (Backlog):` and `Excluded (Out of Scope):`) and its pinned `SHA256` values unless the user explicitly requests a spec rebase (`WARN [spec-drift]` if drifted); reject any improvement proposal that pulls `[Backlog]` or `[Out of Scope]` items into implementation without prior `/aif-roadmap promote`.
 - Preserve or update `## Requirements Reconciliation` from the plan's committed
   evidence; keep the exact heading, declared authority, citations, applicable
   combination table, and verification scenarios synchronized with the refined

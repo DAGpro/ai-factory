@@ -323,7 +323,25 @@ function detectDependencyCycles(artifacts: ArtifactRecord[]): string[][] {
   return cycles;
 }
 
-function auditRecords(artifacts: ArtifactRecord[], markdownWithoutMetadata: number): Finding[] {
+function extractImplicitSpecPaths(content: string): string[] {
+  const match = content.match(/^##\s+Spec Context[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
+  if (!match) return [];
+
+  const paths: string[] = [];
+  for (const line of match[1].split(/\r?\n/)) {
+    const bullet = line.match(/^\s*-\s+`([^`]+\.md)`/);
+    if (bullet) {
+      paths.push(bullet[1].replaceAll('\\', '/').replace(/^\.\//, ''));
+    }
+  }
+  return paths;
+}
+
+function auditRecords(
+  artifacts: ArtifactRecord[],
+  markdownWithoutMetadata: number,
+  implicitSpecRefs: Set<string>,
+): Finding[] {
   const findings: Finding[] = [];
   const ids = new Map<string, ArtifactRecord[]>();
 
@@ -385,7 +403,8 @@ function auditRecords(artifacts: ArtifactRecord[], markdownWithoutMetadata: numb
     }
     if (
       (type === 'spec' || type === 'requirement' || type === 'requirements') &&
-      !hasIncomingRelation(artifact.id, artifacts, ['implements', 'verifies', 'documents'])
+      !hasIncomingRelation(artifact.id, artifacts, ['implements', 'verifies', 'documents']) &&
+      !implicitSpecRefs.has(artifact.file)
     ) {
       findings.push({
         level: 'warn',
@@ -457,11 +476,16 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
   const explicitTargets = paths.length > 0;
   const { files: markdownFiles, findings: collectionFindings } = await collectMarkdownFiles(projectDir, targets, explicitTargets);
   const artifacts: ArtifactRecord[] = [];
+  const implicitSpecRefs = new Set<string>();
   let markdownWithoutMetadata = 0;
 
   for (const file of markdownFiles) {
     const content = await readTextFile(file);
     if (!content) continue;
+
+    for (const refPath of extractImplicitSpecPaths(content)) {
+      implicitSpecRefs.add(refPath);
+    }
 
     const fields = parseFrontmatter(content);
     if (!fields) {
@@ -477,7 +501,7 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
     }
   }
 
-  const findings = [...collectionFindings, ...auditRecords(artifacts, markdownWithoutMetadata)];
+  const findings = [...collectionFindings, ...auditRecords(artifacts, markdownWithoutMetadata, implicitSpecRefs)];
   const failCount = findings.filter(finding => finding.level === 'fail').length;
   const warnCount = findings.filter(finding => finding.level === 'warn').length;
   const shouldFail = options.strict ? failCount + warnCount > 0 : failCount > 0;

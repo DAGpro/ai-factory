@@ -463,11 +463,12 @@ Open questions: Do we need refresh tokens?
 
 ## Spec Context (optional)
 Specs:
-- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, SHA256: <file-sha256>)
-- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, SHA256: <file-sha256>)
-In-Scope Requirements: SPEC-AUTH-REQ-001, SPEC-AUTH-REQ-002, SPEC-AUTH-INV-001, SPEC-NFR-PAGE-001
-Extension Points Reserved: SPEC-AUTH-EXT-002 (OAuth provider interface)
-Excluded (Out of Scope): SPEC-AUTH-EXT-004 (SAML SSO)
+- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>)
+- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>)
+In-Scope Requirements: SPEC-AUTH-CAP-001, SPEC-AUTH-REQ-001, SPEC-AUTH-REQ-002, SPEC-AUTH-INV-001, SPEC-NFR-PAGE-001
+Extension Points Reserved: SPEC-AUTH-EXT-001 (OAuth provider interface)
+Deferred (Backlog): SPEC-AUTH-CAP-003 (Magic link login)
+Excluded (Out of Scope): SPEC-AUTH-CAP-004 (SAML SSO)
 
 ## Commit Plan
 - **Commit 1** (tasks 1-3): "feat: add user model and types"

@@ -43,7 +43,7 @@ Check if `.ai-factory/DESCRIPTION.md` reflects the current state:
 Apply the canonical `references/CONTEXT-GATES-AND-OWNERSHIP.md` and `references/GATE-RESULT-CONTRACT.md` loaded in Step 0.1; do not maintain a second copy of their thresholds or schema here.
 
 Report architecture, rules, roadmap, and (when `paths.specs` or `## Spec Context` is present, or `workflow.spec_policy != optional`) spec gates explicitly:
-- When `## Spec Context` is present, verify pinned `SHA256` digests of spec files (`00-overview.md` and `<NN>-*.md`; `WARN [spec-drift]` on mismatch), trace every `In-Scope` `SPEC-*` ID (`Spec ID → Plan Task → Code → Test/Verification`), verify `[Backlog + extension point]` stubs, and check `CHANGED_FILES` for unrequested `[Out of Scope]` behavior (`scope-creep`).
+- When `## Spec Context` is present, verify pinned `status` (`superseded` ignored; `draft` emits `WARN [spec-draft]` or fails under `workflow.spec_policy: required`), verify normalized `SHA256` digests of spec files (`00-overview.md` and `<NN>-*.md`; `WARN [spec-drift]` on mismatch), trace every `In-Scope` `SPEC-*` ID (`Spec ID → Plan Task → Code → Test/Verification`), verify `[Backlog + extension point]` stubs, and check `CHANGED_FILES` for unrequested `[Out of Scope]` or unpromoted `[Backlog]` behavior (`scope-creep`).
 - Check cross-cutting NFRs from `00-overview.md` (pagination limits in list views/endpoints, deletion/archiving/snapshot rules, concurrency protections, client-safe error handling).
 - Prefer the plan's `## Roadmap Linkage` (or its clear localized equivalent) where present, checking every `Milestone:` and `Also completes:` entry (including clear localized labels) independently against `ROADMAP.md` and its evidence; a completed primary milestone does not establish completion of the others. Missing context or ambiguous mapping is a warning; explicit architecture/rule/spec violations fail, clear roadmap contradictions follow the normal/strict thresholds. Missing milestone linkage remains a warning even in strict mode. Human context-gate labels remain `WARN` / `ERROR`; the final JSON uses `pass` / `warn` / `fail` and `"gate": "verify"`. Suggest `/aif-rules-check` when a standalone rules-only pass is useful, and `/aif-roadmap ultra` (with `suggested_next.command: "/aif-roadmap"`) when spec updates/clarifications are needed.
 
@@ -56,7 +56,7 @@ If you detect that a context artifact is stale, missing, or ambiguous, report it
 - `DESCRIPTION.md` drift → suggest `/aif` (or note that `/aif-implement` should have updated it during implementation)
 - `ARCHITECTURE.md` drift → suggest `/aif-architecture`
 - `paths.specs` drift or gap → suggest `/aif-roadmap ultra update` or `/aif-roadmap ultra check`
-- `ROADMAP.md` drift → suggest `/aif-roadmap check` (or `/aif-roadmap <update request>`)
+- `ROADMAP.md` drift → suggest `/aif-roadmap check` (or `/aif-roadmap regular <update request>`)
 - `RULES.md` drift → suggest `/aif-rules <rule text>`
 
 Ask the user a single optional question **only if** drift was detected and fixing it now would materially improve correctness:

@@ -4,18 +4,22 @@ Use this reference when formalizing requirements in `<NN>-<context>.md` and audi
 
 ## 1. Stable Requirement & AC Identifiers
 
-Every normative rule and acceptance criterion must have a project-unique, immutable ID:
+Every product capability, normative rule, and acceptance criterion must have a project-unique, immutable ID:
 
+- `SPEC-<CTX>-CAP-NNN` — Product capability in scope triage (`Layer 3` and `Master Scope Register`), carrying `[MVP]`, `[Backlog + extension point]`, `[Backlog]`, or `[Out of Scope]`
 - `SPEC-<CTX>-REQ-NNN` — Functional behavioral requirement (EARS)
 - `SPEC-<CTX>-INV-NNN` — Domain invariant or state-machine constraint (always holds)
-- `SPEC-<CTX>-NFR-NNN` — Non-functional requirement (context-specific or `SPEC-NFR-NNN` in `00-overview.md`)
-- `SPEC-<CTX>-EXT-NNN` — `[Backlog + extension point]` contract (stub/port/event/column reserved in MVP)
+- `SPEC-<CTX>-NFR-NNN` — Context-specific non-functional requirement
+- `SPEC-NFR-<AREA>-NNN` — Cross-cutting non-functional requirement in `00-overview.md` (e.g., `SPEC-NFR-AUTH-001`, `SPEC-NFR-SEC-001`, `SPEC-NFR-RATE-001`, `SPEC-NFR-PAGE-001`)
+- `SPEC-<CTX>-EXT-NNN` — `[Backlog + extension point]` contract **exclusively** (stub/port/event/column reserved in MVP; never used for `[MVP]`, `[Backlog]`, or `[Out of Scope]` capabilities)
 - `SPEC-<CTX>-AC-NNN` — Verifiable Acceptance Criterion (`Given / When / Then`)
 
 Rules:
-- Use concise uppercase ASCII context codes (`AUTH`, `BILLING`, `ORDERS`, `CATALOG`).
-- Never renumber or reuse deleted IDs. If a requirement is removed, mark it `Deprecated` / `Superseded` in the changelog and keep IDs monotonic.
-- Every item tagged `[MVP]` or `[Backlog + extension point]` MUST map to at least one `REQ`/`INV`/`EXT` and at least one `AC`.
+- Use concise uppercase ASCII context codes (`AUTH`, `BILLING`, `ORDERS`, `CATALOG`) and area codes (`AUTH`, `SEC`, `RATE`, `PAGE`, `DEL`, `CONC`, `LOG`).
+- Never renumber or reuse deleted IDs. If a requirement or capability is removed, mark it `Deprecated` / `Superseded` in the changelog and keep IDs monotonic.
+- Every `SPEC-<CTX>-CAP-NNN` tagged `[MVP]` MUST link explicitly via `Linked Reqs` to at least one `REQ`/`INV`/`NFR` and at least one `AC`.
+- Every `SPEC-<CTX>-CAP-NNN` tagged `[Backlog + extension point]` MUST link explicitly via `Linked Reqs` to a `SPEC-<CTX>-EXT-NNN` contract and an `Extension-Contract` `AC`.
+- In `## Spec Context` and traceability tables, list explicit `SPEC-*` IDs rather than compressed ranges (e.g., `SPEC-AUTH-REQ-001, SPEC-AUTH-REQ-002` instead of `SPEC-AUTH-REQ-001..005`), because deprecated gaps make ranges ambiguous.
 
 ## 2. EARS Notation (Easy Approach to Requirements Syntax)
 
