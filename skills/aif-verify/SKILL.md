@@ -178,7 +178,7 @@ verification evidence`, not only plan-to-code agreement.
 1. If the plan contains `## Requirements Reconciliation` or `## Spec Context`, resolve citations to
    the selected research source against the embedded `## Research Context` (the
    live research file remains drift-only unless the user explicitly rebases the
-   plan) and verify `paths.specs` `SHA256` digests + `SPEC-*` contracts. Re-read other cited source passages. Otherwise use the Original Request,
+   plan) and verify `paths.specs` `SHA256` digests (normalizing `CRLF → LF` through stdin to `shasum -a 256` or `sha256sum`) + `SPEC-*` contracts. Re-read other cited source passages. Otherwise use the Original Request,
    committed Research Context, `paths.specs`, project rules, and authoritative sources they
    explicitly reference.
 2. Follow a source-priority hierarchy only when declared by the user or project.

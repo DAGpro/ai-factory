@@ -72,7 +72,7 @@ excluded.
 - Treat `## Original Request` as useful original scope context. Executable inputs
   remain settings, dependencies, the task checklist, committed `## Spec Context`, committed Research Context,
   and (for ultra) linked phase specifications.
-- Apply the spec-drift check when `## Spec Context` is present: recompute `SHA256` of each pinned `paths.specs` file (`00-overview.md` and `<NN>-*.md`, via `shasum -a 256` or `sha256sum`) and compare with the pinned digest. On missing file or mismatch, emit `WARN [spec-drift]` and report affected `SPEC-*` IDs; do not silently rewrite `paths.specs` or expand scope beyond the plan without an explicit rebase.
+- Apply the spec-drift check when `## Spec Context` is present: recompute `SHA256` of each pinned `paths.specs` file (`00-overview.md` and `<NN>-*.md`) after `CRLF → LF` normalization through stdin to `shasum -a 256` or `sha256sum` and compare with the pinned digest. On missing file or mismatch, emit `WARN [spec-drift]` and report affected `SPEC-*` IDs; do not silently rewrite `paths.specs` or expand scope beyond the plan without an explicit rebase.
 - Apply the research-drift contract to Research Context in the entrypoint. Parse
   the first `Source:` / `Reference:` line with canonical
   `^(?:Source|Reference):\s+\x60([^\x60]+)\x60\s+\(` syntax; capture the backtick-delimited

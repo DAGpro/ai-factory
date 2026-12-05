@@ -29,7 +29,7 @@ Specification changes mid-project must never silently invalidate active work. Fo
 
 ## 1.1 Interactive Backlog Promotion (`promote`)
 
-When running `/aif-spec promote` (or `/aif-spec update` with no `<target>` when backlog items exist):
+When running `/aif-spec promote` (or when the user confirms promoting backlog items after running bare `/aif-spec update` without `<target>`):
 
 1. **Collect Backlog Inventory:** Scan `00-overview.md` (`Master Scope Register`) and all `<NN>-*.md` files for items tagged `[Backlog + extension point]` or `[Backlog]`. If none exist, report that no promotable backlog items remain and stop.
 2. **Select Next Wave:** Display items grouped by context, showing their `EXT` seam IDs and cross-context dependencies. Let the user pick which items to promote via `AskUserQuestion` (multi-select when supported, or numbered selection). In `HANDOFF_MODE=1`, stop and return the candidate list instead of choosing scope autonomously.
@@ -60,7 +60,7 @@ Run all checks below without modifying any file. Classify findings as `FAIL` (bl
    - Scan for vague adjectives/phrases without observable criteria (*"properly", "fast", "as needed", "etc."*).
    - Ensure no `Open Questions` remain on contexts marked `status: accepted` (`FAIL` if `accepted` still has blocking open questions).
 5. **Downstream Drift Check (Advisory):**
-   - Compare SHA256 of normative spec files (`00-overview.md` and `<NN>-*.md`) against `## Spec Context` in active plans; report any stale active plan as `WARN [spec-drift]`.
+   - Compare `CRLF → LF`-normalized `SHA256` of normative spec files (`00-overview.md` and `<NN>-*.md`) against `## Spec Context` in active plans; report any stale active plan as `WARN [spec-drift]`.
 
 ## 3. Coverage & Status Summary (`status`)
 

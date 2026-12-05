@@ -206,7 +206,7 @@ If any rule is violated — fix the output before presenting it to the user.
 1. Check `paths.specs` for `00-overview.md` (with `<!-- aif:spec-mode:modular -->` or `type: spec` frontmatter) and `<NN>-*.md` context files. Ignore unmarked legacy plan files in `paths.specs`.
 2. **If specs exist (`spec_files_found = true`):**
    - Read `00-overview.md` (Glossary, Scope Register, Cross-Cutting NFRs, Early Security Gate Trigger) and every `<NN>-*.md` context file relevant to the requested task/milestone.
-   - Compute SHA-256 of each selected spec file (`00-overview.md` and relevant `<NN>-*.md`) via `shasum -a 256` (or `sha256sum`) for `## Spec Context`.
+   - Compute SHA-256 of each selected spec file (`00-overview.md` and relevant `<NN>-*.md`) by normalizing `CRLF` line endings to `LF` and feeding the normalized content through stdin to `shasum -a 256` (or `sha256sum`) for `## Spec Context` so digests stay consistent across OS line-ending settings.
    - Treat `[MVP]` and `[Backlog + extension point]` contracts as authoritative behavioral requirements, and `[Out of Scope]` items as strict exclusions.
 3. **If no spec files exist (`spec_files_found = false`):**
    - `workflow.spec_policy: optional` (default): proceed normally without warnings.
@@ -1095,7 +1095,7 @@ If the resolved roadmap artifact exists:
 
 If active files in `paths.specs` govern or constrain this plan:
 
-- Include `## Spec Context` using the canonical structure from `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` (`Specs:` with each selected file's path, `Version`, and `SHA256` from `shasum -a 256` / `sha256sum`, `In-Scope Requirements:`, `Extension Points Reserved:`, and `Excluded (Out of Scope):`) without duplicating full spec prose.
+- Include `## Spec Context` using the canonical structure from `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` (`Specs:` with each selected file's path, `Version`, and `SHA256` computed after `CRLF → LF` normalization via stdin to `shasum -a 256` / `sha256sum`, `In-Scope Requirements:`, `Extension Points Reserved:`, and `Excluded (Out of Scope):`) without duplicating full spec prose.
 - Keep the `## Spec Context` heading and field keys exact (`Specs:`, `Version:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Excluded (Out of Scope):`, `SHA256:`) so downstream drift checks parse them reliably.
 
 If research content influenced this plan:

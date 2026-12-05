@@ -209,7 +209,7 @@ general ones. Treat roadmap text as scope unless the project explicitly declares
 it authoritative for detailed behavior; treat `paths.specs` as authoritative
 behavioral contracts and `[Out of Scope]` boundaries.
 
-If the plan contains `## Spec Context`, verify each referenced spec file's current `SHA256` against the pinned digest. If any spec file changed or is missing, emit `WARN [spec-drift]` and report affected `SPEC-*` IDs without silently rewriting `## Spec Context` unless the user explicitly asks to rebase the plan.
+If the plan contains `## Spec Context`, verify each referenced spec file's current `SHA256` (normalizing `CRLF` line endings to `LF` through stdin to `shasum -a 256` or `sha256sum`) against the pinned digest. If any spec file changed or is missing, emit `WARN [spec-drift]` and report affected `SPEC-*` IDs without silently rewriting `## Spec Context` unless the user explicitly asks to rebase the plan.
 
 If the plan contains `## Research Context`, treat its embedded copy as the committed requirements snapshot. Parse the first `Source:` / `Reference:` line with canonical `^(?:Source|Reference):\s+\x60([^\x60]+)\x60\s+\(` syntax; for older bare-path lines, fall back to `^(?:Source|Reference):\s+(.+?)\s+\(`. Fall back to configured `paths.research` only when neither form identifies a usable path.
 

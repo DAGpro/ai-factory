@@ -46,6 +46,8 @@ try {
     'aif-spec must disambiguate broad prompts before benchmarking and synthesize system solution options');
   assert.ok(specEntrypoint.includes('Fast-Track Discovery') && specEntrypoint.includes('Mode 6') && specEntrypoint.includes('promote'),
     'aif-spec must support adaptive fast-track discovery and interactive backlog promotion (Mode 6)');
+  assert.ok(specEntrypoint.includes('without `<target>`') && specEntrypoint.includes('Runtime-aware questions'),
+    'aif-spec must disambiguate bare update without target instead of silently promoting');
   const specMethodology = read('skills/aif-spec/references/SPEC-METHODOLOGY.md');
   assert.ok(specMethodology.includes('Anti-Anchoring') && specMethodology.includes('Separate Facts from Setup Hypotheses') && specMethodology.includes('Fast-Track Discovery'),
     'SPEC-METHODOLOGY.md must document pre-spec benchmarking, hypothesis boundaries, and fast-track discovery');
@@ -128,16 +130,20 @@ try {
   assert.ok(planSkill.includes('ERROR [spec-gap]'), 'aif-plan must enforce No-Silent-Assumptions Gate');
   assert.ok(planSkill.includes('blocked_external'), 'aif-plan must return blocked_external in HANDOFF_MODE=1 on spec gap');
   assert.ok(planSkill.includes('## Spec Context'), 'aif-plan must emit ## Spec Context');
+  assert.ok(planSkill.includes('normalizing `CRLF` line endings to `LF`'),
+    'aif-plan must normalize CRLF to LF before computing ## Spec Context SHA256');
 
   const improveSkill = read('skills/aif-improve/SKILL.md');
   assert.ok(improveSkill.includes('## Spec Context'), 'aif-improve must preserve ## Spec Context');
   assert.ok(improveSkill.includes('WARN [spec-drift]'), 'aif-improve must detect spec drift');
+  assert.ok(improveSkill.includes('normalizing `CRLF` line endings to `LF`'),
+    'aif-improve must normalize CRLF to LF before checking ## Spec Context SHA256');
 
   const implementDiscovery = read('skills/aif-implement/references/IMPLEMENT-DISCOVERY.md');
   const implementCompletion = read('skills/aif-implement/references/IMPLEMENT-COMPLETION.md');
   const implementTask = read('skills/aif-implement/references/IMPLEMENT-TASK.md');
-  assert.ok(implementDiscovery.includes('WARN [spec-drift]'),
-    'aif-implement must check spec drift');
+  assert.ok(implementDiscovery.includes('WARN [spec-drift]') && implementDiscovery.includes('CRLF → LF'),
+    'aif-implement must check spec drift with CRLF -> LF normalization');
   assert.ok(implementCompletion.includes('Keep `paths.specs` strictly read-only'),
     'aif-implement completion must keep paths.specs read-only');
   assert.ok(implementTask.includes('ERROR [spec-gap]') && implementTask.includes('blocked_external'),
@@ -151,8 +157,8 @@ try {
     'aif-verify context gates must define Spec Gate');
   assert.ok(verifySkill.includes('fast`/`fix') && verifyOwnership.includes('fast`/`fix'),
     'aif-verify strict spec_policy: required must exempt standalone fast/fix plans without ## Spec Context');
-  assert.ok(verifyConsistency.includes('[Out of Scope]'),
-    'aif-verify consistency must check [Out of Scope] leakage');
+  assert.ok(verifyConsistency.includes('[Out of Scope]') && verifyConsistency.includes('CRLF → LF'),
+    'aif-verify consistency must check [Out of Scope] leakage and LF-normalized spec SHA256');
   assert.ok(read('skills/aif-roadmap/SKILL.md').includes('paths.specs'),
     'aif-roadmap must read paths.specs when generating ROADMAP.md');
   assert.ok(read('skills/aif-review/SKILL.md').includes('paths.specs'),

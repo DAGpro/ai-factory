@@ -91,7 +91,8 @@ Parse `$ARGUMENTS`:
 - `init [topic/vision]` → **Mode 1: Initialize Overview & Context Map**
 - `context <slug> [notes]` → **Mode 2: 3-Layer Context Specification**
 - `update <target> [change]` → **Mode 3: Controlled Spec Update**
-- `promote [notes]` (or `update` without `<target>` when backlog items exist) → **Mode 6: Interactive Backlog Promotion**
+- `update` (without `<target>`): if `[Backlog]` or `[Backlog + extension point]` items exist, ask the user via `Runtime-aware questions` whether to update a target spec (**Mode 3**) or promote backlog items (**Mode 6: `promote`**); otherwise proceed to **Mode 3** and ask which target to update. In `HANDOFF_MODE=1`, stop and return the unresolved target/mode decision.
+- `promote [notes]` → **Mode 6: Interactive Backlog Promotion**
 - `check` → **Mode 4: Read-Only Spec Consistency Audit**
 - `status` → **Mode 5: Read-Only Coverage & Scope Summary**
 - No explicit subcommand:
