@@ -1,7 +1,7 @@
 ---
 name: aif-spec
 description: Create, refine, and audit modular domain-driven product specifications (TZ) with bounded contexts, 3-layer analysis, EARS rules, state machines, NFRs, and Given/When/Then criteria. Use when specifying product requirements, decomposing contexts, or updating specs.
-argument-hint: "[init | context <slug> | update <target> | check | status] [topic]"
+argument-hint: "[init | context <slug> | update [<target>] | promote | check | status] [topic]"
 allowed-tools: Read Write Edit Glob Grep Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) WebSearch WebFetch Task AskUserQuestion Questions
 disable-model-invocation: true
 ---
@@ -91,16 +91,17 @@ Parse `$ARGUMENTS`:
 - `init [topic/vision]` → **Mode 1: Initialize Overview & Context Map**
 - `context <slug> [notes]` → **Mode 2: 3-Layer Context Specification**
 - `update <target> [change]` → **Mode 3: Controlled Spec Update**
+- `promote [notes]` (or `update` without `<target>` when backlog items exist) → **Mode 6: Interactive Backlog Promotion**
 - `check` → **Mode 4: Read-Only Spec Consistency Audit**
 - `status` → **Mode 5: Read-Only Coverage & Scope Summary**
 - No explicit subcommand:
   - If `<paths.specs>/00-overview.md` does not exist → **Mode 1 (`init`)** using `$ARGUMENTS` as `[topic/vision]`.
-  - If `<paths.specs>/00-overview.md` exists and `$ARGUMENTS` contains free-text topic/notes → preserve the text and ask whether to treat it as a new `context <slug>`, an `update <target>`, or a fresh `init` re-baseline (or run `check`/`status`).
-  - If `<paths.specs>/00-overview.md` exists and `$ARGUMENTS` is empty → ask user which action to perform (`context`, `update`, `check`, `status`).
+  - If `<paths.specs>/00-overview.md` exists and `$ARGUMENTS` contains free-text topic/notes → preserve the text and ask whether to treat it as a new `context <slug>`, an `update <target>`, `promote`, or a fresh `init` re-baseline (or run `check`/`status`).
+  - If `<paths.specs>/00-overview.md` exists and `$ARGUMENTS` is empty → ask user which action to perform (`context`, `promote`, `update`, `check`, `status`).
 
 In `HANDOFF_MODE=1` or subagent runs:
 - `check` and `status` may run read-only.
-- `init`, `context`, and `update` require interactive user product decisions — never invent product scope, presets, or `[MVP]`/`[Out of Scope]` choices autonomously. Stop and return unresolved material decisions to the caller.
+- `init`, `context`, `update`, and `promote` require interactive user product decisions — never invent product scope, presets, or `[MVP]`/`[Out of Scope]` choices autonomously. Stop and return unresolved material decisions to the caller.
 
 ---
 
@@ -117,11 +118,10 @@ Workflow:
 2. **Evidence & Hypothesis Audit:** Read `$ARGUMENTS`, `DESCRIPTION.md`, `ARCHITECTURE.md`, and `RESEARCH.md` (if present); inspect existing code if not greenfield. Separate **verified domain code** from **setup drafts/starter boilerplate** (such as tentative `DESCRIPTION.md` scope or example folders in `ARCHITECTURE.md`) so early guesses never lock product design.
 3. **Intent & Scope Gate (when the topic is broad or benchmark-anchored, e.g., "competitor to X"):**
    - Before running deep market benchmarking, ask 1 focused question to clarify product ambition: (a) a modern-stack replacement preserving the incumbent's deployment/UX ergonomics, (b) a category-wide next-gen platform competing against multiple classes of tools, or (c) a focused vertical/niche solution.
-4. **Domain Discovery, Benchmarking & Positioning (MANDATORY before context design):**
-   - Investigate modern architectural paradigms, best practices, and leading solutions in the target domain (use `WebSearch`/`WebFetch` when exposed and online; if unavailable, run structured comparative analysis and state transparently that external web search was not performed).
-   - **Anti-Anchoring Rule:** Never clone a named analog, competitor, or stereotypical default template 1-to-1. Compare **3–4 modern implementation archetypes** and incumbent classes, contrasting concrete strengths against systemic pain points to solve.
-   - Synthesize a **System Requirements & Solution Options Matrix** (core system-level capabilities → 2–3 architectural/product options with pros and limitations) before splitting into contexts. For broad greenfield requests without `RESEARCH.md`, align on this discovery summary first before locking contexts and NFRs.
-   - Ask focused **positioning questions** (one decision at a time per `Runtime-aware questions`) along separated axes — target audience & chosen competitor pain points, **delivery & tenancy model** (self-hosted vs. managed SaaS vs. hybrid), **deployment & scaling topology** (modular monolith vs. API + workers vs. microservices/edge), extensibility/isolation boundary, and **operational & complexity budget**. Flag incompatible expectations immediately (e.g., microservices topology vs. zero-DevOps shared hosting) and propose pragmatic compromises.
+4. **Adaptive Domain Discovery, Benchmarking & Positioning (before context design):**
+   - **Full Benchmarking (broad/greenfield or analog-anchored products):** Investigate modern architectural paradigms, best practices, and leading solutions in the target domain (`WebSearch`/`WebFetch` when exposed and online; otherwise structured comparative analysis noting external search was skipped). Apply the **Anti-Anchoring Rule** (never clone one analog, competitor, or template 1-to-1; compare **3–4 modern implementation archetypes** and build a **System Requirements & Solution Options Matrix**).
+   - **Fast-Track Discovery (when scope/positioning is already clear):** When the user supplies detailed requirements, `RESEARCH.md` already settled system options, or the project is a focused internal tool / CLI / library without competitive market positioning, skip external competitor matrices (record `N/A — focused/user-specified scope` in `00-overview.md`) and jump directly to confirming remaining boundaries and topology.
+   - Ask only unresolved **positioning questions** along separated axes — audience & differentiator, **delivery & tenancy model**, **deployment & scaling topology**, extensibility/isolation boundary, and **operational & complexity budget** (reuse answers already present in `$ARGUMENTS`/`RESEARCH.md`; batch independent axes only when the exposed question tool supports it per `Runtime-aware questions`). Flag incompatible expectations immediately and propose pragmatic compromises.
 5. **Propose Bounded Contexts & Glossary:** Derive contexts from the **confirmed positioning, paradigm, system decisions, and verified codebase** (never copying speculative `ARCHITECTURE.md` folders blindly), explain domain terms simply without jargon, and confirm boundaries + glossary with the user one decision at a time. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture` after `/aif-spec`.
 6. **Cross-Cutting NFRs:** Walk through auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, observability, and confirm concrete rules.
 7. Write `<paths.specs>/00-overview.md` (with `<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts, market landscape & system decision matrix, benchmark/positioning summary, `SPEC-NFR-*` IDs, glossary, context map, scope register).
@@ -135,7 +135,7 @@ Read in full before starting:
 4. [Spec file templates](references/SPEC-TEMPLATES.md)
 
 Workflow:
-1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `init` or ask user to confirm creating overview first). Read `00-overview.md` and existing `<NN>-*.md` contexts to detect cross-context dependencies. If introducing a major new subsystem not yet benchmarked, compare modern implementation practices and ask clarifying positioning questions first.
+1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `init` or ask user to confirm creating overview first). Read `00-overview.md` and only sibling `<NN>-*.md` files linked via `depends_on` or `Cross-Context Interactions` (avoid loading unrelated context files) to detect cross-context dependencies. If introducing a major new subsystem not yet benchmarked, compare modern implementation practices and ask clarifying positioning questions first.
 2. **Layer 1 (Work Model & Presets):** Present 2–4 realistic business modes/presets from basic to advanced, explain trade-offs simply, and get user selection.
 3. **Layer 2 (Core Functionality & Domino Effect):** Break down mandatory components, present implementation options with pros/limitations and **cross-context domino impact** on sibling contexts. Confirm choices.
 4. **Layer 3 (Extensions & Scope Triage):** List optional/advanced capabilities and classify each with the user as `[MVP]`, `[Backlog + extension point]` (defining the exact MVP stub/port/event/column), `[Backlog]`, or `[Out of Scope]`.
@@ -160,6 +160,16 @@ Read in full before starting:
 - For `check`, also read [NFR and lifecycle checklist](references/SPEC-NFR-AND-LIFECYCLES.md).
 
 Both `check` and `status` are strictly **read-only** (no file edits). `check` reports gaps, cross-context contradictions, missing NFRs (e.g. missing pagination or deletion policy), vague EARS wording, unverified ACs, or broken `audit-artifacts` metadata. `status` reports context coverage (`[MVP]` / `[Backlog + extension point]` / `[Backlog]` / `[Out of Scope]` counts) and active `## Spec Context` plan drift.
+
+### Mode 6: Interactive Backlog Promotion (`promote`)
+Read in full before starting:
+1. [Update and audit protocol](references/SPEC-UPDATE-AND-AUDIT.md)
+2. [EARS and GWT specification guide](references/SPEC-EARS-AND-GWT.md)
+
+Workflow:
+1. Scan `00-overview.md` and all `<NN>-*.md` context files for `[Backlog + extension point]` and `[Backlog]` capabilities. If none exist, report that all cataloged items are already active or excluded, and stop.
+2. Present a numbered list grouped by context (with `EXT` seam IDs and dependencies) and let the user select which items to promote into the next delivery wave via `AskUserQuestion` (multi-select when supported, or numbered selection).
+3. Run the Mode 3 Controlled Update domino/drift check + Impact Summary confirmation, then promote selected items to active `[MVP]` scope (with `Target Milestone`), author/refine missing EARS `REQ`/`INV` and `Given / When / Then` `AC` criteria, and update `00-overview.md` (`version`, `updated`, `Spec Changelog`). Never edit `ROADMAP.md` or active plans directly — instruct the user to run `/aif-roadmap` to schedule the promoted milestones and `/aif-improve` or `/aif-plan` to rebase drifted plans.
 
 ---
 

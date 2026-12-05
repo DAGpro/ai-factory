@@ -44,9 +44,11 @@ try {
     'aif-spec must enforce domain benchmarking and non-authoritative ARCHITECTURE.md example folders');
   assert.ok(specEntrypoint.includes('Intent & Scope Gate') && specEntrypoint.includes('System Requirements & Solution Options Matrix'),
     'aif-spec must disambiguate broad prompts before benchmarking and synthesize system solution options');
+  assert.ok(specEntrypoint.includes('Fast-Track Discovery') && specEntrypoint.includes('Mode 6') && specEntrypoint.includes('promote'),
+    'aif-spec must support adaptive fast-track discovery and interactive backlog promotion (Mode 6)');
   const specMethodology = read('skills/aif-spec/references/SPEC-METHODOLOGY.md');
-  assert.ok(specMethodology.includes('Anti-Anchoring') && specMethodology.includes('Separate Facts from Setup Hypotheses'),
-    'SPEC-METHODOLOGY.md must document pre-spec benchmarking and hypothesis boundaries');
+  assert.ok(specMethodology.includes('Anti-Anchoring') && specMethodology.includes('Separate Facts from Setup Hypotheses') && specMethodology.includes('Fast-Track Discovery'),
+    'SPEC-METHODOLOGY.md must document pre-spec benchmarking, hypothesis boundaries, and fast-track discovery');
   assert.ok(specMethodology.includes('Intent & Ambition Disambiguation')
     && specMethodology.includes('Delivery & Ownership Model')
     && specMethodology.includes('Deployment & Scaling Topology')
@@ -62,6 +64,9 @@ try {
     'SPEC-TEMPLATES.md must not retain removed 00-sequence Target Stage placeholders');
   assert.ok(specTemplates.includes('Target Milestone'),
     'SPEC-TEMPLATES.md Master Scope Register must align with Target Milestone');
+  const specUpdate = read('skills/aif-spec/references/SPEC-UPDATE-AND-AUDIT.md');
+  assert.ok(specUpdate.includes('Interactive Backlog Promotion (`promote`)') && specUpdate.includes('Target Milestone'),
+    'SPEC-UPDATE-AND-AUDIT.md must document interactive backlog promotion into Target Milestone');
 
   const refOwners = new Map();
   for (const dir of fs.readdirSync(path.join(ROOT_DIR, 'skills'))) {

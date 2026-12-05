@@ -1,6 +1,6 @@
 # Controlled Spec Update and Consistency Audit
 
-Use this reference for `/aif-spec update <target>`, `/aif-spec check`, and `/aif-spec status`.
+Use this reference for `/aif-spec update [<target>]`, `/aif-spec promote`, `/aif-spec check`, and `/aif-spec status`.
 
 ## 1. Controlled Update Protocol (`update`)
 
@@ -26,6 +26,17 @@ Specification changes mid-project must never silently invalidate active work. Fo
 4. **Apply Update Atomically:**
    - Update target `<NN>-<context>.md` and `00-overview.md` (Glossary, Domino table, Scope Register, `affects` links when contexts are added or superseded, `version` bump, `updated` date, `Spec Changelog`).
    - Do **NOT** edit `paths.plan`, `paths.plans/*`, or `paths.roadmap` from `/aif-spec`. Output the exact follow-up commands (`/aif-roadmap`, `/aif-improve`, or `/aif-plan` rebase) for the user.
+
+## 1.1 Interactive Backlog Promotion (`promote`)
+
+When running `/aif-spec promote` (or `/aif-spec update` with no `<target>` when backlog items exist):
+
+1. **Collect Backlog Inventory:** Scan `00-overview.md` (`Master Scope Register`) and all `<NN>-*.md` files for items tagged `[Backlog + extension point]` or `[Backlog]`. If none exist, report that no promotable backlog items remain and stop.
+2. **Select Next Wave:** Display items grouped by context, showing their `EXT` seam IDs and cross-context dependencies. Let the user pick which items to promote via `AskUserQuestion` (multi-select when supported, or numbered selection). In `HANDOFF_MODE=1`, stop and return the candidate list instead of choosing scope autonomously.
+3. **Promote & Complete Contracts:** Run Steps 2–4 of the Controlled Update Protocol (`update`) for the selected items:
+   - Promote chosen items to `[MVP]` (active delivery wave) and assign `Target Milestone` in `00-overview.md`;
+   - Replace/expand reserved extension-point stubs with complete EARS `REQ`/`INV`/`NFR` rules and `Given / When / Then` `AC` criteria in each affected `<NN>-<context>.md`;
+   - Bump `00-overview.md` `version`, `updated`, and `Spec Changelog`; keep `paths.roadmap` read-only and instruct the user to run `/aif-roadmap` to add/sequence the promoted milestones.
 
 ## 2. Read-Only Spec Audit (`check`)
 

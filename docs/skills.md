@@ -109,16 +109,17 @@ Load the essential project context before starting work:
 - Summarizes active research bundles without loading unrelated supporting artifacts
 - Changes nothing and stops at a self-contained handoff, making the warmed session suitable for continuing or forking
 
-### `/aif-spec [init|context <name>|update|check|status]`
+### `/aif-spec [init|context <name>|promote|update [<target>]|check|status]`
 Create, maintain, and validate Domain-Driven Technical Specifications in `paths.specs`:
 ```text
 /aif-spec                # Interactive full specification across bounded contexts
 /aif-spec context billing
+/aif-spec promote        # Interactively promote [Backlog] items to active scope
 /aif-spec check          # Validate EARS/GWT format and cross-context consistency
 /aif-spec status         # Read-only coverage summary and active revisions
 ```
-- Decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`) and a shared domain glossary
-- Runs three-layer analysis per context: presets, core capabilities with cross-context domino effects, and extension classification (`[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`)
+- Decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`) and a shared domain glossary, using **Fast-Track Discovery** when scope is focused or pre-researched
+- Runs three-layer analysis per context: presets, core capabilities with cross-context domino effects, and extension classification (`[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`), plus interactive `promote` for advancing backlog waves
 - Captures entity state machines, deletion/snapshot/concurrency policies, cross-cutting NFRs (security, auth, rate limiting, list pagination), EARS behavioral rules (`SPEC-<CTX>-REQ-*`, `SPEC-<CTX>-INV-*`, `SPEC-<CTX>-NFR-*`), and `Given/When/Then` criteria (`SPEC-<CTX>-AC-*`)
 - Checks legacy files in `paths.specs` safely before overwriting and feeds downstream `/aif-roadmap` and `/aif-plan`; see [Domain Specifications](specs.md)
 
