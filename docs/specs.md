@@ -28,7 +28,8 @@
 ### Legacy `paths.specs` Safety Check
 
 AI Factory 2.x previously documented `paths.specs` as an unused placeholder for archived plans. Before writing to `paths.specs`, `/aif-roadmap ultra` inspects existing files:
-- Files bearing `<!-- aif:spec-mode:modular -->` (and `type: spec` frontmatter) are recognized as Domain-Driven Specification artifacts.
+- Active Domain-Driven Specification artifacts require **both** `<!-- aif:spec-mode:modular -->` (once) **and** valid YAML frontmatter `type: spec` (`is_active_spec`).
+- `status` governs downstream authority: `accepted` is binding, `draft` triggers `WARN [spec-draft]` (blocking under `workflow.spec_policy: required`), and `superseded` is historical-only.
 - Unmarked markdown files (such as legacy archived plans) trigger a stop and ask the user whether to preserve them untouched alongside, relocate/archive them first, or configure a different `paths.specs` directory — `/aif-roadmap ultra` never overwrites or deletes unrecognized files.
 
 ## Pre-Spec Discovery & Three-Layer Methodology
@@ -49,7 +50,7 @@ Once positioning is confirmed, `/aif-roadmap ultra` decomposes the system into b
    - `[Backlog]` — deferred without MVP structural hooks;
    - `[Out of Scope]` — explicitly excluded from the project boundary.
 
-Cross-cutting checks cover entity **State Machines**, deletion/archiving and snapshot policies, concurrency/idempotency rules, security/auth/rate-limit NFRs, and mandatory pagination/bounds on list interfaces. Rules are written in **EARS** notation (`THE SYSTEM SHALL`, `WHEN ...`, `IF ... THEN ...`, `WHILE ...`, `WHERE ...`) paired with `Given / When / Then` acceptance criteria (`SPEC-<CTX>-REQ-NNN` / `SPEC-<CTX>-AC-NNN`).
+Cross-cutting checks cover entity **State Machines**, deletion/archiving and snapshot policies, concurrency/idempotency rules, security/auth/rate-limit NFRs, and mandatory pagination/bounds on list interfaces. Capabilities use `SPEC-<CTX>-CAP-NNN`, extension contracts use `SPEC-<CTX>-EXT-NNN`, cross-cutting NFRs use `SPEC-NFR-<AREA>-NNN`, and behavioral rules use **EARS** notation (`THE SYSTEM SHALL`, `WHEN ...`, `IF ... THEN ...`, `WHILE ...`, `WHERE ...`) paired with `Given / When / Then` acceptance criteria (`SPEC-<CTX>-REQ-NNN` / `SPEC-<CTX>-AC-NNN`).
 
 ## Activation Policy (`workflow.spec_policy`)
 
@@ -66,9 +67,9 @@ Configure enforcement in `.ai-factory/config.yaml`:
 When `paths.specs` is active, specifications feed straight into the standard AI Factory planning and quality loop:
 
 - **Roadmap (`ROADMAP.md`)**: `/aif-roadmap ultra` creates and updates `ROADMAP.md` milestones directly in delivery sequence from `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context domino dependencies, and `[Out of Scope]` exclusions (and `regular` `/aif-roadmap` reads `paths.specs` read-only to stay aligned).
-- **Planning (`/aif-plan`, `/aif-improve`)**: Records `## Spec Context` in the plan entrypoint with spec file paths (`00-overview.md` and relevant `<NN>-<context>.md`), version, content `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, and `Excluded (Out of Scope)` (without duplicating full spec prose). Missing behavioral/data/NFR rules when specs are active trigger `ERROR [spec-gap]` (`blocker: spec-gap` in `HANDOFF_MODE=1`) instead of silent assumptions; `/aif-improve` preserves `## Spec Context` and emits `WARN [spec-drift]` if live specs changed.
-- **Implementation (`/aif-implement`)**: Treats plan `## Spec Context` as committed scope, reads live `paths.specs` as read-only contract context, emits `WARN [spec-drift]` if spec `SHA256` changed after planning, and stops on `ERROR [spec-gap]` or `[Out of Scope]` conflicts rather than guessing.
-- **Verification & Review (`/aif-verify`, `/aif-review`)**: `/aif-verify` runs a read-only **Spec Gate** and Spec Traceability Matrix checking `SPEC-*` coverage, extension-point hooks, NFRs (including list pagination), and `[Out of Scope]` leakage; `/aif-review` cross-checks changes against `paths.specs` invariants, NFRs, and `[Out of Scope]` exclusions in its context gates. When a gate fails due to a spec gap or drift requiring `/aif-roadmap ultra`, `aif-gate-result` routes `suggested_next.command` to `"/aif-roadmap"` with `/aif-roadmap ultra` details in `suggested_next.reason`.
+- **Planning (`/aif-plan`, `/aif-improve`)**: Records `## Spec Context` in the plan entrypoint with spec file paths (`00-overview.md` and relevant `<NN>-<context>.md` plus transitive `depends_on`), version, status, normalized `SHA256` (via `ai-factory spec hash`, excluding `Spec Changelog` and volatile metadata), `In-Scope Requirements`, `Extension Points Reserved`, `Deferred (Backlog)`, and `Excluded (Out of Scope)` (without duplicating full spec prose). Missing behavioral/data/NFR rules (or `status: draft` under `workflow.spec_policy: required`) trigger `ERROR [spec-gap]` (`blocker: spec-gap` in `HANDOFF_MODE=1`) instead of silent assumptions; `/aif-improve` preserves `## Spec Context` and emits `WARN [spec-drift]` if live specs changed.
+- **Implementation (`/aif-implement`)**: Treats plan `## Spec Context` as committed scope, reads live `paths.specs` as read-only contract context, emits `WARN [spec-drift]` if normalized spec `SHA256` changed after planning (`WARN [spec-draft]` if still `draft`), and stops on `ERROR [spec-gap]` or `[Backlog]` / `[Out of Scope]` conflicts rather than guessing.
+- **Verification & Review (`/aif-verify`, `/aif-review`)**: `/aif-verify` runs a read-only **Spec Gate** and Spec Traceability Matrix checking `SPEC-*` coverage, extension-point hooks, NFRs (including list pagination), `[Backlog]` deferral, and `[Out of Scope]` leakage; `/aif-review` cross-checks changes against `accepted` `paths.specs` invariants, NFRs, `[Backlog]` deferral, and `[Out of Scope]` exclusions in its context gates. Deterministic CLI helpers `ai-factory spec hash|check|status` verify digests, `CAP`→`REQ`→`AC` links, `Target Milestone` alignment, and plan drift offline. When a gate fails due to a spec gap or drift requiring `/aif-roadmap ultra`, `aif-gate-result` routes `suggested_next.command` to `"/aif-roadmap"` with `/aif-roadmap ultra` details in `suggested_next.reason`.
 
 ## See Also
 

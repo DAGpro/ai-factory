@@ -80,7 +80,7 @@ Apply `technical_terms_policy` while writing summaries and persisted artifacts:
 
 - Primary ownership in regular explore mode: the resolved research path (default: `.ai-factory/RESEARCH.md`) only.
 - Primary ownership when the resolved mode is ultra (explicit token or config): one marked direct child bundle under `research_bundles_dir` only. Do not also update the legacy research file.
-- All other context artifacts (`paths.description`, `paths.architecture`, `paths.roadmap`, `paths.rules_file`, plan files) are read-only in this mode.
+- All other context artifacts (`paths.description`, `paths.architecture`, `paths.roadmap`, `paths.specs`, `paths.rules_file`, plan files) are read-only in this mode. Read active `paths.specs` (when `00-overview.md` has `<!-- aif:spec-mode:modular -->` and `type: spec`) to respect `accepted` boundaries and avoid proposing `[Out of Scope]` features without flagging the boundary.
 - If a discovery should affect another artifact, capture it in the selected `RESEARCH.md` now and route follow-up to the owner command later.
 
 ---

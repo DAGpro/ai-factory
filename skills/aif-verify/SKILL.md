@@ -229,7 +229,7 @@ When invoked with `--strict`:
 - **Rules gate must pass** — fail on clear rule violations
 - **Roadmap gate must pass** — fail on clear roadmap mismatch
 - **Requirements & spec consistency gate must pass** — fail on clear requirement/spec
-  conflicts, `[Out of Scope]` leakage, unresolved source ambiguity, missing `paths.specs` under `workflow.spec_policy: required` (except `fast`/`fix` plans without `## Spec Context`), or missing evidence for material
+  conflicts, `[Out of Scope]` or unpromoted `[Backlog]` leakage, `status: draft` specs under `workflow.spec_policy: required`, unresolved source ambiguity, missing `paths.specs` under `workflow.spec_policy: required` (except `fast`/`fix` plans without `## Spec Context`), or missing evidence for material
   supported combinations and `SPEC-*` ACs
 - Missing milestone linkage for `feat`/`fix`/`perf` is a warning even in strict mode
 - Do not fail strict verification solely because milestone linkage is missing

@@ -24,7 +24,7 @@ Rules:
   against `paths.specs` (read-only) and research citations against embedded `## Research Context`;
   apply any declared source priority; and compare task behavior, NFRs, and supported
   selector/state/mode/input combinations with authoritative requirements.
-- On a clear authoritative conflict, `[Out of Scope]` leak, or blocking spec gap, make no edits. In `HANDOFF_MODE: 1`, do
+- On a clear authoritative conflict, `[Backlog]`/`[Out of Scope]` leak, or blocking spec gap, make no edits. In `HANDOFF_MODE: 1`, do
   not prompt; return exactly `handoff_outcome: blocked_external` and
   `blocker: requirement-conflict` (or `spec-gap`). Outside Handoff mode, stop for clarification.
 

@@ -161,7 +161,7 @@ Before finalizing review findings, run read-only context gates:
 In PR mode, gate evidence follows `references/PR-SOURCE.md`: read the versioned config and resolved artifacts from the pinned head. Report unavailable artifacts as limitations; do not evaluate local-only conventions against a different source tree.
 
 - Check the resolved architecture artifact (if present) for boundary/dependency alignment issues.
-- Check the resolved specs directory (`paths.specs`, if active specs exist; in PR mode read from the pinned PR tree) for compliance with `SPEC-*` invariants, NFRs (pagination, concurrency, deletion/archiving, client-safe errors), and `[Out of Scope]` exclusions.
+- Check the resolved specs directory (`paths.specs`, if active specs exist: `00-overview.md` carries `<!-- aif:spec-mode:modular -->` once and valid frontmatter `type: spec`; in PR mode read from the pinned PR tree) for compliance with `accepted` `SPEC-*` invariants, NFRs (pagination, concurrency, deletion/archiving, client-safe errors), `[Backlog]` deferral (forbidden without `/aif-roadmap promote`), and `[Out of Scope]` exclusions (ignore `status: superseded` specs as active contracts; flag `status: draft` specs as `WARN [spec-draft]` or `ERROR` under `workflow.spec_policy: required`).
 - Check the resolved RULES.md artifact (if present) for explicit convention violations.
 - Check the resolved roadmap artifact (if present) for milestone alignment and mention missing linkage for likely `feat`/`fix`/`perf` work.
 

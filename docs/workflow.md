@@ -328,7 +328,7 @@ Reliability-gate mode for evidence-backed answers. Use it when the task is alrea
 /aif-roadmap spec-check                   # Audit EARS/GWT consistency and SHA256 drift (also `ultra check`)
 ```
 
-High-level project planning. Creates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`) — a strategic checklist of major milestones (not granular tasks). In `regular` mode (when `paths.specs` exists), `/aif-roadmap` aligns milestones with `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context dependencies, and `[Out of Scope]` exclusions. In `ultra` mode (or when `workflow.roadmap_mode: ultra`, or automatically for spec subcommands `context`/`promote`/`update`/`spec-check`/`status` once `00-overview.md` exists), `/aif-roadmap` authors modular specifications under `paths.specs/` and sequences `ROADMAP.md` from them; see [Domain Specifications](specs.md). Use `check` to automatically scan the codebase and mark milestones that appear done. `/aif-implement` also checks the roadmap after completing all tasks.
+High-level project planning. Creates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`) — a strategic checklist of major milestones (not granular tasks). In `regular` mode (when `paths.specs` exists), `/aif-roadmap` aligns milestones with `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context dependencies, and `[Out of Scope]` exclusions. In `ultra` mode (or when `workflow.roadmap_mode: ultra`, or automatically for spec subcommands `context`/`promote`/`update`/`spec-check`/`status` once active `00-overview.md` exists), `/aif-roadmap` authors modular specifications under `paths.specs/` and sequences `ROADMAP.md` from them; see [Domain Specifications](specs.md). Use `check` to automatically scan the codebase and mark milestones that appear done (or `/aif-roadmap regular <change>` to update a regular roadmap without colliding with ultra `update`). `/aif-implement` also checks the roadmap after completing all tasks.
 
 ### `/aif-plan [fast|full|ultra] <description>` — plan the work
 
@@ -380,9 +380,9 @@ change bundle recognition.
 
 All modes preserve an explicit `Original Request`; research-backed plans commit
 a revisioned `Research Context`, and active `paths.specs` plans commit
-`## Spec Context` (`SHA256`, `In-Scope Requirements`, `Extension Points Reserved`,
-`Excluded (Out of Scope)`). When `paths.specs` is active or `workflow.spec_policy: required`,
-the No-Silent-Assumptions Gate blocks missing/ambiguous product rules (`ERROR [spec-gap]`;
+`## Spec Context` (`Status`, normalized `SHA256`, `In-Scope Requirements`,
+`Extension Points Reserved`, `Deferred (Backlog)`, `Excluded (Out of Scope)`). When `paths.specs` is active or `workflow.spec_policy: required`,
+the No-Silent-Assumptions Gate blocks missing/ambiguous product rules or unaccepted `draft` specs (`ERROR [spec-gap]`;
 `blocked_external` in `HANDOFF_MODE=1`). Ultra additionally requires exact paths and
 symbols, ordered edits, contracts, errors/logging, test policy, acceptance
 criteria, verification, and bundle-integrity checks so a smaller model does not

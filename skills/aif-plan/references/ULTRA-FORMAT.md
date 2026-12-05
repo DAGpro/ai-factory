@@ -71,11 +71,12 @@ Rationale: [one sentence]
 
 ## Spec Context (optional)
 Specs:
-- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, SHA256: <file-sha256>)
-- `.ai-factory/specs/01-<context>.md` (Version: 1.0.0, SHA256: <file-sha256>)
-In-Scope Requirements: SPEC-<CTX>-REQ-001..005, SPEC-<CTX>-INV-001, SPEC-NFR-PAGE-001
-Extension Points Reserved: SPEC-<CTX>-EXT-002 (<PortOrField>)
-Excluded (Out of Scope): SPEC-<CTX>-EXT-004 (<ExcludedFeature>)
+- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>)
+- `.ai-factory/specs/01-<context>.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>)
+In-Scope Requirements: SPEC-<CTX>-CAP-001, SPEC-<CTX>-REQ-001, SPEC-<CTX>-INV-001, SPEC-NFR-PAGE-001
+Extension Points Reserved: SPEC-<CTX>-EXT-001 (<PortOrField>)
+Deferred (Backlog): SPEC-<CTX>-CAP-003 (<DeferredFeature>)
+Excluded (Out of Scope): SPEC-<CTX>-CAP-004 (<ExcludedFeature>)
 
 ## Research Context (optional)
 Source: `.ai-factory/RESEARCH.md` (Active Summary, Updated: ..., SHA256: ...)

@@ -62,9 +62,10 @@ For machine-readable orchestration, supported quality gates append a final `aif-
 - **Fail (strict verify only):** Clear mismatch with active roadmap direction after all available context is considered.
 
 ### Spec Gate (when `paths.specs` or `## Spec Context` is active)
-- **Pass:** All `In-Scope` `SPEC-*` requirements, state transitions, NFRs (pagination, concurrency, deletion, auth/security), and reserved `[Backlog + extension point]` contracts are implemented and verified without `[Out of Scope]` leakage, and `## Spec Context` `SHA256` digests of spec files (`00-overview.md` and `<NN>-*.md`) match disk.
-- **Warn:** Non-blocking spec drift (`WARN [spec-drift]`), missing `paths.specs` under `workflow.spec_policy: recommended`, or minor ambiguity routed to `/aif-roadmap ultra`.
-- **Fail:** Contradiction with an active `SPEC-*` requirement/invariant, missing `In-Scope` `[MVP]` capability or NFR bound, implementation of an `[Out of Scope]` item (`scope-creep`), or missing `paths.specs` under `workflow.spec_policy: required` in strict verify (except `fast`/`fix` plans without `## Spec Context`).
+Active specs require `00-overview.md` with `<!-- aif:spec-mode:modular -->` once and valid frontmatter `type: spec`; ignore `status: superseded` specs as active contracts.
+- **Pass:** All `In-Scope` `accepted` `SPEC-*` requirements, state transitions, NFRs (pagination, concurrency, deletion, auth/security), and reserved `[Backlog + extension point]` contracts are implemented and verified without `[Out of Scope]` or unpromoted `[Backlog]` leakage, and `## Spec Context` normalized `SHA256` digests of spec files (`00-overview.md` and `<NN>-*.md`) match disk.
+- **Warn:** Non-blocking spec drift (`WARN [spec-drift]`), `status: draft` specs under `optional`/`recommended` (`WARN [spec-draft]`), missing `paths.specs` under `workflow.spec_policy: recommended`, or minor ambiguity routed to `/aif-roadmap ultra`.
+- **Fail:** Contradiction with an active `SPEC-*` requirement/invariant, missing `In-Scope` `[MVP]` capability or NFR bound, implementation of an `[Out of Scope]` or unpromoted `[Backlog]` item (`scope-creep`), `status: draft` specs when `workflow.spec_policy: required`, or missing `paths.specs` under `workflow.spec_policy: required` in strict verify (except `fast`/`fix` plans without `## Spec Context`).
 - **Note on `aif-gate-result`:** When a failure is caused by a spec gap or drift requiring product/spec-team decisions via `/aif-roadmap ultra`, set `suggested_next.command: "/aif-roadmap"` and name `/aif-roadmap ultra` in `suggested_next.reason` and the Markdown report.
 
 ## Standalone Rules Gate

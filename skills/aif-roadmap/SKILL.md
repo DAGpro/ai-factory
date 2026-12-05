@@ -2,7 +2,7 @@
 name: aif-roadmap
 description: Create or update a project roadmap with major milestones, or run ultra mode to build modular domain-driven product specifications (TZ) and sequence ROADMAP.md from them. Use when user says "roadmap", "project plan", "milestones", "what to build next", or "specify requirements".
 argument-hint: "[regular | ultra | init | context <slug> | update [<target>] | promote | spec-check | status | check | topic]"
-allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) WebSearch WebFetch Task AskUserQuestion Questions
+allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory audit-artifacts *) Bash(ai-factory spec *) WebSearch WebFetch AskUserQuestion Questions
 disable-model-invocation: true
 ---
 
@@ -58,7 +58,7 @@ If `config.yaml` doesn't exist, use defaults: `.ai-factory/` for all artifact pa
 **Preserve machine-readable tokens across all artifact languages (`ultra` specs):**
 - `<!-- aif:spec-mode:modular -->` marker in `00-overview.md` and `<NN>-<context>.md`
 - YAML frontmatter keys/enums for `ai-factory audit-artifacts`: `id`, `type: spec`, `status` (`draft`, `accepted`, `superseded`), `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`
-- Requirement/AC IDs (`SPEC-<CTX>-REQ-NNN`, `SPEC-<CTX>-NFR-NNN`, `SPEC-<CTX>-INV-NNN`, `SPEC-<CTX>-EXT-NNN`, `SPEC-<CTX>-AC-NNN`, `SPEC-NFR-*`)
+- Requirement/AC IDs (`SPEC-<CTX>-CAP-NNN`, `SPEC-<CTX>-REQ-NNN`, `SPEC-<CTX>-NFR-NNN`, `SPEC-<CTX>-INV-NNN`, `SPEC-<CTX>-EXT-NNN`, `SPEC-<CTX>-AC-NNN`, `SPEC-NFR-<AREA>-NNN`)
 - Scope status tags: `[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`
 - EARS keywords (`THE SYSTEM SHALL`, `WHEN`, `IF`, `THEN`, `WHILE`, `WHERE`) and `Given` / `When` / `Then` labels (keep uppercase/canonical tokens intact; write domain clauses in `artifact_language`)
 
@@ -79,22 +79,25 @@ Parse leading mode and subcommand from `$ARGUMENTS`:
 - Leading `regular` token → strip `regular` and enter **Regular Mode** (overrides `workflow.roadmap_mode: ultra` for this run).
 - Leading `ultra` token → strip `ultra` and enter **Ultra Mode** (overrides `workflow.roadmap_mode: regular` for this run).
 - Exact `check` (without leading `ultra`) → enter **Regular Mode 3: Check Progress** (codebase scan against `ROADMAP.md` milestones; when active `paths.specs` exists, note `/aif-roadmap spec-check` if spec audit is also desired).
-- Leading spec subcommand without `ultra` (`init`, `context <slug>`, `update`, `promote`, `spec-check`, `status`) → automatically route into **Ultra Mode** when `<paths.specs>/00-overview.md` exists (with `<!-- aif:spec-mode:modular -->` or `type: spec`), `workflow.roadmap_mode: ultra`, or the explicit subcommand is `init` / `spec-check` / `promote`.
+- Leading spec subcommand without `ultra` (`context <slug>`, `update`, `promote`, `spec-check`, `status`) → automatically route into **Ultra Mode** when `is_active_spec` is true (`<paths.specs>/00-overview.md` exists with BOTH `<!-- aif:spec-mode:modular -->` once AND valid YAML frontmatter `type: spec`) or `workflow.roadmap_mode: ultra`. When `is_active_spec` is false and `workflow.roadmap_mode: regular`:
+  - `spec-check`, `promote`, `context`, `status` → report that no active specs exist in `paths.specs` and offer `/aif-roadmap ultra init` (or stop without mutating files);
+  - `init` without leading `ultra` → treat as free-text vision in **Regular Mode** unless `workflow.roadmap_mode: ultra` (or ask if the user meant `/aif-roadmap ultra init`).
 - No leading `regular`, `ultra`, or spec subcommand:
   - Resolve from `workflow.roadmap_mode` (`regular` by default; `ultra` enters **Ultra Mode**).
 
 ### Regular Mode Routing
 Read in full before proceeding: [Regular roadmap procedures](references/ROADMAP-REGULAR.md).
 - `check` → Regular Mode 3: Check Progress (requires `paths.roadmap` to exist).
-- If `paths.specs` already has active specs (`00-overview.md` with `<!-- aif:spec-mode:modular -->` or `type: spec`), read them read-only so `ROADMAP.md` milestones stay aligned with `[MVP]`, extension points, domino order, `[Out of Scope]` exclusions, and early `/aif-security-checklist` notes.
+- If `paths.specs` already has active specs (`is_active_spec`: `00-overview.md` has `<!-- aif:spec-mode:modular -->` once and valid frontmatter `type: spec`), read them read-only (honoring `accepted` contracts, flagging `draft` contexts as provisional, ignoring `superseded`) so `ROADMAP.md` milestones stay aligned with `[MVP]`, extension points, domino order, `[Out of Scope]` exclusions, `[Backlog]` deferral, and early `/aif-security-checklist` notes.
 - Otherwise run Regular Mode 1 (Create) if `paths.roadmap` is missing, or Regular Mode 2 (Update) if it exists.
 
 ### Ultra Mode Routing (`/aif-roadmap ultra ...` or auto-routed spec subcommands)
 Parse subcommand from the remainder after optional `ultra`:
 - `init [topic/vision]` → **Mode U1: Initialize Spec Overview, Context Map & Sequenced `ROADMAP.md`**
 - `context <slug> [notes]` → **Mode U2: 3-Layer Context Specification & Sync `ROADMAP.md`**
-- `update <target> [change]` → **Mode U3: Controlled Spec Update & Sync `ROADMAP.md`**
-- `promote [notes]` (or `update` without `<target>` when backlog items exist) → **Mode U6: Interactive Backlog Promotion & Sync `ROADMAP.md`**
+- `update <target> [change]` → **Mode U3: Controlled Spec Update & Sync `ROADMAP.md`** (`<target>` is a context slug e.g. `billing`, spec filename `02-billing.md`, `SPEC-*` ID, or `overview`; free text resolves to matching context or asks to disambiguate)
+- `promote [notes]` (or `update` without `<target>` when `[Backlog]` / `[Backlog + extension point]` items exist) → **Mode U6: Interactive Backlog Promotion & Sync `ROADMAP.md`**
+- `update` without `<target>` when no backlog items exist → report that no promotable backlog items remain and ask which `<target>` (`overview` or context slug) to update via Mode U3
 - `check` or `spec-check` → **Mode U4: Read-Only Spec Consistency & Drift Audit**
 - `status` → **Mode U5: Read-Only Coverage & Scope Summary**
 - No explicit subcommand:
@@ -137,12 +140,12 @@ Workflow:
 3. **Intent & Scope Gate (when the topic is broad or benchmark-anchored, e.g., "competitor to X"):**
    - Before running deep market benchmarking, ask 1 focused question to clarify product ambition: (a) modern-stack replacement preserving incumbent ergonomics, (b) category-wide next-gen platform, or (c) focused vertical/niche solution.
 4. **Adaptive Domain Discovery, Benchmarking & Positioning (before context design):**
-   - **Full Benchmarking (broad/greenfield or analog-anchored products):** Investigate modern architectural paradigms, best practices, and leading solutions (`WebSearch`/`WebFetch` when exposed and online; otherwise structured comparative analysis noting external search was skipped). Apply the **Anti-Anchoring Rule** (never clone one analog 1-to-1; compare **3–4 modern archetypes** and build a **System Requirements & Solution Options Matrix**).
+   - **Full Benchmarking (broad/greenfield or analog-anchored products):** Investigate modern architectural paradigms, best practices, and leading solutions (`WebSearch`/`WebFetch` when exposed and online; otherwise structured comparative analysis noting external search was skipped). **Privacy rule:** never include confidential product secrets, internal URLs, or proprietary user data in external `WebSearch` queries. Apply the **Anti-Anchoring Rule** (never clone one analog 1-to-1; compare **3–4 modern archetypes** and build a **System Requirements & Solution Options Matrix**).
    - **Fast-Track Discovery (when scope/positioning is already clear):** When the user supplies detailed requirements, `RESEARCH.md` already settled system choices, or the project is a focused internal tool / CLI / library without market competition, skip external competitor matrices (record `N/A — focused/user-specified scope` in `00-overview.md`) and jump directly to confirming remaining boundaries and topology.
    - Ask only unresolved **positioning questions** along separated axes — audience & differentiator, **delivery & tenancy model**, **deployment & scaling topology**, extensibility boundary, and **operational complexity budget** (reuse answers already present in `$ARGUMENTS`/`RESEARCH.md`; batch independent axes only if the active question tool supports it per `Runtime-aware questions`). Flag incompatible expectations immediately and propose compromises.
-5. **Propose Bounded Contexts & Glossary:** Derive contexts from confirmed positioning, paradigm, system decisions, and verified codebase; confirm boundaries + glossary one decision at a time. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture`.
-6. **Cross-Cutting NFRs:** Confirm concrete rules for auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, and observability.
-7. Write `<paths.specs>/00-overview.md` (`<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts) AND generate or update `paths.roadmap` (`ROADMAP.md`) in dependency order from `[MVP]` capabilities, cross-context domino ordering, `[Backlog + extension point]` seams, and early `/aif-security-checklist` notes (excluding `[Out of Scope]` items).
+5. **Propose Bounded Contexts & Glossary:** Derive contexts from confirmed positioning, paradigm, system decisions, and verified codebase; confirm boundaries + glossary one decision at a time. **Incremental checkpoint:** once positioning, glossary, and contexts are confirmed, save a `status: draft` checkpoint of `<paths.specs>/00-overview.md` so session interruption cannot lose confirmed decisions. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture`.
+6. **Cross-Cutting NFRs:** Confirm concrete rules for auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, and observability (applying domain-relevant system profiles such as CLI, SaaS, distributed, content, or financial).
+7. Finalize `<paths.specs>/00-overview.md` (`<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts) AND generate or update `paths.roadmap` (`ROADMAP.md`, reading existing `ROADMAP.md` first and using the canonical template in `SPEC-TEMPLATES.md`) in dependency order from `[MVP]` capabilities, cross-context domino ordering, `[Backlog + extension point]` seams, and early `/aif-security-checklist` notes (excluding `[Out of Scope]` and `[Backlog]` items).
 8. Offer to immediately specify the first context via Mode U2 (`/aif-roadmap ultra context <slug>`) or stop so the user can review `00-overview.md` and `ROADMAP.md`.
 
 ### Mode U2: 3-Layer Context Specification (`ultra context <slug>`)
@@ -170,14 +173,14 @@ Workflow:
 1. Read `00-overview.md`, target context(s), `paths.roadmap`, and scan active plans (`paths.plan`, `paths.plans/*.md`, `paths.plans/*/index.md`) in read-only mode for affected `SPEC-*` IDs.
 2. Perform cross-context domino & contradiction analysis for the requested change.
 3. Present exact proposed changes, affected `SPEC-*` IDs, roadmap milestone impacts, and active plans that will hit `WARN [spec-drift]`; require **explicit user approval** before any write.
-4. Update target `<NN>-<context>.md`, `00-overview.md` (`version`, `updated`, `Spec Changelog`), and `paths.roadmap` (only if milestone sequence or `[MVP]` scope changed, preserving completed `[x]` history). Never silently rewrite active plans — instruct the user to rebase via `/aif-improve` or `/aif-plan`.
+4. Update every modified `<NN>-<context>.md` (`version`, `updated`), `00-overview.md` (`version`, `updated`, `Spec Changelog`), and `paths.roadmap` (only if milestone sequence or `[MVP]` scope changed, reading `ROADMAP.md` first and preserving completed `[x]` history and `## Completed` table) using the transactional write/recovery flow in `SPEC-UPDATE-AND-AUDIT.md`. Never silently rewrite active plans — instruct the user to rebase via `/aif-improve` or `/aif-plan`.
 
 ### Mode U4 & U5: Read-Only Audit (`spec-check` / `ultra check`) & Summary (`status`)
 Read in full before starting:
 - [Update and audit protocol](references/SPEC-UPDATE-AND-AUDIT.md)
 - For `spec-check` / `ultra check`, also read [NFR and lifecycle checklist](references/SPEC-NFR-AND-LIFECYCLES.md).
 
-Both `spec-check` (`ultra check`) and `status` are strictly **read-only** (no file edits). `spec-check` audits spec integrity, `[MVP]`/`[Backlog + extension point]` coverage, NFRs, vague EARS wording, `ROADMAP.md` sequence alignment, and `audit-artifacts` metadata. `status` reports context scope counts and `## Spec Context` `SHA256` drift across active plans.
+Both `spec-check` (`ultra check`) and `status` are strictly **read-only** (no file edits). `spec-check` audits spec integrity, `[MVP]`/`[Backlog + extension point]` coverage, NFRs, vague EARS wording, `ROADMAP.md` sequence and `Target Milestone` alignment, plus `ai-factory spec check` and `ai-factory audit-artifacts` metadata (explicitly reporting skipped checks rather than claiming full pass if CLI binaries are unavailable). `status` reports context scope counts and normalized `## Spec Context` `SHA256` drift across active plans.
 
 ### Mode U6: Interactive Backlog Promotion (`promote`)
 Read in full before starting:
@@ -187,13 +190,13 @@ Read in full before starting:
 Workflow:
 1. Scan `00-overview.md` and all `<NN>-*.md` context files for `[Backlog + extension point]` and `[Backlog]` capabilities. If none exist, report that all cataloged items are already active or excluded, and stop.
 2. Present a numbered list grouped by context (with `EXT` seam IDs and dependencies) and let the user select which items to promote into the next delivery wave via `AskUserQuestion` (multi-select when supported, or numbered selection).
-3. Run the Mode U3 Controlled Update domino/drift check + Impact Summary confirmation, then promote selected items to active `[MVP]` scope (with `Target Milestone`), author/refine missing EARS `REQ`/`INV` and `Given / When / Then` `AC` criteria, update `00-overview.md` (`version`, `updated`, `Spec Changelog`), and add/order corresponding `- [ ]` milestones in `paths.roadmap` (`ROADMAP.md`, preserving `[x]` history).
+3. Run the Mode U3 Controlled Update domino/drift check, **dependency-closure check** (`depends_on` must be active or included in the promoted wave), and Impact Summary confirmation, then promote selected items to active `[MVP]` scope (with `Target Milestone`), author/refine missing EARS `REQ`/`INV` and `Given / When / Then` `AC` criteria, bump `version` and `updated` on every modified `<NN>-<context>.md` plus `00-overview.md` (`version`, `updated`, `Spec Changelog`), and add/order corresponding `- [ ]` milestones in `paths.roadmap` (`ROADMAP.md`, preserving `[x]` history and `## Completed` table).
 
 ---
 
 ## Critical Rules & Artifact Ownership
 
 1. **Ownership boundary:** `/aif-roadmap` owns `paths.roadmap` (`ROADMAP.md`) across all modes and `paths.specs/*` (`00-overview.md`, `<NN>-<context>.md`) in `ultra` mode. Downstream commands (`/aif-plan`, `/aif-improve`, `/aif-implement`, `/aif-verify`, `/aif-review`) keep `paths.specs/*` **strictly read-only**; `/aif-implement` may only mark completed `[x]` milestones in `ROADMAP.md` when evidence is clear.
-2. **Milestones stay high-level:** `ROADMAP.md` sequences major capabilities/milestones (`5–15` items); granular implementation tasks live in `/aif-plan`.
-3. **Never remove milestones silently:** preserve completed history in `ROADMAP.md` and confirm removals before editing.
+2. **`ROADMAP.md` is the source of truth for milestone history:** Always read `paths.roadmap` before modifying it, preserve completed `[x]` milestones and the `## Completed` table, and confirm removals before editing.
+3. **Milestones stay high-level:** `ROADMAP.md` sequences major capabilities/milestones (`5–15` items); granular implementation tasks live in `/aif-plan`.
 4. **NO implementation / no plan creation:** after finalizing or updating specs and `ROADMAP.md`, recommend `/aif-plan` (or `/aif-architecture` if contexts diverged) and stop.

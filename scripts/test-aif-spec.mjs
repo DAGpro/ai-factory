@@ -12,6 +12,7 @@ import { getAgentConfig } from '../dist/core/agents.js';
 import { WORKFLOW_SKILLS } from '../dist/core/transformer.js';
 import { getConventionsRuleContent, getGuardrailsRuleContent } from '../dist/core/transformers/antigravity.js';
 import { getSkillHint } from '../dist/cli/wizard/skill-hints.js';
+import { computeSpecHash, isActiveSpecContent, normalizeSpecForHash } from '../dist/core/spec.js';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-spec-test-'));
@@ -54,7 +55,16 @@ try {
     'aif-roadmap ultra must build/sync ROADMAP.md delivery order and support interactive backlog promotion (Mode U6)');
   assert.ok(roadmapEntrypoint.includes('Fast-Track Discovery') && roadmapEntrypoint.includes('spec-check') && roadmapEntrypoint.includes('promote'),
     'aif-roadmap must support adaptive fast-track discovery, spec-check alias, promote subcommand, and smart spec subcommand routing');
+  assert.ok(roadmapEntrypoint.includes('Bash(ai-factory audit-artifacts *)') && roadmapEntrypoint.includes('Bash(ai-factory spec *)'),
+    'aif-roadmap must authorize ai-factory audit-artifacts and spec CLI commands');
+  assert.ok(roadmapEntrypoint.includes('is_active_spec') && roadmapEntrypoint.includes('Incremental checkpoint'),
+    'aif-roadmap must define unified is_active_spec and U1 incremental draft checkpoints');
+  assert.ok(roadmapEntrypoint.includes('ROADMAP.md` is the source of truth') && roadmapEntrypoint.includes('## Completed'),
+    'aif-roadmap must preserve ROADMAP.md source-of-truth and Completed table rules');
 
+  const specEars = read('skills/aif-roadmap/references/SPEC-EARS-AND-GWT.md');
+  assert.ok(specEars.includes('SPEC-<CTX>-CAP-NNN') && specEars.includes('SPEC-NFR-<AREA>-NNN'),
+    'SPEC-EARS-AND-GWT.md must separate CAP from EXT and align SPEC-NFR-<AREA>-NNN');
   const specMethodology = read('skills/aif-roadmap/references/SPEC-METHODOLOGY.md');
   assert.ok(specMethodology.includes('Anti-Anchoring') && specMethodology.includes('Separate Facts from Setup Hypotheses') && specMethodology.includes('Fast-Track Discovery'),
     'SPEC-METHODOLOGY.md must document pre-spec benchmarking, hypothesis boundaries, and fast-track discovery');
@@ -69,11 +79,16 @@ try {
     'SPEC-TEMPLATES.md must include market pain-point and system solution options matrices in 00-overview.md');
   assert.ok(!specTemplates.includes('00-sequence.md') && !roadmapEntrypoint.includes('00-sequence.md'),
     'aif-roadmap ultra must drive ROADMAP.md directly without maintaining a separate 00-sequence.md');
-  assert.ok(specTemplates.includes('Target Milestone'),
-    'SPEC-TEMPLATES.md Master Scope Register must align with Target Milestone');
+  assert.ok(specTemplates.includes('Target Milestone') && specTemplates.includes('Linked Reqs') && specTemplates.includes('SPEC-<CTX>-CAP-001'),
+    'SPEC-TEMPLATES.md must include Cap ID, Linked Reqs, and Target Milestone');
+  assert.ok(specTemplates.includes('Template: `paths.roadmap` (`ROADMAP.md` in Ultra Mode)'),
+    'SPEC-TEMPLATES.md must include canonical ROADMAP.md ultra template');
   const specUpdate = read('skills/aif-roadmap/references/SPEC-UPDATE-AND-AUDIT.md');
-  assert.ok(specUpdate.includes('Interactive Backlog Promotion (`promote`)') && specUpdate.includes('Target Milestone'),
-    'SPEC-UPDATE-AND-AUDIT.md must document interactive backlog promotion into Target Milestone');
+  assert.ok(specUpdate.includes('Interactive Backlog Promotion (`promote`)')
+    && specUpdate.includes('Dependency-closure rule')
+    && specUpdate.includes('Apply Update Atomically (Staging & Recovery)')
+    && specUpdate.includes('Target Milestone'),
+    'SPEC-UPDATE-AND-AUDIT.md must document dependency closure, atomic recovery, per-context bumps, and Target Milestone audit');
 
   const refOwners = new Map();
   for (const dir of fs.readdirSync(path.join(ROOT_DIR, 'skills'))) {
@@ -134,25 +149,35 @@ try {
 
   // 4. Cross-skill contracts and gate schema stability
   const planSkill = read('skills/aif-plan/SKILL.md');
+  const planSpecGate = read('skills/aif-plan/references/PLAN-SPEC-GATE.md');
   assert.ok(planSkill.includes('workflow.spec_policy'), 'aif-plan must honor workflow.spec_policy');
   assert.ok(planSkill.includes('ERROR [spec-gap]'), 'aif-plan must enforce No-Silent-Assumptions Gate');
   assert.ok(planSkill.includes('blocked_external'), 'aif-plan must return blocked_external in HANDOFF_MODE=1 on spec gap');
-  assert.ok(planSkill.includes('## Spec Context'), 'aif-plan must emit ## Spec Context');
-  assert.ok(planSkill.includes('/aif-roadmap ultra'), 'aif-plan must route missing/gapped specs to /aif-roadmap ultra');
+  assert.ok(planSkill.includes('## Spec Context') && planSkill.includes('Deferred (Backlog):'),
+    'aif-plan must emit ## Spec Context with Deferred (Backlog)');
+  assert.ok(planSkill.includes('/aif-roadmap ultra') && planSkill.includes('references/PLAN-SPEC-GATE.md'),
+    'aif-plan must route missing/gapped specs to /aif-roadmap ultra and load PLAN-SPEC-GATE.md');
+  assert.ok(planSpecGate.includes('WARN [spec-draft]') && planSpecGate.includes('superseded') && planSpecGate.includes('depends_on'),
+    'PLAN-SPEC-GATE.md must enforce draft/superseded gating and transitive depends_on');
+  assert.ok(read('skills/aif-plan/references/TASK-FORMAT.md').includes('Deferred (Backlog):')
+    && read('skills/aif-plan/references/ULTRA-FORMAT.md').includes('Deferred (Backlog):'),
+    'Plan templates must include Deferred (Backlog) in ## Spec Context');
 
   const improveSkill = read('skills/aif-improve/SKILL.md');
-  assert.ok(improveSkill.includes('## Spec Context'), 'aif-improve must preserve ## Spec Context');
-  assert.ok(improveSkill.includes('WARN [spec-drift]'), 'aif-improve must detect spec drift');
+  assert.ok(improveSkill.includes('## Spec Context') && improveSkill.includes('Deferred (Backlog):'),
+    'aif-improve must preserve ## Spec Context including Deferred (Backlog)');
+  assert.ok(improveSkill.includes('WARN [spec-drift]') && improveSkill.includes('WARN [spec-draft]'),
+    'aif-improve must detect spec drift and draft specs');
 
   const implementDiscovery = read('skills/aif-implement/references/IMPLEMENT-DISCOVERY.md');
   const implementCompletion = read('skills/aif-implement/references/IMPLEMENT-COMPLETION.md');
   const implementTask = read('skills/aif-implement/references/IMPLEMENT-TASK.md');
-  assert.ok(implementDiscovery.includes('WARN [spec-drift]'),
-    'aif-implement must check spec drift');
+  assert.ok(implementDiscovery.includes('WARN [spec-drift]') && implementDiscovery.includes('WARN [spec-draft]'),
+    'aif-implement must check spec drift and draft specs');
   assert.ok(implementCompletion.includes('Keep `paths.specs` strictly read-only'),
     'aif-implement completion must keep paths.specs read-only');
-  assert.ok(implementTask.includes('ERROR [spec-gap]') && implementTask.includes('blocked_external'),
-    'aif-implement must halt with blocked_external on spec-gap');
+  assert.ok(implementTask.includes('ERROR [spec-gap]') && implementTask.includes('blocked_external') && implementTask.includes('Deferred (Backlog)'),
+    'aif-implement must halt with blocked_external on spec-gap or Backlog breach');
   assert.ok(implementTask.includes('/aif-roadmap ultra update'),
     'aif-implement must route spec gaps in manual mode to /aif-roadmap ultra update');
 
@@ -160,14 +185,25 @@ try {
   const verifyOwnership = read('skills/aif-verify/references/CONTEXT-GATES-AND-OWNERSHIP.md');
   const verifyConsistency = read('skills/aif-verify/references/VERIFY-CONSISTENCY.md');
   assert.ok(!verifyOwnership.includes('| `aif-spec`'), 'aif-verify ownership table must not list removed aif-spec');
-  assert.ok(verifyOwnership.includes('Spec Gate'),
-    'aif-verify context gates must define Spec Gate');
+  assert.ok(verifyOwnership.includes('Spec Gate') && verifyOwnership.includes('unpromoted `[Backlog]`'),
+    'aif-verify context gates must define Spec Gate and reject unpromoted Backlog');
   assert.ok(verifySkill.includes('fast`/`fix') && verifyOwnership.includes('fast`/`fix'),
     'aif-verify strict spec_policy: required must exempt standalone fast/fix plans without ## Spec Context');
-  assert.ok(verifyConsistency.includes('[Out of Scope]'),
-    'aif-verify consistency must check [Out of Scope] leakage');
-  assert.ok(read('skills/aif-review/SKILL.md').includes('paths.specs'),
-    'aif-review must check paths.specs in context gates');
+  assert.ok(verifyConsistency.includes('[Out of Scope]') && !verifyConsistency.includes('/aif-roadmap <update request>'),
+    'aif-verify consistency must check [Out of Scope] and avoid /aif-roadmap <update request> collision');
+  assert.ok(read('skills/aif-review/SKILL.md').includes('paths.specs') && read('skills/aif-review/SKILL.md').includes('WARN [spec-draft]'),
+    'aif-review must check paths.specs and draft/Backlog boundaries in context gates');
+  for (const sibling of [
+    'skills/aif-qa/SKILL.md',
+    'skills/aif-qa-check/SKILL.md',
+    'skills/aif-explore/SKILL.md',
+    'skills/aif-roadmap-next/SKILL.md',
+    'skills/aif-plan-overview/SKILL.md',
+    'skills/aif-security-checklist/SKILL.md',
+  ]) {
+    assert.ok(read(sibling).includes('paths.specs') || read(sibling).includes('## Spec Context'),
+      `${sibling} must integrate paths.specs / Spec Context`);
+  }
   assert.ok(verifyOwnership.includes('suggested_next.command: "/aif-roadmap"') && verifyConsistency.includes('suggested_next.command: "/aif-roadmap"'),
     'aif-verify must route spec-gate failures via /aif-roadmap in suggested_next.command');
 
@@ -195,9 +231,10 @@ try {
   for (const rel of specSubagents) {
     assert.ok(read(rel).includes('paths.specs'), `${rel} must reference paths.specs`);
   }
-  assert.ok(read('subagents/claude/agents/plan-coordinator.md').includes('spec-gap')
-    && read('subagents/claude/agents/plan-coordinator.md').includes('spec-missing'),
-    'claude plan-coordinator must propagate spec-gap and spec-missing blockers');
+  const claudePlanCoord = read('subagents/claude/agents/plan-coordinator.md');
+  assert.ok(claudePlanCoord.includes('spec-gap') && claudePlanCoord.includes('spec-missing')
+    && !claudePlanCoord.includes('```\nStatus: blocked_external\nBlocker: requirement-conflict\n```'),
+    'claude plan-coordinator must propagate spec-gap and spec-missing blockers without literal requirement-conflict placeholder');
   assert.ok(read('subagents/antigravity/agents/plan-coordinator.md').includes('spec-gap')
     && read('subagents/antigravity/agents/plan-coordinator.md').includes('spec-missing'),
     'antigravity plan-coordinator must propagate spec-gap and spec-missing blockers');
@@ -253,7 +290,164 @@ implements: [spec-overview, spec-ctx-auth]
   assert.equal(parsed.status, 'pass', `audit-artifacts must pass on linked spec+plan fixture: ${auditOut}`);
   assert.equal(parsed.artifacts, 3, 'audit-artifacts must index 2 spec files + 1 plan file');
 
-  console.log('aif-roadmap ultra spec lifecycle, rendering, traceability, and audit-artifacts regressions passed.');
+  // 7. Behavioral & golden tests: isActiveSpecContent, normalized hashing (CRLF/LF & changelog noise),
+  //    ai-factory spec hash|check|status, and audit-artifacts --strict on standard plans without frontmatter.
+  const baseOverview = `---
+id: spec-overview
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+updated: 2026-12-01
+affects: [spec-auth]
+---
+<!-- aif:spec-mode:modular -->
+
+# Technical Specification Overview: Demo
+
+## 3. Bounded Contexts Map
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Authentication | Standard | \`accepted\` |
+
+## 5. Master Scope Register
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract (if \`[Backlog + extension point]\`) | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | \`—\` | Auth Foundation |
+| \`SPEC-AUTH-CAP-002\` | \`AUTH\` | OAuth | \`[Backlog + extension point]\` | \`SPEC-AUTH-EXT-001, SPEC-AUTH-AC-002\` | \`OAuthPort\` | \`Backlog\` |
+
+## 7. Spec Changelog
+| Version | Date | Author / Session | Summary of Changes | Affected Downstream Artifacts |
+|---|---|---|---|---|
+| 1.0.0 | 2026-12-01 | init | Initial overview | \`—\` |
+`;
+  const overviewWithChangelogEdit = baseOverview
+    .replace('version: 1.0.0', 'version: 1.1.0')
+    .replace('updated: 2026-12-01', 'updated: 2026-12-05')
+    .replace('owners: [product]', 'owners: [product, tech-lead]')
+    .replace('Initial overview', 'Updated changelog for unrelated context');
+  const overviewCrlf = baseOverview.replace(/\n/g, '\r\n');
+  const overviewNormativeChange = baseOverview.replace('Login', 'Passwordless Login');
+
+  assert.equal(isActiveSpecContent(baseOverview), true, 'Valid overview must satisfy isActiveSpecContent');
+  assert.equal(isActiveSpecContent(baseOverview.replace('<!-- aif:spec-mode:modular -->', '')), false,
+    'Overview missing modular marker must fail isActiveSpecContent');
+  assert.equal(isActiveSpecContent(baseOverview.replace('type: spec', 'type: note')), false,
+    'Overview with non-spec type must fail isActiveSpecContent');
+  assert.equal(computeSpecHash(baseOverview), computeSpecHash(overviewCrlf),
+    'Normalized spec hash must be identical across LF and CRLF line endings');
+  assert.equal(normalizeSpecForHash(baseOverview), normalizeSpecForHash(overviewWithChangelogEdit),
+    'Volatile frontmatter metadata and Spec Changelog edits must not alter normalized spec text');
+  assert.notEqual(computeSpecHash(baseOverview), computeSpecHash(overviewNormativeChange),
+    'Normative requirement changes must change the spec hash');
+
+  const cliSpecDir = path.join(TEMP_DIR, 'spec-cli-fixture');
+  fs.mkdirSync(path.join(cliSpecDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(cliSpecDir, '.ai-factory/plans'), { recursive: true });
+  const authContext = `---
+id: spec-auth
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+updated: 2026-12-01
+depends_on: [spec-overview]
+affects: []
+---
+<!-- aif:spec-mode:modular -->
+
+# Context Specification: Auth (\`AUTH\`)
+
+## 6. Behavioral Requirements (EARS)
+- \`SPEC-AUTH-REQ-001\` [MVP]: WHEN a user submits valid credentials, THE SYSTEM SHALL issue a session token.
+- \`SPEC-AUTH-EXT-001\` [Backlog + extension point]: THE SYSTEM SHALL expose \`OAuthPort\`.
+
+## 7. Acceptance Criteria (\`Given / When / Then\`)
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** valid user **When** login **Then** HTTP 200 | \`integration\` |
+| \`SPEC-AUTH-AC-002\` | \`SPEC-AUTH-EXT-001\` | \`Extension-Contract\` | **Given** stub **When** inspected **Then** compiles | \`unit\` |
+
+## 8. Open Questions / Blockers
+- None
+`;
+  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/00-overview.md'), baseOverview);
+  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/01-auth.md'), authContext);
+  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/ROADMAP.md'), '# Project Roadmap\n\n## Milestones\n\n- [ ] **Auth Foundation** — Core login\n');
+
+  const hashJson = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'hash', '--json'], {
+    cwd: cliSpecDir,
+    encoding: 'utf8',
+  }));
+  assert.equal(hashJson.status, 'ok');
+  assert.equal(hashJson.files.length, 2);
+  const overviewHash = hashJson.files.find(f => f.file.endsWith('00-overview.md')).sha256;
+  const authHash = hashJson.files.find(f => f.file.endsWith('01-auth.md')).sha256;
+
+  // Standard AI Factory plan WITHOUT YAML frontmatter, using ## Spec Context
+  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/plans/feature-auth.md'), `# Implementation Plan: Auth
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: ${overviewHash})
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: ${authHash})
+In-Scope Requirements: SPEC-AUTH-CAP-001, SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001
+Extension Points Reserved: SPEC-AUTH-EXT-001 (OAuthPort)
+Deferred (Backlog): —
+Excluded (Out of Scope): —
+`);
+
+  const strictAuditOut = JSON.parse(execFileSync(process.execPath, [cliPath, 'audit-artifacts', '--strict', '--json'], {
+    cwd: cliSpecDir,
+    encoding: 'utf8',
+  }));
+  assert.equal(strictAuditOut.status, 'pass',
+    `audit-artifacts --strict must pass when a standard plan links specs via ## Spec Context: ${JSON.stringify(strictAuditOut)}`);
+
+  const checkPass = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'check', '--strict', '--json'], {
+    cwd: cliSpecDir,
+    encoding: 'utf8',
+  }));
+  assert.equal(checkPass.status, 'pass', `spec check --strict must pass on clean fixture: ${JSON.stringify(checkPass)}`);
+
+  // Updating Spec Changelog & version only must NOT cause plan drift
+  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/00-overview.md'), overviewWithChangelogEdit);
+  const checkAfterChangelog = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'check', '--strict', '--json'], {
+    cwd: cliSpecDir,
+    encoding: 'utf8',
+  }));
+  assert.equal(checkAfterChangelog.status, 'pass',
+    `Changelog-only edit must not trigger spec-drift: ${JSON.stringify(checkAfterChangelog)}`);
+
+  // Normative edit MUST trigger WARN [spec-drift]
+  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/00-overview.md'), overviewNormativeChange);
+  const checkAfterNormative = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'check', '--json'], {
+    cwd: cliSpecDir,
+    encoding: 'utf8',
+  }));
+  assert.equal(checkAfterNormative.status, 'warn');
+  assert.ok(checkAfterNormative.findings.some(f => f.code === 'spec-drift'),
+    'Normative edit must emit spec-drift finding');
+
+  // Accepted context with open questions must FAIL spec check
+  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/01-auth.md'),
+    authContext.replace('- None', '- Unresolved session TTL decision'));
+  let checkFailedCode = 0;
+  let checkFailOut = '';
+  try {
+    execFileSync(process.execPath, [cliPath, 'spec', 'check', '--json'], {
+      cwd: cliSpecDir,
+      encoding: 'utf8',
+    });
+  } catch (err) {
+    checkFailedCode = err.status ?? 1;
+    checkFailOut = err.stdout ?? '';
+  }
+  assert.equal(checkFailedCode, 1, 'spec check must exit 1 on accepted spec with open questions');
+  assert.ok(JSON.parse(checkFailOut).findings.some(f => f.code === 'spec-accepted-open-questions'),
+    'spec check must report spec-accepted-open-questions');
+
+  console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 } finally {
   fs.rmSync(TEMP_DIR, { recursive: true, force: true });
 }

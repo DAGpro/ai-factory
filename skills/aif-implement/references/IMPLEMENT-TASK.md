@@ -29,11 +29,10 @@ Before marking a behavior-changing task in progress:
    referenced by `## Spec Context`.
 2. Apply a source-priority hierarchy only when it is declared by the user or
    project. Treat roadmap text as scope rather than a detailed contract unless
-   explicitly declared otherwise. Treat `paths.specs` `[Out of Scope]` entries as
-   hard exclusions.
+   explicitly declared otherwise. Ignore `status: superseded` specs as active contracts, treat `[Out of Scope]` entries as hard exclusions, and treat `[Backlog]` (`Deferred (Backlog)`) entries as non-implementable without prior `/aif-roadmap promote` (for `[Backlog + extension point]`, implement only the reserved `EXT` seam contract). If a governing spec context is `status: draft`, emit `WARN [spec-draft]` (or stop in `HANDOFF_MODE=1` / `workflow.spec_policy: required` with `ERROR [spec-draft]` / `spec-gap`).
 3. Compare the task's proposed behavior with the cited requirements and spec
-   contracts (`SPEC-*-REQ-*`, `SPEC-*-INV-*`, `SPEC-*-NFR-*`). If they clearly
-   conflict, or if a required product/behavioral/data-model rule is missing and
+   contracts (`SPEC-*-REQ-*`, `SPEC-*-INV-*`, `SPEC-*-NFR-*`, `SPEC-*-EXT-*`). If they clearly
+   conflict, pull in `[Backlog]`/`[Out of Scope]`, or a required product/behavioral/data-model rule is missing and
    cannot be satisfied without guessing (`spec-gap`), emit
    `ERROR [requirement-conflict]` (or `ERROR [spec-gap]`), leave the task
    pending, and STOP. In manual mode, ask for clarification or route to

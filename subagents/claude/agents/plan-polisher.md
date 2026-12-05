@@ -53,8 +53,8 @@ Bash: printenv HANDOFF_BRANCH_NAME || true
 
 **When `HANDOFF_MODE` is `1`** (autonomous Handoff agent):
 - **No interactive prompts:** Use defaults — do not attempt to ask the user questions.
-- If authoritative requirements conflict or an unspecifiable product/behavioral/data-model/NFR gap violates `aif-plan`'s no-silent-assumptions gate (`paths.specs` active or `workflow.spec_policy: required`) and needs a user decision, do not prompt or mark the plan ready. Stop and return exactly `status: blocked_external` and `blocker: requirement-conflict` (or `spec-gap` / `spec-missing`).
-- When active `paths.specs` specs exist, include `## Spec Context` in the plan entrypoint with file paths, spec version, `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, and `Excluded (Out of Scope)` without duplicating full spec prose.
+- If authoritative requirements conflict, a required `paths.specs` context is `status: draft` under `workflow.spec_policy: required`, or an unspecifiable product/behavioral/data-model/NFR gap violates `aif-plan`'s no-silent-assumptions gate (`paths.specs` active or `workflow.spec_policy: required`) and needs a user decision, do not prompt or mark the plan ready. Stop and return exactly `status: blocked_external` and `blocker: requirement-conflict` (or `spec-gap` / `spec-missing`).
+- When active `paths.specs` specs exist (`<!-- aif:spec-mode:modular -->` once AND `type: spec` frontmatter; ignoring `superseded`), include `## Spec Context` in the plan entrypoint with file paths, spec version, status, normalized `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, `Deferred (Backlog)`, and `Excluded (Out of Scope)` without duplicating full spec prose.
 - **Plan annotation (MANDATORY):** If `HANDOFF_TASK_ID` is non-empty, you MUST insert `<!-- handoff:task:<HANDOFF_TASK_ID> -->` as the very first line of the plan entrypoint (`index.md` for ultra), before the title. This annotation links the plan to its Handoff task for bidirectional sync. **Omitting this annotation when HANDOFF_TASK_ID is set is a bug.**
 
 **Branch ownership under Handoff (CRITICAL):**

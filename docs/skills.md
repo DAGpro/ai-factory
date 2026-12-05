@@ -174,7 +174,7 @@ created solely from `RESEARCH.md` without an explicit user request.
 
 If a relevant configured or marked ultra-bundle `RESEARCH.md` exists, `/aif-plan` may read its `Active Summary` as optional context. It selects at most one source, never by recency alone. It includes `Research Context` only when research content influenced the generated plan.
 
-When `paths.specs` contains active Domain-Driven Specifications (or `workflow.spec_policy` is `recommended` / `required`), `/aif-plan` enforces the No-Silent-Assumptions Gate (stopping with `ERROR [spec-gap]` / `ERROR [spec-missing]`, or `blocked_external` in `HANDOFF_MODE=1`, instead of guessing missing product rules) and writes `## Spec Context` with spec paths, version, `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, and `Excluded (Out of Scope)`. See [Domain Specifications](specs.md).
+When `paths.specs` contains active Domain-Driven Specifications (or `workflow.spec_policy` is `recommended` / `required`), `/aif-plan` enforces the No-Silent-Assumptions Gate (stopping with `ERROR [spec-gap]` / `ERROR [spec-missing]`, or `blocked_external` in `HANDOFF_MODE=1`, instead of guessing missing product rules or building unconfirmed `draft` contracts under `required` policy) and writes `## Spec Context` with spec paths, version, status, normalized `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, `Deferred (Backlog)`, and `Excluded (Out of Scope)`. See [Domain Specifications](specs.md).
 
 Linked plans include the exact `Source:` path with revision metadata so downstream skills treat the embedded context as committed requirements and warn if live research or specs have drifted.
 
