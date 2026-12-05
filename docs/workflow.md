@@ -316,18 +316,19 @@ for cards, provenance, and revision-bound results.
 
 Reliability-gate mode for evidence-backed answers. Use it when the task is already clear but the answer must be strictly verified: high-stakes requests, version-sensitive facts, current-state questions, or any prompt that says "no assumptions". Unlike `/aif-explore`, it is not for brainstorming or open-ended trade-off mapping; it either answers from evidence with `Confidence: 100/100` or stops with `INSUFFICIENT INFORMATION` and tells you what is missing.
 
-### `/aif-roadmap [regular|ultra|check|vision]` — strategic planning & ultra specs
+### `/aif-roadmap [regular|ultra|context|promote|update|spec-check|status|check|vision]` — strategic planning & ultra specs
 
 ```
 /aif-roadmap                              # Create or update roadmap (uses config, default regular)
 /aif-roadmap SaaS for project management  # Create roadmap from vision
-/aif-roadmap check                        # Auto-scan: find completed milestones
+/aif-roadmap check                        # Auto-scan: find completed milestones in ROADMAP.md
 /aif-roadmap ultra                        # Build modular Domain-Driven specs + sequenced ROADMAP.md
-/aif-roadmap ultra context billing        # Add/deepen bounded context spec and sync ROADMAP.md
-/aif-roadmap ultra check                  # Audit EARS/GWT consistency and SHA256 drift
+/aif-roadmap context billing              # Add/deepen bounded context (auto-routed once 00-overview.md exists)
+/aif-roadmap promote                      # Promote [Backlog] items to active scope and sync ROADMAP.md
+/aif-roadmap spec-check                   # Audit EARS/GWT consistency and SHA256 drift (also `ultra check`)
 ```
 
-High-level project planning. Creates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`) — a strategic checklist of major milestones (not granular tasks). In `regular` mode (when `paths.specs` exists), `/aif-roadmap` aligns milestones with `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context dependencies, and `[Out of Scope]` exclusions. In `ultra` mode (or when `workflow.roadmap_mode: ultra`), `/aif-roadmap ultra` authors modular specifications under `paths.specs/` and sequences `ROADMAP.md` from them; see [Domain Specifications](specs.md). Use `check` to automatically scan the codebase and mark milestones that appear done. `/aif-implement` also checks the roadmap after completing all tasks.
+High-level project planning. Creates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`) — a strategic checklist of major milestones (not granular tasks). In `regular` mode (when `paths.specs` exists), `/aif-roadmap` aligns milestones with `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context dependencies, and `[Out of Scope]` exclusions. In `ultra` mode (or when `workflow.roadmap_mode: ultra`, or automatically for spec subcommands `context`/`promote`/`update`/`spec-check`/`status` once `00-overview.md` exists), `/aif-roadmap` authors modular specifications under `paths.specs/` and sequences `ROADMAP.md` from them; see [Domain Specifications](specs.md). Use `check` to automatically scan the codebase and mark milestones that appear done. `/aif-implement` also checks the roadmap after completing all tasks.
 
 ### `/aif-plan [fast|full|ultra] <description>` — plan the work
 

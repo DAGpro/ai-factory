@@ -23,14 +23,10 @@ Never jump directly from a brief prompt or early setup drafts into decomposing b
      - **Modern-stack replacement:** preserve the incumbent's deployment/UX ergonomics (e.g., easy self-hosting, low friction) on a cleaner modern stack;
      - **Category-wide next-gen platform:** compete against multiple classes of tools in the category (e.g., traditional monoliths + headless + composable/distributed platforms);
      - **Vertical / niche solution:** optimize deeply for one specific workflow or industry.
-3. **Domain Benchmarking & Anti-Anchoring Analysis:**
-   - Evaluate the **problem space independently** of any single legacy incumbent.
-   - Use `WebSearch`/`WebFetch` when available and online to inspect current industry practices, modern reference implementations, and architectural trade-offs; if offline or unavailable, conduct structured engineering comparison and explicitly note that external web lookup was skipped.
-   - Compare **3–4 distinct architectural/product archetypes** and competitor classes relevant to the clarified intent (covering traditional integrated models, decoupled/API-first models, modern specialized/composable designs, and distributed/edge topologies). Record a **Market Landscape & Pain-Point Matrix**:
-     - concrete strengths that make incumbents successful (UX, ecosystem, low friction);
-     - systemic design flaws and pain points to target as differentiators or avoid inheriting (e.g., tight layer/presentation coupling, untyped meta-tables, unisolated extension hooks, scaling bottlenecks).
-   - Synthesize a **System Requirements & Solution Options Matrix**: for each major system-level capability (e.g., content modeling, rendering/delivery, extensibility/plugins, caching/invalidation, migration/DX), list 2–3 realistic technical/product approaches with explicit **Pros** and **Limitations** before proposing bounded contexts. For broad greenfield requests without `RESEARCH.md`, confirm this discovery matrix with the user before locking `00-overview.md`.
-4. **Clarify Positioning Axes & Operational Feasibility Before Context Design:** Resolve the foundational product axes one question at a time via `Runtime-aware questions`:
+3. **Adaptive Domain Benchmarking & Anti-Anchoring Analysis:**
+   - **Full Benchmarking (broad/greenfield or analog-anchored products):** Evaluate the **problem space independently** of any single legacy incumbent. Use `WebSearch`/`WebFetch` when available and online to inspect current industry practices, modern reference implementations, and architectural trade-offs; if offline or unavailable, conduct structured engineering comparison and explicitly note that external web lookup was skipped. Compare **3–4 distinct architectural/product archetypes** and competitor classes relevant to the clarified intent in a **Market Landscape & Pain-Point Matrix**, then synthesize a **System Requirements & Solution Options Matrix** (2–3 options with concrete **Pros** and **Limitations**).
+   - **Fast-Track Discovery (focused/internal/pre-researched scope):** When the user supplies detailed functional requirements, an active `RESEARCH.md` already resolved system options, or the project is a focused internal tool / CLI / library without competitive positioning, skip the 3–4 archetype market matrix (record `N/A — focused/user-specified scope` in `00-overview.md`), confirm only unresolved constraints and technical options, and move directly to bounded contexts and glossary.
+4. **Clarify Positioning Axes & Operational Feasibility Before Context Design:** Resolve only positioning axes not already settled by `$ARGUMENTS` or `RESEARCH.md` via `Runtime-aware questions` (batch independent axes only when the exposed question tool supports it):
    - **Audience & Differentiator:** primary user persona and which competitor pain points from the benchmark matrix become core product advantages;
    - **Delivery & Ownership Model:** how the software is packaged and operated (one-click self-hosted vs. managed multi-tenant Cloud SaaS vs. hybrid);
    - **Deployment & Scaling Topology:** how the runtime scales (modular monolith vs. API + async workers vs. microservices / edge-distributed);
@@ -72,7 +68,7 @@ Enumerate secondary, growth, or edge capabilities for the context and classify *
 
 | Status Tag | Meaning | Planning / Implementation Rule |
 |---|---|---|
-| `[MVP]` | Required in initial release | Must have EARS requirements and ACs; scheduled into `ROADMAP.md` milestones by `/aif-roadmap` (`ultra` or `regular`) and executed via `/aif-plan`. |
+| `[MVP]` | Active scope for the current delivery wave (initial release or promoted wave) | Must have EARS requirements and ACs; scheduled into `ROADMAP.md` milestones (`Target Milestone` tracks the release/wave) by `/aif-roadmap` and executed via `/aif-plan`. |
 | `[Backlog + extension point]` | Deferred feature, but MVP must reserve a clean seam | **Must** specify the exact MVP extension contract (e.g., interface/port name, domain event, nullable DB column, reserved enum value, config hook) so future work does not require breaking rewrites. |
 | `[Backlog]` | Deferred feature with no MVP work | Explicitly excluded from MVP tasks; no stubs or speculative abstractions allowed in MVP code. |
 | `[Out of Scope]` | Explicitly forbidden/excluded from the project boundaries | Downstream `/aif-plan`, `/aif-implement`, `/aif-verify`, and `/aif-review` MUST reject attempts to implement it as scope creep. |

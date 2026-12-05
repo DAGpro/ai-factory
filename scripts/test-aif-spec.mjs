@@ -50,12 +50,14 @@ try {
     'aif-roadmap ultra must enforce domain benchmarking, anti-anchoring, and solution options matrix');
   assert.ok(roadmapEntrypoint.includes('Intent & Scope Gate'),
     'aif-roadmap ultra must disambiguate broad prompts before benchmarking');
-  assert.ok(roadmapEntrypoint.includes('paths.roadmap') && roadmapEntrypoint.includes('Mode U1') && roadmapEntrypoint.includes('Mode U2'),
-    'aif-roadmap ultra must build and synchronize ROADMAP.md delivery order from specs');
+  assert.ok(roadmapEntrypoint.includes('paths.roadmap') && roadmapEntrypoint.includes('Mode U1') && roadmapEntrypoint.includes('Mode U2') && roadmapEntrypoint.includes('Mode U6'),
+    'aif-roadmap ultra must build/sync ROADMAP.md delivery order and support interactive backlog promotion (Mode U6)');
+  assert.ok(roadmapEntrypoint.includes('Fast-Track Discovery') && roadmapEntrypoint.includes('spec-check') && roadmapEntrypoint.includes('promote'),
+    'aif-roadmap must support adaptive fast-track discovery, spec-check alias, promote subcommand, and smart spec subcommand routing');
 
   const specMethodology = read('skills/aif-roadmap/references/SPEC-METHODOLOGY.md');
-  assert.ok(specMethodology.includes('Anti-Anchoring') && specMethodology.includes('Separate Facts from Setup Hypotheses'),
-    'SPEC-METHODOLOGY.md must document pre-spec benchmarking and hypothesis boundaries');
+  assert.ok(specMethodology.includes('Anti-Anchoring') && specMethodology.includes('Separate Facts from Setup Hypotheses') && specMethodology.includes('Fast-Track Discovery'),
+    'SPEC-METHODOLOGY.md must document pre-spec benchmarking, hypothesis boundaries, and fast-track discovery');
   assert.ok(specMethodology.includes('Intent & Ambition Disambiguation')
     && specMethodology.includes('Delivery & Ownership Model')
     && specMethodology.includes('Deployment & Scaling Topology')
@@ -69,6 +71,9 @@ try {
     'aif-roadmap ultra must drive ROADMAP.md directly without maintaining a separate 00-sequence.md');
   assert.ok(specTemplates.includes('Target Milestone'),
     'SPEC-TEMPLATES.md Master Scope Register must align with Target Milestone');
+  const specUpdate = read('skills/aif-roadmap/references/SPEC-UPDATE-AND-AUDIT.md');
+  assert.ok(specUpdate.includes('Interactive Backlog Promotion (`promote`)') && specUpdate.includes('Target Milestone'),
+    'SPEC-UPDATE-AND-AUDIT.md must document interactive backlog promotion into Target Milestone');
 
   const refOwners = new Map();
   for (const dir of fs.readdirSync(path.join(ROOT_DIR, 'skills'))) {
