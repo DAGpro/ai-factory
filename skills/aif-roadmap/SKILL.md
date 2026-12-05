@@ -1,12 +1,16 @@
 ---
 name: aif-roadmap
-description: Create or update a project roadmap with major milestones. Generates the configured roadmap artifact (default .ai-factory/ROADMAP.md) — a strategic checklist of high-level goals. Use when user says "roadmap", "project plan", "milestones", or "what to build next".
-argument-hint: "[check | project vision or requirements]"
-allowed-tools: Read Write Edit Glob Grep Bash(git *) AskUserQuestion Questions
+description: Create or update a project roadmap with major milestones, or run ultra mode to build modular domain-driven product specifications (TZ) and sequence ROADMAP.md from them. Use when user says "roadmap", "project plan", "milestones", "what to build next", or "specify requirements".
+argument-hint: "[regular | ultra [init | context <slug> | update <target> | check | status] | check | topic]"
+allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) WebSearch WebFetch Task AskUserQuestion Questions
 disable-model-invocation: true
 ---
 
-# Roadmap - Strategic Project Planning
+# Roadmap — Strategic Planning & Ultra Domain Specifications
+
+Create and maintain a strategic project roadmap (`paths.roadmap`, default: `.ai-factory/ROADMAP.md`), or use `ultra` mode to author modular Domain-Driven Specifications (`paths.specs/*`) and derive `ROADMAP.md` milestones in delivery order from them.
+
+**This skill never implements application code and never writes implementation plans.**
 
 ## Runtime-aware questions
 
@@ -32,305 +36,153 @@ Precedence: individual > build (when applicable) > global > skill defaults; reta
 These layers customize workflow; they do not replace the project's rules/architecture hierarchy or relax explicit requirements, ownership, scope, safety/privacy, validation, or approval boundaries. Report conflicts with those boundaries instead of overriding them.
 `global` is a project-local layer, not home-directory configuration. Custom/extension skills do not automatically use it.
 
-Create and maintain a high-level project roadmap with major milestones.
+## Selective reference loading
 
-## Workflow
+Resolve reference paths beside this installed entrypoint, including flat workflows. Read a reference in full only when its stated condition applies, before the dependent step; do not preload all references. If a selected reference is missing or unreadable, STOP before that step and report its path. The entrypoint dispatch and hard boundaries apply to every reference. Project skill-context overrides and managed extension injections retain their existing precedence. Keep managed `aif-ext` blocks in the entrypoint; never move them into references.
 
-### Step 0: Load Project Context
+---
+
+## Step 0: Load Project Context
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
-- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`, and `paths.rules`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
-- **Language:** `language.ui` for prompts, `language.artifacts` for generated content
+- **Command default:** `workflow.roadmap_mode` (`regular` by default; allowed: `regular`, `ultra`). An absent value uses `regular`; an invalid value/type emits `WARN [config] invalid workflow.roadmap_mode; falling back to regular` and uses `regular`.
+- **Workflow:** `workflow.spec_policy` (`optional` | `recommended` | `required`; default `optional`).
+- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`, `paths.specs` (default: `.ai-factory/specs/`), `paths.rules`, `paths.plan`, `paths.plans`, and `paths.archive`; derive `research_bundles_dir = <parent directory of paths.research>/research/`.
+- **Language:**
+  - `language.ui` (default `en`) — all user-facing questions, summaries, and next-step guidance
+  - `language.artifacts` (fallback `language.ui`, then `en`) — generated/updated `ROADMAP.md` and `paths.specs/*`
+  - `language.technical_terms` (`keep` | `translate` | `mixed`, default `keep`)
 
-If config.yaml doesn't exist, use defaults:
-- Paths: `.ai-factory/` for all artifacts
-- Language: `en` (English)
+If `config.yaml` doesn't exist, use defaults: `.ai-factory/` for all artifact paths, `roadmap_mode: regular`, `spec_policy: optional`, `language.ui: en`, `language.artifacts: en`, `language.technical_terms: keep`.
 
-**Read `.ai-factory/DESCRIPTION.md`** (use path from config) if it exists to understand:
-- Tech stack (language, framework, database, ORM)
-- Project architecture and conventions
-- Non-functional requirements
+**Preserve machine-readable tokens across all artifact languages (`ultra` specs):**
+- `<!-- aif:spec-mode:modular -->` marker in `00-overview.md` and `<NN>-<context>.md`
+- YAML frontmatter keys/enums for `ai-factory audit-artifacts`: `id`, `type: spec`, `status` (`draft`, `accepted`, `superseded`), `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`
+- Requirement/AC IDs (`SPEC-<CTX>-REQ-NNN`, `SPEC-<CTX>-NFR-NNN`, `SPEC-<CTX>-INV-NNN`, `SPEC-<CTX>-EXT-NNN`, `SPEC-<CTX>-AC-NNN`, `SPEC-NFR-*`)
+- Scope status tags: `[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`
+- EARS keywords (`THE SYSTEM SHALL`, `WHEN`, `IF`, `THEN`, `WHILE`, `WHERE`) and `Given` / `When` / `Then` labels (keep uppercase/canonical tokens intact; write domain clauses in `artifact_language`)
 
-**Read the resolved architecture artifact** if it exists (`paths.architecture`, default: `.ai-factory/ARCHITECTURE.md`) to understand:
-- Chosen architecture pattern and folder structure
-- Module boundaries and communication patterns
+**Read context artifacts (read-only) if present:**
+- Resolved `paths.description` — initial product summary and tech stack (treat as a starting draft in `ultra`, not complete behavioral scope)
+- Resolved `paths.architecture` — technical stack, chosen pattern, and module rules (in `ultra`, treat example/template folders in `ARCHITECTURE.md` as **unverified structural hypotheses**, NOT authoritative bounded contexts when no domain code implements them yet)
+- Resolved rules hierarchy (`paths.rules_file`, `rules.base`, relevant `rules.<area>`)
+- **Optionally read one relevant research source:** the configured `paths.research` file or a clearly topic-matching active direct child bundle. Recognize one as active only when its `INDEX.md` contains `<!-- aif:research-mode:ultra -->` exactly once, declares `Status: active`, and links its `RESEARCH.md` from `## Artifact Index`. Use its Active Summary for strategic context; read optional C4/ADR/dependency artifacts only for rationale.
 
-**Optionally read one relevant research source:** the configured `paths.research`
-file or a clearly topic-matching active direct child bundle. Recognize one as
-active only when its `INDEX.md` contains `<!-- aif:research-mode:ultra -->` exactly once,
-declares `Status: active`, and links its `RESEARCH.md` from `## Artifact Index`.
-Use its Active Summary for
-strategic context; read optional C4/ADR/dependency artifacts only for rationale.
-Do not merge unrelated topics or treat implementation-level notes as milestones.
-
-**Read `.ai-factory/skill-context/aif-roadmap/SKILL.md`** — MANDATORY if the file exists.
-
-This file contains project-specific rules accumulated by `/aif-evolve` from patches,
-codebase conventions, and tech-stack analysis. These rules are tailored to the current project.
-
-**How to apply skill-context rules:**
-- Treat them as **project-level overrides** for this skill's general instructions
-- When a skill-context rule conflicts with a general rule written in this SKILL.md,
-  **the skill-context rule wins** (more specific context takes priority — same principle as nested CLAUDE.md files)
-- When there is no conflict, apply both: general rules from SKILL.md + project rules from skill-context
-- Do NOT ignore skill-context rules even if they seem to contradict this skill's defaults —
-  they exist because the project's experience proved the default insufficient
-- **CRITICAL:** skill-context rules apply to ALL outputs of this skill — including the ROADMAP.md
-  template. The template in this SKILL.md is a **base structure**. If a skill-context rule says
-  "roadmap MUST include X" or "milestones MUST have Y" — you MUST augment the template accordingly.
-  Generating a roadmap that violates skill-context rules is a bug.
-
-**Enforcement:** After generating any output artifact, verify it against all skill-context rules.
-If any rule is violated — fix the output before presenting it to the user.
-
-### Step 1: Determine Mode
-
-If argument is `check` → Mode 3: Check Progress (requires the resolved roadmap path)
-
-Otherwise check if the resolved roadmap path exists (`paths.roadmap`, default: `.ai-factory/ROADMAP.md`):
-- **Does NOT exist** → Mode 1: Create Roadmap
-- **Exists** → Mode 2: Update Roadmap
+**Read `.ai-factory/skill-context/aif-roadmap/SKILL.md`** — MANDATORY if the file exists; apply rules to all outputs and check before saving.
 
 ---
 
-### Mode 1: Create Roadmap (First Run)
+## Step 1: Route Mode
 
-**1.1: Gather Input**
+Parse leading mode and subcommand from `$ARGUMENTS`:
 
-If user provided arguments (vision/description):
-- Use as primary input for milestones
+- Leading `regular` token → strip `regular` and enter **Regular Mode** (overrides `workflow.roadmap_mode: ultra` for this run).
+- Leading `ultra` token → strip `ultra` and enter **Ultra Mode** (overrides `workflow.roadmap_mode: regular` for this run).
+- Exact `check` (without leading `ultra`) → enter **Regular Mode 3: Check Progress** (codebase scan against `ROADMAP.md` milestones).
+- No leading `regular` or `ultra` token:
+  - Resolve from `workflow.roadmap_mode` (`regular` by default; `ultra` enters **Ultra Mode**).
 
-If no arguments:
-- Ask interactively:
+### Regular Mode Routing
+Read in full before proceeding: [Regular roadmap procedures](references/ROADMAP-REGULAR.md).
+- `check` → Regular Mode 3: Check Progress (requires `paths.roadmap` to exist).
+- If `paths.specs` already has active specs (`00-overview.md` with `<!-- aif:spec-mode:modular -->` or `type: spec`), read them read-only so `ROADMAP.md` milestones stay aligned with `[MVP]`, extension points, domino order, `[Out of Scope]` exclusions, and early `/aif-security-checklist` notes.
+- Otherwise run Regular Mode 1 (Create) if `paths.roadmap` is missing, or Regular Mode 2 (Update) if it exists.
 
-```
-AskUserQuestion: What are the major goals for this project?
+### Ultra Mode Routing (`/aif-roadmap ultra ...`)
+Parse subcommand from the remainder after optional `ultra`:
+- `init [topic/vision]` → **Mode U1: Initialize Spec Overview, Context Map & Sequenced `ROADMAP.md`**
+- `context <slug> [notes]` → **Mode U2: 3-Layer Context Specification & Sync `ROADMAP.md`**
+- `update <target> [change]` → **Mode U3: Controlled Spec Update & Sync `ROADMAP.md`**
+- `check` → **Mode U4: Read-Only Spec Consistency & Drift Audit**
+- `status` → **Mode U5: Read-Only Coverage & Scope Summary**
+- No explicit subcommand:
+  - If `<paths.specs>/00-overview.md` does not exist → **Mode U1 (`init`)** using remaining `$ARGUMENTS` as `[topic/vision]`.
+  - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` contains free-text topic/notes → preserve text and ask whether to treat it as `context <slug>`, `update <target>`, or a fresh `init` re-baseline (or `check`/`status`).
+  - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` is empty → ask user which action to perform (`context`, `update`, `check`, `status`).
 
-Options:
-1. Let me describe the vision
-2. Analyze codebase and suggest milestones
-3. Both — I'll describe, you'll add what's missing
-```
-
-**Based on choice:**
-- "Analyze codebase and suggest milestones" → proceed to Step 1.2
-- "Let me describe the vision" or "Both" → collect user description (if "Both", also add codebase analysis in Step 1.2), then ask follow-up:
-
-```
-AskUserQuestion: Any priorities or deadlines?
-
-Options:
-1. Yes, let me specify
-2. No, just order by logical sequence
-3. Skip — I'll reprioritize later
-```
-
-**1.2: Explore Codebase**
-
-Scan the project to understand what's already built:
-- `Glob` for project structure (key directories, modules)
-- `Grep` for implemented features (routes, models, services)
-- Check git log for completed work: `git log --oneline -20`
-
-**1.3: Generate ROADMAP.md**
-
-Create the resolved roadmap artifact (default: `.ai-factory/ROADMAP.md`) with this format:
-
-```markdown
-# Project Roadmap
-
-> <project vision — one-liner from DESCRIPTION.md or user input>
-
-## Milestones
-
-- [ ] **Milestone Name** — short description of what this achieves
-- [ ] **Milestone Name** — short description of what this achieves
-- [x] **Milestone Name** — short description (already done based on codebase analysis)
-
-## Completed
-
-| Milestone | Date |
-|-----------|------|
-| Milestone Name | YYYY-MM-DD |
-```
-
-**Rules for milestones:**
-- Each milestone is a **high-level goal**, not a granular task (that's `/aif-plan`)
-- 5-15 milestones is the sweet spot — fewer means too vague, more means too granular
-- Order by logical sequence (dependencies first)
-- Mark already-completed milestones as `[x]` and add them to the Completed table
-- Use today's date for milestones detected as already done
-
-**1.4: Confirm with user**
-
-Show the generated roadmap and ask:
-
-```
-AskUserQuestion: Here's the proposed roadmap. What would you like to do?
-
-Options:
-1. Looks good — save it
-2. Add more milestones
-3. Remove/modify some milestones
-4. Rewrite — let me give better input
-```
-
-Apply changes if requested, then save to the resolved roadmap path.
+In `HANDOFF_MODE=1` or subagent runs:
+- Ultra `check` and `status` may run read-only.
+- Ultra `init`, `context`, and `update` require interactive user product decisions — never invent product scope, presets, or `[MVP]`/`[Out of Scope]` choices autonomously. Stop and return unresolved material decisions to the caller.
 
 ---
 
-### Mode 2: Update Roadmap (Subsequent Run)
+## Legacy `paths.specs` Safety Check (MANDATORY before any write in Ultra Mode)
 
-**2.1: Read Current State**
+Historical AI Factory versions documented `paths.specs` as a legacy directory for archived plans (now owned by `paths.archive`). Before creating or modifying files in `paths.specs`:
 
-- Read the resolved roadmap path
-- Read `.ai-factory/DESCRIPTION.md` (use path from config) for context
-- Explore codebase briefly to check what's changed since last update
-
-**2.2: Determine Action**
-
-If user provided arguments (new milestones/changes):
-- Apply the requested changes directly
-
-If no arguments:
-- Analyze current state and present options:
-
-```
-AskUserQuestion: What would you like to do with the roadmap?
-
-Options:
-1. Review progress — check what's done, mark completed milestones
-2. Add new milestones
-3. Reprioritize — reorder existing milestones
-4. Rewrite — major revision of the roadmap
-```
-
-**2.3: Review Progress (if chosen)**
-
-- Scan codebase for evidence of completed milestones
-- For each unchecked milestone, check if the work appears done
-- Propose marking completed milestones:
-
-```
-These milestones appear to be done:
-- **Milestone Name** — [evidence: files exist, routes implemented, etc.]
-
-Mark them as completed?
-```
-
-If confirmed:
-- Change `- [ ]` to `- [x]` in the Milestones section
-- Add entry to Completed table with today's date
-- Move completed milestones below unchecked ones (or keep in place — user preference)
-
-**2.4: Add New Milestones (if chosen)**
-
-- Ask user to describe new milestones
-- Insert them in logical order among existing milestones
-- Update the resolved roadmap path
-
-**2.5: Reprioritize (if chosen)**
-
-- Show current order
-- Ask user for new order or let them describe priority changes
-- Reorder milestones in the resolved roadmap path
-
-**2.6: Save Changes**
-
-Update the resolved roadmap path with all modifications.
-
-Show summary:
-```
-## Roadmap Updated
-
-Total milestones: N
-Completed: X/N
-Next up: **Milestone Name**
-
-To start working on the next milestone:
-/aif-plan <milestone description>  → creates a plan and optional branch/worktree flow
-/aif-implement                     → executes the plan
-```
+1. `Glob` all `*.md` files inside `paths.specs`.
+2. If files exist that have neither `<!-- aif:spec-mode:modular -->` nor `type: spec` frontmatter (e.g., legacy implementation plans or notes):
+   - Do **NOT** overwrite, delete, or automatically move those legacy files.
+   - Report the exact paths found and ask the user whether to:
+     1. Keep them untouched and write new spec files alongside (only if filenames do not collide with `00-overview.md` or `<NN>-<context>.md`),
+     2. Stop so the user can move/archive them via `/aif-archive` or manually first, or
+     3. Configure a different `paths.specs` directory in `.ai-factory/config.yaml`.
+   - In non-interactive / `HANDOFF_MODE=1`, STOP and return the legacy-collision blocker.
 
 ---
 
-### Mode 3: Check Progress (`/aif-roadmap check`)
+## Ultra Mode Procedures (Selective Reference Loading)
 
-Automated scan — analyze the codebase and mark completed milestones without interactive questions.
+### Mode U1: Initialize Overview, Context Map & `ROADMAP.md` (`ultra [init]`)
+Read in full before starting:
+1. [3-layer methodology](references/SPEC-METHODOLOGY.md)
+2. [NFR and lifecycle checklist](references/SPEC-NFR-AND-LIFECYCLES.md)
+3. [Spec file templates](references/SPEC-TEMPLATES.md)
 
-**Requires** the resolved roadmap path to exist. If it doesn't — tell the user to run `/aif-roadmap` first.
+Workflow:
+1. Run the Legacy `paths.specs` Safety Check.
+2. **Evidence & Hypothesis Audit:** Read `$ARGUMENTS`, `DESCRIPTION.md`, `ARCHITECTURE.md`, and `RESEARCH.md` (if present); inspect existing code if not greenfield. Separate **verified domain code** from **setup drafts/starter boilerplate** so early guesses never lock product design.
+3. **Intent & Scope Gate (when the topic is broad or benchmark-anchored, e.g., "competitor to X"):**
+   - Before running deep market benchmarking, ask 1 focused question to clarify product ambition: (a) modern-stack replacement preserving incumbent ergonomics, (b) category-wide next-gen platform, or (c) focused vertical/niche solution.
+4. **Domain Discovery, Benchmarking & Positioning (MANDATORY before context design):**
+   - Investigate modern architectural paradigms, best practices, and leading solutions in the target domain (`WebSearch`/`WebFetch` when exposed and online; otherwise structured comparative analysis noting external search was skipped).
+   - **Anti-Anchoring Rule:** Never clone a named analog, competitor, or stereotypical default template 1-to-1. Compare **3–4 modern implementation archetypes** and incumbent classes, contrasting strengths against systemic pain points.
+   - Synthesize a **System Requirements & Solution Options Matrix** before splitting into contexts. For broad greenfield requests without `RESEARCH.md`, align on this matrix before locking contexts and NFRs.
+   - Ask focused **positioning questions** (one decision at a time) along separated axes — audience & differentiator, **delivery & tenancy model**, **deployment & scaling topology**, extensibility boundary, and **operational complexity budget**. Flag incompatible expectations immediately and propose compromises.
+5. **Propose Bounded Contexts & Glossary:** Derive contexts from confirmed positioning, paradigm, system decisions, and verified codebase; confirm boundaries + glossary one decision at a time. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture`.
+6. **Cross-Cutting NFRs:** Confirm concrete rules for auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, and observability.
+7. Write `<paths.specs>/00-overview.md` (`<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts) AND generate or update `paths.roadmap` (`ROADMAP.md`) in dependency order from `[MVP]` capabilities, cross-context domino ordering, `[Backlog + extension point]` seams, and early `/aif-security-checklist` notes (excluding `[Out of Scope]` items).
+8. Offer to immediately specify the first context via Mode U2 (`/aif-roadmap ultra context <slug>`) or stop so the user can review `00-overview.md` and `ROADMAP.md`.
 
-**3.1: Read roadmap and project context**
+### Mode U2: 3-Layer Context Specification (`ultra context <slug>`)
+Read in full before starting:
+1. [3-layer methodology](references/SPEC-METHODOLOGY.md)
+2. [NFR and lifecycle checklist](references/SPEC-NFR-AND-LIFECYCLES.md)
+3. [EARS and GWT specification guide](references/SPEC-EARS-AND-GWT.md)
+4. [Spec file templates](references/SPEC-TEMPLATES.md)
 
-- Read the resolved roadmap path
-- Read `.ai-factory/DESCRIPTION.md` (use path from config) for tech stack context
+Workflow:
+1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `ultra init` or confirm creating overview first). Read `00-overview.md` and existing `<NN>-*.md` contexts to detect cross-context dependencies.
+2. **Layer 1 (Work Model & Presets):** Present 2–4 business modes/presets from basic to advanced and get user selection.
+3. **Layer 2 (Core Functionality & Domino Effect):** Present implementation options with pros/limitations and **cross-context domino impact** on sibling contexts; confirm choices.
+4. **Layer 3 (Extensions & Scope Triage):** Classify optional capabilities as `[MVP]`, `[Backlog + extension point]` (exact MVP stub/port/event/column), `[Backlog]`, or `[Out of Scope]`.
+5. **Hidden Requirements & Lifecycle Probe:** Define State Machines (states, allowed transitions + guards, **explicitly forbidden transitions**), deletion/archiving/snapshot rules, concurrency protections, and context NFRs. Check logical consistency against sibling contexts and `00-overview.md`.
+6. **Formalize:** Author EARS requirements (`SPEC-<CTX>-REQ-*`, `SPEC-<CTX>-INV-*`, `SPEC-<CTX>-NFR-*`) and `Given / When / Then` acceptance criteria (`SPEC-<CTX>-AC-*`) with verification methods.
+7. Ask whether to mark status as `accepted` or keep `draft`. Write `<paths.specs>/<NN>-<slug>.md`, synchronize `00-overview.md` (context table, domino matrix, scope register, glossary, `affects` links), and update `paths.roadmap` (`ROADMAP.md`) so milestones follow the confirmed delivery sequence, `[MVP]` scope, extension seams, and `SPEC-*` references.
 
-**3.2: Analyze each unchecked milestone**
+### Mode U3: Controlled Spec Update (`ultra update <target>`)
+Read in full before starting:
+1. [Update and audit protocol](references/SPEC-UPDATE-AND-AUDIT.md)
+2. [EARS and GWT specification guide](references/SPEC-EARS-AND-GWT.md)
 
-For every `- [ ]` milestone:
-- Determine what evidence would prove it's done (files, routes, models, configs, tests)
-- Use `Glob` and `Grep` to search for that evidence
-- Check `git log --oneline --all -30` for related commits
-- Score: **done** (strong evidence), **partial** (some work started), **not started**
+Workflow:
+1. Read `00-overview.md`, target context(s), `paths.roadmap`, and scan active plans (`paths.plan`, `paths.plans/*.md`, `paths.plans/*/index.md`) in read-only mode for affected `SPEC-*` IDs.
+2. Perform cross-context domino & contradiction analysis for the requested change.
+3. Present exact proposed changes, affected `SPEC-*` IDs, roadmap milestone impacts, and active plans that will hit `WARN [spec-drift]`; require **explicit user approval** before any write.
+4. Update target `<NN>-<context>.md`, `00-overview.md` (`version`, `updated`, `Spec Changelog`), and `paths.roadmap` (only if milestone sequence or `[MVP]` scope changed, preserving completed `[x]` history). Never silently rewrite active plans — instruct the user to rebase via `/aif-improve` or `/aif-plan`.
 
-**3.3: Report findings**
+### Mode U4 & U5: Read-Only Audit (`ultra check`) & Summary (`ultra status`)
+Read in full before starting:
+- [Update and audit protocol](references/SPEC-UPDATE-AND-AUDIT.md)
+- For `ultra check`, also read [NFR and lifecycle checklist](references/SPEC-NFR-AND-LIFECYCLES.md).
 
-```
-## Roadmap Progress Check
-
-✅ Done (ready to mark):
-- **User Authentication** — found: src/auth/, JWT middleware, login/register routes
-- **Database Setup** — found: migrations/, models/, seed scripts
-
-🔨 In Progress:
-- **Payment Integration** — found: src/payments/ exists but Stripe webhook handler missing
-
-⏳ Not Started:
-- **Admin Dashboard**
-- **Email Notifications**
-
-Mark completed milestones? (2 milestones)
-```
-
-**3.4: Apply changes (if confirmed)**
-
-- Mark done milestones `[x]`
-- Add entries to Completed table with today's date
-- Leave partial and not-started milestones unchanged
-
-Show updated summary:
-```
-Completed: X/N milestones
-Next up: **Milestone Name**
-```
+Both `ultra check` and `ultra status` are strictly **read-only** (no file edits). `ultra check` audits spec integrity, `[MVP]`/`[Backlog + extension point]` coverage, NFRs, vague EARS wording, `ROADMAP.md` sequence alignment, and `audit-artifacts` metadata. `ultra status` reports context scope counts and `## Spec Context` `SHA256` drift across active plans.
 
 ---
 
-## ROADMAP.md Format
+## Critical Rules & Artifact Ownership
 
-```markdown
-# Project Roadmap
-
-> <project vision — one-liner>
-
-## Milestones
-
-- [ ] **Name** — short description
-- [ ] **Name** — short description
-- [x] **Name** — short description
-
-## Completed
-
-| Milestone | Date |
-|-----------|------|
-| Name | YYYY-MM-DD |
-```
-
-## Critical Rules
-
-1. **Milestones are high-level** — each represents a major feature or capability, not a task
-2. **ROADMAP.md is the source of truth** — always read before modifying
-3. **Never remove milestones silently** — always confirm with user before removing
-4. **Completed table tracks history** — every checked milestone gets a date entry
-5. **NO implementation** — this skill only plans, use `/aif-plan` to start a feature and `/aif-implement` to execute
-6. **Ownership boundary** — this command owns roadmap structure/content; `/aif-implement` may only mark milestones completed when implementation evidence is clear
+1. **Ownership boundary:** `/aif-roadmap` owns `paths.roadmap` (`ROADMAP.md`) across all modes and `paths.specs/*` (`00-overview.md`, `<NN>-<context>.md`) in `ultra` mode. Downstream commands (`/aif-plan`, `/aif-improve`, `/aif-implement`, `/aif-verify`, `/aif-review`) keep `paths.specs/*` **strictly read-only**; `/aif-implement` may only mark completed `[x]` milestones in `ROADMAP.md` when evidence is clear.
+2. **Milestones stay high-level:** `ROADMAP.md` sequences major capabilities/milestones (`5–15` items); granular implementation tasks live in `/aif-plan`.
+3. **Never remove milestones silently:** preserve completed history in `ROADMAP.md` and confirm removals before editing.
+4. **NO implementation / no plan creation:** after finalizing or updating specs and `ROADMAP.md`, recommend `/aif-plan` (or `/aif-architecture` if contexts diverged) and stop.

@@ -35,7 +35,7 @@ Apply this contract whenever the workflow asks the user to decide:
 ## Step 0: Load Config
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
-- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, and `paths.rules`
+- **Paths:** `paths.description`, `paths.architecture`, `paths.specs` (default: `.ai-factory/specs/`), `paths.rules_file`, `paths.roadmap`, and `paths.rules`
 - **Language:** `language.ui` for review summary language
 - **Git:** `git.base_branch` for branch comparison guidance
 
@@ -161,6 +161,7 @@ Before finalizing review findings, run read-only context gates:
 In PR mode, gate evidence follows `references/PR-SOURCE.md`: read the versioned config and resolved artifacts from the pinned head. Report unavailable artifacts as limitations; do not evaluate local-only conventions against a different source tree.
 
 - Check the resolved architecture artifact (if present) for boundary/dependency alignment issues.
+- Check the resolved specs directory (`paths.specs`, if active specs exist; in PR mode read from the pinned PR tree) for compliance with `SPEC-*` invariants, NFRs (pagination, concurrency, deletion/archiving, client-safe errors), and `[Out of Scope]` exclusions.
 - Check the resolved RULES.md artifact (if present) for explicit convention violations.
 - Check the resolved roadmap artifact (if present) for milestone alignment and mention missing linkage for likely `feat`/`fix`/`perf` work.
 
@@ -188,7 +189,7 @@ This section is the single owner of `aif-gate-result` computation:
 - `"blocking": true|false` — `true` only when `"status"` is `fail`.
 - `"blockers"` — established merge-blocking findings only: every "Critical Issues" item that carries no confidence marker (after a successful validation pass that is every item), every blocking context-gate finding, plus the `review-validation-failed` entry when validation failed — nothing else.
 - `"affected_files"` — reviewed or implicated paths.
-- `"suggested_next.command"` follows `"status"`: `fail` → `/aif-fix` by default, but if every blocker came from a single context gate point at that gate's command instead (rules gate → `/aif-rules`, architecture gate → `/aif-architecture`, roadmap gate → `/aif-roadmap`); `warn`/`pass` → `/aif-commit`. When the `review-validation-failed` blocker is present the command is `null` regardless of the other blockers — a fix pass on an incomplete blocker list would consume a report the review never finished. `null` keeps its original meaning — no allowlisted command fits — and is not used to encode an unresolved finding.
+- `"suggested_next.command"` follows `"status"`: `fail` → `/aif-fix` by default, but if every blocker came from a single context gate point at that gate's command instead (rules gate → `/aif-rules`, architecture gate → `/aif-architecture`, roadmap/specs gate → `/aif-roadmap`, naming `/aif-roadmap ultra` in `suggested_next.reason` when specs need updating); `warn`/`pass` → `/aif-commit`. When the `review-validation-failed` blocker is present the command is `null` regardless of the other blockers — a fix pass on an incomplete blocker list would consume a report the review never finished. `null` keeps its original meaning — no allowlisted command fits — and is not used to encode an unresolved finding.
 
 ### Resolving markers before the gate
 
@@ -246,7 +247,7 @@ Every item in the review output belongs to exactly one class. The class decides 
 | Class | Rendered in | Validated by `+check` |
 |---|---|---|
 | **actionable code finding** — a claim about the reviewed change: defect, risk, or improvement, normally anchored to `file:line` | Critical Issues or Suggestions | yes |
-| **context-gate finding** — architecture / roadmap / rules drift | Context Gates | no |
+| **context-gate finding** — architecture / specs / roadmap / rules drift | Context Gates | no |
 | **commit-structure finding** — commit-message accuracy or atomicity (commits mode) | inline in the review | no |
 | **non-actionable observation** — acknowledgement of a good pattern | Positive Notes | no |
 | **genuinely open clarification** — carries no claim of its own | Questions | no |

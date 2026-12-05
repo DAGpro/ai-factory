@@ -69,6 +69,14 @@ Milestone: "[milestone name or none]"
 Also completes: "[additional selected milestone]"  # optional; repeat once per remaining milestone
 Rationale: [one sentence]
 
+## Spec Context (optional)
+Specs:
+- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, SHA256: <file-sha256>)
+- `.ai-factory/specs/01-<context>.md` (Version: 1.0.0, SHA256: <file-sha256>)
+In-Scope Requirements: SPEC-<CTX>-REQ-001..005, SPEC-<CTX>-INV-001, SPEC-NFR-PAGE-001
+Extension Points Reserved: SPEC-<CTX>-EXT-002 (<PortOrField>)
+Excluded (Out of Scope): SPEC-<CTX>-EXT-004 (<ExcludedFeature>)
+
 ## Research Context (optional)
 Source: `.ai-factory/RESEARCH.md` (Active Summary, Updated: ..., SHA256: ...)
 [committed Active Summary copy]

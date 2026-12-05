@@ -1,0 +1,77 @@
+[← Development Workflow](workflow.md) · [Back to README](../README.md) · [Research →](research.md)
+
+# Domain-Driven Technical Specifications
+
+`/aif-roadmap ultra` creates, updates, and checks structured product specifications in `paths.specs` (default: `.ai-factory/specs/`) alongside `paths.roadmap` (`ROADMAP.md`). It closes the gap between high-level project context (`DESCRIPTION.md`) and milestone-specific plans (`paths.plans/`).
+
+## Artifact Separation
+
+| Artifact | Purpose | Lifetime | Owner |
+|----------|---------|----------|-------|
+| `.ai-factory/DESCRIPTION.md` | High-level project overview, stack, short feature summary | Project-wide summary | `/aif` |
+| `paths.specs/` (`00-overview.md`, `<NN>-<context>.md`) | Authoritative domain glossary, bounded contexts, behavioral contracts (EARS), state machines, NFRs, and `[MVP]` / `[Backlog]` / `[Out of Scope]` boundaries | Long-lived product spec | `/aif-roadmap ultra` |
+| `paths.research` / `research/<slug>/` | Per-milestone technical investigation, codebase reconnaissance, hypotheses, ADRs | Task / milestone scoped | `/aif-explore` |
+| `paths.plan`, `paths.plans/` | Executable step-by-step tasks referencing committed spec/research revisions | Feature / branch scoped | `/aif-plan` |
+
+## Commands
+
+```text
+/aif-roadmap ultra                  # Full interactive Domain-Driven Specification + sequenced ROADMAP.md
+/aif-roadmap ultra init             # Initialize 00-overview.md, first contexts, and ROADMAP.md
+/aif-roadmap ultra context <name>   # Add/deepen a bounded context file and sync ROADMAP.md
+/aif-roadmap ultra update           # Propose spec amendments via Change Log + revision bump
+/aif-roadmap ultra check            # Audit internal consistency, EARS/GWT format, and cross-context conflicts
+/aif-roadmap ultra status           # Read-only coverage summary, context map, and active SHA256 revisions
+```
+
+### Legacy `paths.specs` Safety Check
+
+AI Factory 2.x previously documented `paths.specs` as an unused placeholder for archived plans. Before writing to `paths.specs`, `/aif-roadmap ultra` inspects existing files:
+- Files bearing `<!-- aif:spec-mode:modular -->` (and `type: spec` frontmatter) are recognized as Domain-Driven Specification artifacts.
+- Unmarked markdown files (such as legacy archived plans) trigger a stop and ask the user whether to preserve them untouched alongside, relocate/archive them first, or configure a different `paths.specs` directory — `/aif-roadmap ultra` never overwrites or deletes unrecognized files.
+
+## Pre-Spec Discovery & Three-Layer Methodology
+
+Before creating `00-overview.md` or proposing bounded contexts, `/aif-roadmap ultra init` runs a **Domain Discovery, Benchmarking & Clarification** step:
+- Audits `DESCRIPTION.md`, starter scaffolding, and speculative/example folders in `ARCHITECTURE.md` as **unverified hypotheses** rather than fixed product contexts, separating real domain code from setup drafts.
+- Runs an **Intent & Scope Gate** for broad or benchmark-anchored prompts to clarify product ambition (modern-stack replacement, category-wide next-gen platform, or vertical niche) before deep benchmarking.
+- Compares 3–4 modern implementation archetypes and competitor classes (using `WebSearch`/`WebFetch` when available, or structured domain analysis offline), capturing a **Market Landscape & Competitor Pain-Point Matrix** and a **System Requirements & Solution Options Matrix** while explicitly rejecting legacy anti-patterns (*Anti-Anchoring rule*).
+- Clarifies foundational positioning axes one decision at a time — target audience & differentiator, separated **delivery & ownership model** vs. **deployment & scaling topology**, extensibility/isolation boundary, and operational complexity budget — running an explicit **Feasibility Check** before locking bounded contexts.
+
+Once positioning is confirmed, `/aif-roadmap ultra` decomposes the system into bounded contexts and guides the user (or product leads) through three structured layers per context without assuming deep domain jargon:
+
+1. **Operating Model & Presets** — concrete business modes and preconfigured profiles from basic to advanced.
+2. **Core Functionality** — mandatory capabilities with implementation options, trade-offs, and explicit **domino effects** across neighboring contexts.
+3. **Extensible Scope Decisions** — each capability receives one explicit status:
+   - `[MVP]` — included in immediate implementation;
+   - `[Backlog + extension point]` — deferred implementation with an explicit MVP structural hook (interface/port, domain event, nullable column/table);
+   - `[Backlog]` — deferred without MVP structural hooks;
+   - `[Out of Scope]` — explicitly excluded from the project boundary.
+
+Cross-cutting checks cover entity **State Machines**, deletion/archiving and snapshot policies, concurrency/idempotency rules, security/auth/rate-limit NFRs, and mandatory pagination/bounds on list interfaces. Rules are written in **EARS** notation (`THE SYSTEM SHALL`, `WHEN ...`, `IF ... THEN ...`, `WHILE ...`, `WHERE ...`) paired with `Given / When / Then` acceptance criteria (`SPEC-<CTX>-REQ-NNN` / `SPEC-<CTX>-AC-NNN`).
+
+## Activation Policy (`workflow.spec_policy`)
+
+Configure enforcement in `.ai-factory/config.yaml`:
+
+| Policy | Planning Behavior when `paths.specs` is Missing | Planning Behavior when `paths.specs` is Present |
+|--------|------------------------------------------------|-----------------------------------------------|
+| `optional` (default) | Normal `/aif-plan` behavior, no warning or gate block | Loads active `SPEC-*`, commits `## Spec Context`, enforces No-Silent-Assumptions Gate |
+| `recommended` | Emits non-blocking warning recommending `/aif-roadmap ultra`, continues planning | Same strict spec traceability and No-Silent-Assumptions enforcement |
+| `required` | Blocks `full`/`ultra` planning (`ERROR [spec-missing]`; in `HANDOFF_MODE=1`, returns `status: blocked_external` and `blocker: spec-missing`) | Same strict spec traceability and No-Silent-Assumptions enforcement |
+
+## Downstream Traceability (`aif-roadmap ultra → aif-plan`)
+
+When `paths.specs` is active, specifications feed straight into the standard AI Factory planning and quality loop:
+
+- **Roadmap (`ROADMAP.md`)**: `/aif-roadmap ultra` creates and updates `ROADMAP.md` milestones directly in delivery sequence from `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context domino dependencies, and `[Out of Scope]` exclusions (and `regular` `/aif-roadmap` reads `paths.specs` read-only to stay aligned).
+- **Planning (`/aif-plan`, `/aif-improve`)**: Records `## Spec Context` in the plan entrypoint with spec file paths (`00-overview.md` and relevant `<NN>-<context>.md`), version, content `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, and `Excluded (Out of Scope)` (without duplicating full spec prose). Missing behavioral/data/NFR rules when specs are active trigger `ERROR [spec-gap]` (`blocker: spec-gap` in `HANDOFF_MODE=1`) instead of silent assumptions; `/aif-improve` preserves `## Spec Context` and emits `WARN [spec-drift]` if live specs changed.
+- **Implementation (`/aif-implement`)**: Treats plan `## Spec Context` as committed scope, reads live `paths.specs` as read-only contract context, emits `WARN [spec-drift]` if spec `SHA256` changed after planning, and stops on `ERROR [spec-gap]` or `[Out of Scope]` conflicts rather than guessing.
+- **Verification & Review (`/aif-verify`, `/aif-review`)**: `/aif-verify` runs a read-only **Spec Gate** and Spec Traceability Matrix checking `SPEC-*` coverage, extension-point hooks, NFRs (including list pagination), and `[Out of Scope]` leakage; `/aif-review` cross-checks changes against `paths.specs` invariants, NFRs, and `[Out of Scope]` exclusions in its context gates. When a gate fails due to a spec gap or drift requiring `/aif-roadmap ultra`, `aif-gate-result` routes `suggested_next.command` to `"/aif-roadmap"` with `/aif-roadmap ultra` details in `suggested_next.reason`.
+
+## See Also
+
+- [Development Workflow](workflow.md) — where `/aif-roadmap ultra` fits between setup and planning
+- [Plan Files](plan-files.md) — `## Spec Context`, `## Research Context`, and traceability metadata
+- [Quality Gates](quality-gates.md) — `aif-gate-result` schema and read-only context gate rules
+- [Config Reference](config-reference.md) — `paths.specs` and `workflow.spec_policy` settings

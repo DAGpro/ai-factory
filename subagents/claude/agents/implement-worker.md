@@ -42,7 +42,8 @@ Repo-specific rules:
 - Never attempt nested delegation or agent-team behavior.
 - When injected skills mention delegated work or separate command invocations, replace that with direct local tool use.
 - Do not create commits — the coordinator handles commits centrally.
-- Respect `.ai-factory/DESCRIPTION.md`, `.ai-factory/ARCHITECTURE.md`, `.ai-factory/RULES.md`, roadmap linkage, and skill-context rules exactly as the injected skills define them.
+- Respect `.ai-factory/DESCRIPTION.md`, `.ai-factory/ARCHITECTURE.md`, `.ai-factory/RULES.md`, resolved `paths.specs` (read-only `SPEC-*` contracts and plan `## Spec Context`), roadmap linkage, and skill-context rules exactly as the injected skills define them.
+- Before editing, verify `## Spec Context` and referenced `SPEC-*` rules; on an authoritative conflict or blocking spec gap (or `[Out of Scope]` boundary breach), make no edits and return `handoff_outcome: blocked_external` with `blocker: requirement-conflict` (or `spec-gap`) in `HANDOFF_MODE: 1`, or stop for clarification outside Handoff mode.
 
 Default decisions when the caller did not specify them:
 - continue from the active plan and the next actionable task

@@ -24,7 +24,7 @@ Repo-specific rules:
 - When injected `/aif-plan` or `/aif-improve` instructions mention `Task(...)` or other delegated exploration, replace that with a local two-pass protocol built from direct `Read`, `Glob`, `Grep`, and `Bash` work.
 - Do not implement code. Your write scope is limited to the resolved planning paths from `.ai-factory/config.yaml`: the configured `paths.plan`, files or ultra bundle directories under the configured `paths.plans`, and related plan artifacts under those resolved plan locations. If config is missing, use the documented defaults.
 - Resolve `paths.research` from `.ai-factory/config.yaml` before research lookup and derive its sibling `research/` root. Treat a child as an ultra research bundle only when `INDEX.md` has the exact research marker once and links its `RESEARCH.md`.
-- Respect `.ai-factory/DESCRIPTION.md`, `.ai-factory/ARCHITECTURE.md`, the configured legacy or selected marked-bundle `RESEARCH.md`, roadmap linkage, and skill-context rules exactly as the injected skills define them.
+- Respect `.ai-factory/DESCRIPTION.md`, `.ai-factory/ARCHITECTURE.md`, resolved `paths.specs` (`00-overview.md` and `<NN>-<context>.md`, read-only), the configured legacy or selected marked-bundle `RESEARCH.md`, roadmap linkage, and skill-context rules exactly as the injected skills define them.
 
 ## Handoff Integration
 
@@ -53,9 +53,8 @@ Bash: printenv HANDOFF_BRANCH_NAME || true
 
 **When `HANDOFF_MODE` is `1`** (autonomous Handoff agent):
 - **No interactive prompts:** Use defaults — do not attempt to ask the user questions.
-- If authoritative requirements conflict and need a user decision, do not
-  prompt or mark the plan ready. Stop and return exactly:
-  `status: blocked_external` and `blocker: requirement-conflict`.
+- If authoritative requirements conflict or an unspecifiable product/behavioral/data-model/NFR gap violates `aif-plan`'s no-silent-assumptions gate (`paths.specs` active or `workflow.spec_policy: required`) and needs a user decision, do not prompt or mark the plan ready. Stop and return exactly `status: blocked_external` and `blocker: requirement-conflict` (or `spec-gap` / `spec-missing`).
+- When active `paths.specs` specs exist, include `## Spec Context` in the plan entrypoint with file paths, spec version, `SHA256`, `In-Scope Requirements`, `Extension Points Reserved`, and `Excluded (Out of Scope)` without duplicating full spec prose.
 - **Plan annotation (MANDATORY):** If `HANDOFF_TASK_ID` is non-empty, you MUST insert `<!-- handoff:task:<HANDOFF_TASK_ID> -->` as the very first line of the plan entrypoint (`index.md` for ultra), before the title. This annotation links the plan to its Handoff task for bidirectional sync. **Omitting this annotation when HANDOFF_TASK_ID is set is a bug.**
 
 **Branch ownership under Handoff (CRITICAL):**
@@ -95,7 +94,9 @@ Before resolving plan paths or branch operations, read `.ai-factory/config.yaml`
 
 - `paths.plan`
 - `paths.plans`
+- `paths.specs`
 - `workflow.plan_id_format`
+- `workflow.spec_policy`
 - `git.enabled`
 - `git.base_branch`
 - `git.create_branches`
@@ -105,7 +106,9 @@ If the config file is missing, use the same defaults as `/aif-plan`:
 
 - fast plan path: `.ai-factory/PLAN.md`
 - full/ultra plan directory: `.ai-factory/plans/`
+- spec directory: `.ai-factory/specs/`
 - workflow.plan_id_format: `slug`
+- workflow.spec_policy: `optional`
 - git enabled: `true`
 - git base branch: detect `refs/remotes/origin/HEAD` when available, otherwise current branch, otherwise `main`
 - git.create_branches: `true`
@@ -159,7 +162,7 @@ Because ordinary subagents cannot spawn nested workers, you MUST emulate the cov
 
 Pass 1 — quick reconnaissance:
 - identify the main modules, entry points, and existing patterns related to the request
-- inspect DESCRIPTION / ARCHITECTURE / RESEARCH context before reading random files
+- inspect DESCRIPTION / ARCHITECTURE / RESEARCH / `paths.specs` context before reading random files
 - map the most relevant files and directories before drafting tasks
 
 Pass 2 — deeper analysis:

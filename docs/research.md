@@ -1,4 +1,4 @@
-[← Development Workflow](workflow.md) · [Back to README](../README.md) · [Reflex Loop →](loop.md)
+[← Domain Specifications](specs.md) · [Back to README](../README.md) · [Reflex Loop →](loop.md)
 
 # Research and System Analysis
 
@@ -212,5 +212,6 @@ For a contained validation-rule investigation, the same command may produce only
 ## See Also
 
 - [Development Workflow](workflow.md) — where exploration fits before planning
+- [Domain-Driven Specifications](specs.md) — long-lived product specs (`paths.specs`) vs per-milestone research
 - [Core Skills](skills.md) — complete `/aif-explore` and `/aif-plan` reference
 - [Plan Files](plan-files.md) — committed Research Context and drift semantics
