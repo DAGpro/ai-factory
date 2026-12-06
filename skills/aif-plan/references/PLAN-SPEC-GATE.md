@@ -46,10 +46,16 @@ Inspect `status` independently on `00-overview.md` and every selected `<NN>-<con
    - `HANDOFF_MODE=1` (and subagents) → do **NOT** prompt or guess defaults. Emit `ERROR [spec-gap]`, return `handoff_outcome: blocked_external` (`blocker: spec-gap`) listing the exact missing decisions, and STOP without publishing `plan_ready`.
 3. **Early security gate trigger:** When the spec/feature introduces user input, UI forms, file uploads, or auth/sessions on an early milestone, add an explicit reminder to run `/aif-security-checklist` after implementation.
 
+### Canonical Spec Gate Blocker Enum (Autonomous / Subagents)
+When `HANDOFF_MODE=1` or a delegated subagent cannot proceed without a human/spec decision, stop without guessing and return `status: blocked_external` (or `blocked`) with one exact `blocker` value from the closed enum:
+- `spec-missing`: `workflow.spec_policy: required` and active specs in `paths.specs` are absent.
+- `spec-gap`: unresolved product/data/NFR rule, blocked `status: draft` spec under `workflow.spec_policy: required`, or `[Backlog]` / `[Out of Scope]` conflict.
+- `requirement-conflict`: direct contradiction between authoritative sources.
+
 ## 6. Normalized `SHA256` & Writing `## Spec Context`
 
 1. Compute the normalized `SHA256` digest of each pinned spec file (`00-overview.md`, relevant `<NN>-*.md`, and transitive `depends_on` contexts):
-   - Prefer `ai-factory spec hash <file...>` when the CLI is available.
+   - Prefer `ai-factory spec pin <plan-path>` (to generate/refresh `## Spec Context` directly) or `ai-factory spec hash <file...>` when the CLI is available.
    - Otherwise run the bundled zero-dependency helper `node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" <file...>` (or `references/spec-hash.mjs` in flat workflow installations).
    - Never normalize spec files "in memory" or guess digests. If neither `ai-factory spec hash` nor `node` is available in the runtime, record `SHA256: unverified` and note in the plan output that deterministic spec hashing could not run (`WARN [spec-unpinned]`).
 2. Write `## Spec Context` using `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` with exact compatibility keys:

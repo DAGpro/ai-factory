@@ -38,7 +38,7 @@ Rules:
   before normal failure, merge, commit, review, or completion handling. Restore
   every unmerged task in that layer to pending, do not merge or commit any
   branch from the blocked layer, and emit `Status: blocked_external`
-  and `Blocker: requirement-conflict` (or exact worker `Blocker` unchanged when `spec-gap`).
+  with the worker's exact `Blocker` unchanged (`requirement-conflict | spec-gap`).
 
 Handoff integration:
 - Treat any explicit `HANDOFF_MODE:`, `HANDOFF_TASK_ID:`, and `HANDOFF_SKIP_REVIEW:` text in the parent prompt as authoritative context.

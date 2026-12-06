@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Zero-dependency deterministic SHA-256 helper for modular Domain-Driven Specifications.
-// Kept byte-for-byte identical in normalization semantics to `src/core/spec.ts`.
+// Kept byte-for-byte identical in normalization semantics to `src/core/spec/shared.ts` (re-exported via `src/core/spec.ts`).
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -198,15 +198,17 @@ function stripChangelogSectionsOutsideFences(body) {
 
   for (const seg of segments) {
     if (seg.inFence) {
-      currentBlock.lines.push(...seg.lines);
+      for (const text of seg.lines) {
+        currentBlock.lines.push({ text, inFence: true });
+      }
       continue;
     }
     for (const line of seg.lines) {
       if (/^##\s+/.test(line)) {
         blocks.push(currentBlock);
-        currentBlock = { headingLine: line, lines: [line], preHeadingLines: [] };
+        currentBlock = { headingLine: line, lines: [{ text: line, inFence: false }], preHeadingLines: [] };
       } else {
-        currentBlock.lines.push(line);
+        currentBlock.lines.push({ text: line, inFence: false });
       }
     }
   }
@@ -214,11 +216,22 @@ function stripChangelogSectionsOutsideFences(body) {
 
   for (let i = 0; i < blocks.length - 1; i += 1) {
     const block = blocks[i];
-    if (block.lines.length === 0) continue;
-    const tail = block.lines[block.lines.length - 1];
+    let idx = block.lines.length - 1;
+    while (idx >= 0 && !block.lines[idx].inFence && block.lines[idx].text.trim() === '') {
+      idx -= 1;
+    }
+    if (idx < 0 || block.lines[idx].inFence) continue;
+    const tail = block.lines[idx].text;
     const match = tail.match(SECTION_MARKER_RE);
     if (match && (match[1].toLowerCase() === 'changelog' || match[1].toLowerCase() === 'contexts-map')) {
-      block.lines.pop();
+      const contentStart = block.headingLine ? 1 : 0;
+      const hasBodyContentBeforeTail = block.lines
+        .slice(contentStart, idx)
+        .some(entry => entry.inFence || entry.text.trim() !== '');
+      if (block.headingLine && !hasBodyContentBeforeTail) {
+        continue;
+      }
+      block.lines.splice(idx, 1);
       blocks[i + 1].preHeadingLines.push(tail);
     }
   }
@@ -229,8 +242,13 @@ function stripChangelogSectionsOutsideFences(body) {
       block.headingLine && /^##\s+(?:\d+\.\s*)?Spec Changelog\b/i.test(block.headingLine),
     );
     const hasSectionTag = (tag) =>
-      [...block.preHeadingLines, ...block.lines].some(line => {
+      block.preHeadingLines.some(line => {
         const m = line.match(SECTION_MARKER_RE);
+        return Boolean(m && m[1].toLowerCase() === tag);
+      }) ||
+      block.lines.some(entry => {
+        if (entry.inFence) return false;
+        const m = entry.text.match(SECTION_MARKER_RE);
         return Boolean(m && m[1].toLowerCase() === tag);
       });
 
@@ -241,7 +259,8 @@ function stripChangelogSectionsOutsideFences(body) {
     const isContextsMap =
       Boolean(block.headingLine && /^##\s+(?:\d+\.\s*)?Bounded Contexts Map\b/i.test(block.headingLine)) ||
       hasSectionTag('contexts-map');
-    const normalizedLines = isContextsMap ? normalizeContextsMapSectionLines(block.lines) : block.lines;
+    const rawLines = block.lines.map(entry => entry.text);
+    const normalizedLines = isContextsMap ? normalizeContextsMapSectionLines(rawLines) : rawLines;
     if (normalizedLines.length > 0) {
       keptSegments.push(normalizedLines.join('\n'));
     }

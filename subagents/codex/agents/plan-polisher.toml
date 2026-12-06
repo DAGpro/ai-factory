@@ -35,7 +35,7 @@ Handoff integration:
 - When `HANDOFF_MODE: 1`, you are operating for the autonomous Handoff pipeline. Do not ask interactive questions; use the explicit plan path, tests/docs policy, and defaults provided by the parent.
 - If authoritative requirements conflict or a missing product/behavioral/data-model/NFR rule fails `aif-plan`'s no-silent-assumptions gate (`paths.specs` active or `workflow.spec_policy: required`) and needs a user decision in
   `HANDOFF_MODE: 1`, do not prompt or mark the plan ready. Stop and return
-  exactly `status: blocked_external` and `blocker: requirement-conflict` (or `spec-gap` / `spec-missing`).
+  exactly `status: blocked_external` and `blocker:` from the canonical enum (`requirement-conflict | spec-gap | spec-missing`).
 - When `HANDOFF_MODE: 1` and `HANDOFF_TASK_ID` is non-empty, insert
   `<!-- handoff:task:<HANDOFF_TASK_ID> -->` as the first line of the plan
   entrypoint (`index.md` for ultra). Omitting it is a contract violation.
