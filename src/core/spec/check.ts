@@ -11,6 +11,7 @@ import type {
   SpecStatusReport,
 } from './types.js';
 import {
+  CAP_ID_RE,
   collectActivePlanFiles,
   computeSpecHash,
   countOpenQuestions,
@@ -41,6 +42,84 @@ interface DiscoveredSpecFiles {
   contextPaths: string[];
   unmarkedFiles: string[];
   escapedFiles: string[];
+}
+
+function findLineNumber(
+  content: string,
+  needle: string | RegExp,
+  options: { startAfterHeading?: RegExp; isFilename?: boolean } = {},
+): number | undefined {
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let passedAnchor = !options.startAfterHeading;
+
+  let matcher: RegExp | null = null;
+  if (typeof needle === 'string') {
+    if (!needle) return undefined;
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (options.isFilename) {
+      matcher = new RegExp(`(^|[^A-Za-z0-9_.-])${escaped}(?=$|[^A-Za-z0-9_.-])`);
+    } else if (/^SPEC-/i.test(needle)) {
+      matcher = new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`);
+    }
+  }
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!inFence) {
+      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const ch = marker[0];
+        const rest = line.slice(openMatch[0].length);
+        if (ch !== '`' || !rest.includes('`')) {
+          inFence = true;
+          fenceChar = ch;
+          fenceLen = marker.length;
+          continue;
+        }
+      }
+    } else {
+      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      continue;
+    }
+
+    if (!passedAnchor) {
+      if (options.startAfterHeading && options.startAfterHeading.test(line)) {
+        passedAnchor = true;
+      }
+      continue;
+    }
+
+    if (typeof needle === 'string') {
+      if (matcher ? matcher.test(line) : line.includes(needle)) {
+        logDebug('Resolved finding line number', { needle, line: i + 1 });
+        return i + 1;
+      }
+    } else if (needle.test(line)) {
+      return i + 1;
+    }
+  }
+  return undefined;
+}
+
+function containsSpecFilenameToken(text: string, basename: string): boolean {
+  const escaped = basename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^A-Za-z0-9_.-])${escaped}(?=$|[^A-Za-z0-9_.-])`).test(text);
+}
+
+function containsMilestoneToken(roadmapText: string, milestone: string): boolean {
+  const escaped = milestone.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const prefixBoundary = /^[A-Za-z0-9_-]/.test(milestone) ? '(?<![A-Za-z0-9_-])' : '';
+  const suffixBoundary = /[A-Za-z0-9_-]$/.test(milestone) ? '(?![A-Za-z0-9_-])' : '';
+  return new RegExp(`${prefixBoundary}${escaped}${suffixBoundary}`).test(roadmapText);
 }
 
 async function checkSpecsWithContext(
@@ -136,6 +215,7 @@ async function checkSpecsWithContext(
   let overviewStatus: string | undefined;
   let overviewVersion: string | undefined;
   let overviewContent = '';
+  let overviewContextsMapText = '';
 
   for (const absPath of allSpecPaths) {
     const rel = normalizeRelPath(canonicalRoot, absPath);
@@ -172,14 +252,73 @@ async function checkSpecsWithContext(
     }
 
     const sections = extractSectionsOutsideFences(content);
+    const changelogSection = normalizedStatus !== 'superseded'
+      ? findSection(sections, 'changelog', /^##\s+(?:\d+\.\s*)?Spec Changelog\b/i)
+      : undefined;
+    if (changelogSection) {
+      const changelogBody = changelogSection.bodyLines.join('\n');
+      const declaredInChangelog = extractDeclaredSpecIds(changelogBody, true);
+      let sawStructuredChangelog = false;
+      let inChangelogListItem = false;
+      let hasUnexpectedChangelogContent = declaredInChangelog.length > 0;
+      for (const rawLine of changelogSection.bodyLines) {
+        const trimmed = rawLine.trim();
+        if (!trimmed || /^<!--[\s\S]*-->$/.test(trimmed) || /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+          inChangelogListItem = false;
+          continue;
+        }
+        if (/^#{3,6}\s+/.test(trimmed)) {
+          hasUnexpectedChangelogContent = true;
+          break;
+        }
+        if (trimmed.startsWith('|')) {
+          sawStructuredChangelog = true;
+          inChangelogListItem = false;
+          continue;
+        }
+        if (/^(?:[-*]|\d+[.)])\s+/.test(trimmed)) {
+          sawStructuredChangelog = true;
+          inChangelogListItem = true;
+          continue;
+        }
+        if (inChangelogListItem && /^\s+\S/.test(rawLine)) {
+          continue;
+        }
+        inChangelogListItem = false;
+        if (sawStructuredChangelog) {
+          hasUnexpectedChangelogContent = true;
+          break;
+        }
+      }
+      if (hasUnexpectedChangelogContent) {
+        const changelogLine =
+          findLineNumber(content, changelogSection.heading) ??
+          findLineNumber(content, /^\s*<!--\s*aif:section:changelog\s*-->\s*$/i);
+        logDebug('[FIX] Resolved spec-changelog-unexpected-content line', {
+          file: rel,
+          heading: changelogSection.heading,
+          line: changelogLine,
+        });
+        findings.push({
+          level: 'fail',
+          file: rel,
+          line: changelogLine,
+          id: fm?.id,
+          code: 'spec-changelog-unexpected-content',
+          message: 'Spec Changelog contains subsections, SPEC declarations, or trailing non-changelog content that is excluded from SHA-256 drift checks.',
+        });
+      }
+    }
 
     if (isOverview) {
       overviewStatus = fm?.status;
       overviewVersion = fm?.version;
       overviewContent = content;
+      const contextsMapSec = findSection(sections, 'contexts-map', /Bounded Contexts Map/i);
+      overviewContextsMapText = contextsMapSec ? contextsMapSec.bodyLines.join('\n') : '';
     } else {
       const slug = path.basename(absPath, '.md').replace(/^\d+-/, '');
-      const extSection = findSection(sections, 'extensions', /Layer 3\s*[—-]\s*Extensions/i);
+      const extSection = findSection(sections, 'extensions', /Layer 3\s*[—–-]\s*Extensions/i);
       const parsedScope = parseScopeTableRows(extSection, false);
       if (parsedScope.malformedHeader) {
         findings.push({
@@ -192,12 +331,16 @@ async function checkSpecsWithContext(
       }
       for (const row of parsedScope.rows) {
         if (row.malformed) {
+          const invalidCap = !row.capId || !CAP_ID_RE.test(row.capId);
           findings.push({
             level: 'fail',
             file: rel,
+            line: row.capId ? findLineNumber(content, row.capId) : undefined,
             id: row.capId ?? fm?.id,
             code: 'spec-malformed-table',
-            message: `Layer 3 row ${row.capId ?? '(unknown)'} has invalid or missing scope Status tag.`,
+            message: invalidCap
+              ? `Layer 3 row has invalid or missing Cap ID "${row.capId ?? ''}" (expected SPEC-<CTX>-CAP-NNN).`
+              : `Layer 3 row ${row.capId ?? '(unknown)'} has invalid or missing scope Status tag.`,
           });
         }
       }
@@ -240,7 +383,7 @@ async function checkSpecsWithContext(
         normalizedStatus !== 'superseded' &&
         overviewContent &&
         overviewStatus?.toLowerCase() !== 'superseded' &&
-        !overviewContent.includes(path.basename(absPath))
+        !containsSpecFilenameToken(overviewContextsMapText || overviewContent, path.basename(absPath))
       ) {
         findings.push({
           level: 'warn',
@@ -368,16 +511,33 @@ async function checkSpecsWithContext(
       }
 
       for (const row of parsedOverviewScope.rows) {
-        if (row.capId) {
-          overviewCaps.set(row.capId, { statusTag: row.statusTag, file: overviewRel });
+        if (row.capId && CAP_ID_RE.test(row.capId)) {
+          if (overviewCaps.has(row.capId)) {
+            if ((specIdOwners.get(row.capId)?.length ?? 0) <= 1) {
+              findings.push({
+                level: 'fail',
+                file: overviewRel,
+                line: findLineNumber(overviewContent, row.capId),
+                id: row.capId,
+                code: 'spec-duplicate-id',
+                message: `Duplicate capability ID "${row.capId}" in 00-overview.md Master Scope Register.`,
+              });
+            }
+          } else {
+            overviewCaps.set(row.capId, { statusTag: row.statusTag, file: overviewRel });
+          }
         }
         if (row.malformed) {
+          const invalidCap = !row.capId || !CAP_ID_RE.test(row.capId);
           findings.push({
             level: 'fail',
             file: overviewRel,
+            line: row.capId ? findLineNumber(overviewContent, row.capId) : undefined,
             id: row.capId,
             code: 'spec-malformed-table',
-            message: `Master Scope Register row ${row.capId ?? '(unknown)'} has invalid or missing Status tag.`,
+            message: invalidCap
+              ? `Master Scope Register row has invalid or missing Cap ID "${row.capId ?? ''}" (expected SPEC-<CTX>-CAP-NNN).`
+              : `Master Scope Register row ${row.capId ?? '(unknown)'} has invalid or missing Status tag.`,
           });
           continue;
         }
@@ -388,6 +548,7 @@ async function checkSpecsWithContext(
           findings.push({
             level: 'fail',
             file: overviewRel,
+            line: row.capId ? findLineNumber(overviewContent, row.capId) : undefined,
             id: row.capId,
             code: 'spec-broken-link',
             message: `Capability ${row.capId ?? '(unknown)'} references undeclared SPEC ID(s): ${missingLinks.join(', ')}.`,
@@ -405,6 +566,7 @@ async function checkSpecsWithContext(
             findings.push({
               level: 'fail',
               file: overviewRel,
+              line: row.capId ? findLineNumber(overviewContent, row.capId) : undefined,
               id: row.capId,
               code: 'spec-mvp-missing-links',
               message: `[MVP] capability ${row.capId ?? '(unknown)'} must link both an existing REQ/INV/NFR and an existing AC in Linked Reqs.`,
@@ -413,10 +575,11 @@ async function checkSpecsWithContext(
 
           const cleanMilestone = row.targetMilestone.replace(/`/g, '').trim();
           if (roadmapText && cleanMilestone && !/^(TBD|Backlog|Excluded|\[.*\])$/i.test(cleanMilestone)) {
-            if (!roadmapText.includes(cleanMilestone)) {
+            if (!containsMilestoneToken(roadmapText, cleanMilestone)) {
               findings.push({
                 level: 'warn',
                 file: overviewRel,
+                line: row.capId ? findLineNumber(overviewContent, row.capId) : undefined,
                 id: row.capId,
                 code: 'spec-roadmap-mismatch',
                 message: `Target Milestone "${cleanMilestone}" for ${row.capId ?? '(unknown)'} was not found in ROADMAP.md.`,
@@ -431,6 +594,7 @@ async function checkSpecsWithContext(
             findings.push({
               level: 'fail',
               file: overviewRel,
+              line: row.capId ? findLineNumber(overviewContent, row.capId) : undefined,
               id: row.capId,
               code: 'spec-ext-missing-links',
               message: `[Backlog + extension point] capability ${row.capId ?? '(unknown)'} must reference an existing SPEC-*-EXT-* contract in Linked Reqs.`,
@@ -445,6 +609,7 @@ async function checkSpecsWithContext(
               findings.push({
                 level: 'fail',
                 file: overviewRel,
+                line: row.capId ? findLineNumber(overviewContent, row.capId) : undefined,
                 id: row.capId,
                 code: 'spec-ext-missing-ac',
                 message: `[Backlog + extension point] ${row.capId ?? '(unknown)'} lacks an Extension-Contract AC referencing ${extTokens.join(', ')}.`,
@@ -457,21 +622,27 @@ async function checkSpecsWithContext(
   }
 
   // Validate context Layer 3 CAP references against 00-overview.md Master Scope Register.
+  const contextCapOwners = new Map<string, string[]>();
   for (const absPath of discovered.contextPaths) {
     const rel = normalizeRelPath(canonicalRoot, absPath);
     const meta = fileHashes.get(rel);
     if (!meta || meta.status?.toLowerCase() === 'superseded') continue;
     const content = meta.content;
     const sections = extractSectionsOutsideFences(content);
-    const extSection = findSection(sections, 'extensions', /Layer 3\s*[—-]\s*Extensions/i);
+    const extSection = findSection(sections, 'extensions', /Layer 3\s*[—–-]\s*Extensions/i);
     const parsedCtxScope = parseScopeTableRows(extSection, false);
     for (const row of parsedCtxScope.rows) {
-      if (!row.capId || !/^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(row.capId)) continue;
+      if (!row.capId || !CAP_ID_RE.test(row.capId)) continue;
+      const owners = contextCapOwners.get(row.capId) ?? [];
+      if (!owners.includes(rel)) {
+        contextCapOwners.set(row.capId, [...owners, rel]);
+      }
       const overviewCap = overviewCaps.get(row.capId);
       if (overviewCaps.size > 0 && !overviewCap) {
         findings.push({
           level: 'fail',
           file: rel,
+          line: findLineNumber(content, row.capId),
           id: row.capId,
           code: 'spec-unknown-cap',
           message: `Context references capability "${row.capId}" not listed in 00-overview.md Master Scope Register.`,
@@ -480,11 +651,24 @@ async function checkSpecsWithContext(
         findings.push({
           level: 'fail',
           file: rel,
+          line: findLineNumber(content, row.capId),
           id: row.capId,
           code: 'spec-cap-status-mismatch',
           message: `Capability "${row.capId}" status disagrees with 00-overview.md Master Scope Register.`,
         });
       }
+    }
+  }
+  for (const [capId, owners] of contextCapOwners) {
+    if (owners.length > 1) {
+      findings.push({
+        level: 'fail',
+        file: owners[0],
+        line: findLineNumber(fileHashes.get(owners[0])?.content ?? '', capId),
+        id: capId,
+        code: 'spec-duplicate-cap-owner',
+        message: `Capability "${capId}" is claimed in Layer 3 of multiple active contexts: ${owners.join(', ')}.`,
+      });
     }
   }
 
@@ -523,17 +707,20 @@ async function checkSpecsWithContext(
     const refs = parsePlanSpecContext(planContent);
     const isStandaloneFastOrFix = planFileAbs === paths.planPath || planFileAbs === paths.fixPlanPath;
 
-    if (requiredPolicy && !isStandaloneFastOrFix && refs.length === 0 && hasActiveNonSupersededSpecs) {
+    if ((requiredPolicy || paths.specPolicy === 'recommended') && !isStandaloneFastOrFix && refs.length === 0 && hasActiveNonSupersededSpecs) {
       findings.push({
-        level: 'fail',
+        level: requiredPolicy ? 'fail' : 'warn',
         file: planRel,
         code: 'spec-context-missing',
-        message: `Plan "${planRel}" is missing ## Spec Context required by workflow.spec_policy: required.`,
+        message: `Plan "${planRel}" is missing ## Spec Context (${requiredPolicy ? 'required' : 'recommended'} by workflow.spec_policy: ${paths.specPolicy}).`,
       });
       continue;
     }
 
     for (const ref of refs) {
+      const refLine =
+        findLineNumber(planContent, ref.specFile, { startAfterHeading: /^##\s+Spec Context\b/i, isFilename: true }) ??
+        findLineNumber(planContent, /^##\s+Spec Context\b/i);
       const normalizedRef = ref.specFile.replace(/^\.\//, '');
       let current = fileHashes.get(normalizedRef);
       if (!current) {
@@ -557,6 +744,7 @@ async function checkSpecsWithContext(
           findings.push({
             level: externalResolved.escaped ? 'fail' : policyGateLevel,
             file: planRel,
+            line: refLine,
             code: externalResolved.escaped ? 'spec-path-escape' : 'spec-ref-missing',
             message: externalResolved.escaped
               ? `Plan references spec path "${normalizedRef}" outside the project boundary.`
@@ -580,11 +768,21 @@ async function checkSpecsWithContext(
       const isSuperseded = currentStatus === 'superseded';
       const isDraft = currentStatus === 'draft';
       const isDrifted = Boolean(ref.pinnedSha256 && ref.pinnedSha256 !== current.sha256);
+      const isVersionStale = Boolean(
+        !isSuperseded &&
+          !isUnverifiedOrUnpinned &&
+          !isMalformedMetadata &&
+          !isDrifted &&
+          ref.pinnedVersion &&
+          current.version &&
+          ref.pinnedVersion !== current.version,
+      );
 
       if (isSuperseded) {
         findings.push({
           level: policyGateLevel,
           file: planRel,
+          line: refLine,
           code: 'spec-superseded',
           message: `Plan references superseded spec "${normalizedRef}".`,
         });
@@ -593,6 +791,7 @@ async function checkSpecsWithContext(
         findings.push({
           level: policyGateLevel,
           file: planRel,
+          line: refLine,
           code: 'spec-unpinned',
           message: `Plan reference to "${normalizedRef}" lacks a verified SHA256 pin.`,
         });
@@ -600,6 +799,7 @@ async function checkSpecsWithContext(
         findings.push({
           level: policyGateLevel,
           file: planRel,
+          line: refLine,
           code: 'spec-context-invalid',
           message: `Plan Spec Context entry for "${normalizedRef}" has incomplete or invalid Version/Status/SHA256 metadata.`,
         });
@@ -608,6 +808,7 @@ async function checkSpecsWithContext(
         findings.push({
           level: 'warn',
           file: planRel,
+          line: refLine,
           code: 'spec-drift',
           message: `"${normalizedRef}" changed since plan pinned SHA256 ${ref.pinnedSha256!.slice(0, 12)}...`,
         });
@@ -616,6 +817,7 @@ async function checkSpecsWithContext(
         findings.push({
           level: policyGateLevel,
           file: planRel,
+          line: refLine,
           code: 'spec-draft',
           message: `Plan references draft spec "${normalizedRef}".`,
         });
@@ -637,6 +839,8 @@ async function checkSpecsWithContext(
         planFile: planRel,
         specFile: normalizedRef,
         pinnedVersion: ref.pinnedVersion,
+        currentVersion: current.version,
+        ...(isVersionStale ? { versionStale: true } : {}),
         pinnedStatus: ref.pinnedStatus,
         currentStatus,
         pinnedSha256: ref.pinnedSha256,

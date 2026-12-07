@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const VOLATILE_FRONTMATTER_KEYS = new Set(['version', 'updated', 'affects', 'owners', 'owner']);
-const SECTION_MARKER_RE = /<!--\s*aif:section:([a-z0-9-]+)\s*-->/i;
+const SECTION_MARKER_RE = /^\s*<!--\s*aif:section:([a-z0-9-]+)\s*-->\s*$/i;
 
 function compareCodePoints(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -84,6 +84,52 @@ function extractFrontmatterSplit(normalizedLf) {
   return null;
 }
 
+function stripYamlInlineComment(value) {
+  let quote = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < value.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') quote = '';
+    } else if (quote === "'") {
+      if (ch === "'" && value[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
+      if (ch === "'") quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || /\s/.test(value[i - 1]))) {
+      return value.slice(0, i).trimEnd();
+    }
+  }
+  return value;
+}
+
+function normalizeYamlScalar(raw) {
+  const trimmed = stripYamlInlineComment(raw).trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      const inner = trimmed.slice(1, -1);
+      if (first === '"' && inner.includes('\\')) {
+        return trimmed;
+      }
+      if (first === "'" && inner.includes("''")) {
+        return trimmed;
+      }
+      if (!/[,\[\]{}#:]/.test(inner) && inner.trim() === inner && inner !== '') {
+        return inner;
+      }
+    }
+  }
+  return trimmed;
+}
+
 function normalizeFrontmatterForHash(rawYaml) {
   const fmLines = rawYaml.split('\n');
   const entries = [];
@@ -112,24 +158,27 @@ function normalizeFrontmatterForHash(rawYaml) {
       continue;
     }
 
-    const inlineTrimmed = entry.inlineRest.trim();
-    const nonEmptyCont = entry.continuationLines.filter(l => l.trim() !== '' && !l.trimStart().startsWith('#'));
+    const inlineTrimmed = stripYamlInlineComment(entry.inlineRest).trim();
+    const nonEmptyCont = entry.continuationLines
+      .map(l => stripYamlInlineComment(l))
+      .filter(l => l.trim() !== '' && !l.trimStart().startsWith('#'));
 
     let formatted;
     if (inlineTrimmed === '' && nonEmptyCont.length > 0 && nonEmptyCont.every(l => /^\s*-\s+/.test(l))) {
-      const items = nonEmptyCont.map(l => l.replace(/^\s*-\s+/, '').trim()).filter(Boolean);
+      const items = nonEmptyCont.map(l => normalizeYamlScalar(l.replace(/^\s*-\s+/, ''))).filter(Boolean);
       formatted = `${entry.key}: [${items.join(', ')}]`;
     } else if (inlineTrimmed.startsWith('[') && inlineTrimmed.endsWith(']')) {
       const items = inlineTrimmed
         .slice(1, -1)
         .split(',')
-        .map(item => item.trim())
+        .map(item => normalizeYamlScalar(item))
         .filter(Boolean);
       formatted = `${entry.key}: [${items.join(', ')}]`;
     } else if (nonEmptyCont.length > 0) {
-      formatted = `${entry.key}:${entry.inlineRest}\n${nonEmptyCont.join('\n')}`;
+      formatted = `${entry.key}:${stripYamlInlineComment(entry.inlineRest)}\n${nonEmptyCont.join('\n')}`;
     } else {
-      formatted = inlineTrimmed ? `${entry.key}: ${inlineTrimmed}` : `${entry.key}:`;
+      const normalizedScalar = normalizeYamlScalar(inlineTrimmed);
+      formatted = normalizedScalar ? `${entry.key}: ${normalizedScalar}` : `${entry.key}:`;
     }
 
     keptBlocks.push({ key: entry.key, formatted });
@@ -141,8 +190,68 @@ function normalizeFrontmatterForHash(rawYaml) {
     : '---\n---\n';
 }
 
+function hasClosingBacktickRun(text, start, runLen) {
+  let j = start;
+  while (j < text.length) {
+    if (text[j] !== '`') {
+      j += 1;
+      continue;
+    }
+    let closeLen = 0;
+    while (j + closeLen < text.length && text[j + closeLen] === '`') {
+      closeLen += 1;
+    }
+    if (closeLen === runLen) {
+      return true;
+    }
+    j += closeLen;
+  }
+  return false;
+}
+
 function splitMarkdownTableRow(line) {
-  return line.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map(cell => cell.trim());
+  const trimmed = line.trim();
+  const inner = trimmed.replace(/^\|/, '').replace(/\|$/, '');
+  const cells = [];
+  let current = '';
+  let i = 0;
+  let backtickFence = 0;
+
+  while (i < inner.length) {
+    const ch = inner[i];
+    if (ch === '\\' && backtickFence === 0 && i + 1 < inner.length) {
+      current += inner[i] + inner[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      let run = 0;
+      while (i + run < inner.length && inner[i + run] === '`') {
+        run += 1;
+      }
+      current += inner.slice(i, i + run);
+      if (backtickFence === 0) {
+        if (hasClosingBacktickRun(inner, i + run, run)) {
+          backtickFence = run;
+        }
+      } else if (backtickFence === run) {
+        backtickFence = 0;
+      }
+      i += run;
+      continue;
+    }
+    if (ch === '|' && backtickFence === 0) {
+      cells.push(current.trim());
+      current = '';
+      i += 1;
+      continue;
+    }
+    current += ch;
+    i += 1;
+  }
+
+  cells.push(current.trim());
+  return cells;
 }
 
 function isMarkdownSeparatorRow(line) {
@@ -273,7 +382,7 @@ function stripChangelogSectionsOutsideFences(body) {
 }
 
 export function normalizeSpecForHash(content) {
-  const normalizedLf = content.replace(/\r\n/g, '\n');
+  const normalizedLf = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const split = extractFrontmatterSplit(normalizedLf);
 
   const text = split

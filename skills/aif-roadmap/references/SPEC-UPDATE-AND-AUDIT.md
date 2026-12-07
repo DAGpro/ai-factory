@@ -48,7 +48,7 @@ Run all checks below without modifying any file (use `ai-factory spec check --js
 
 1. **Structural & Discovery Integrity (`is_active_spec`):**
    - `00-overview.md` exists, contains `<!-- aif:spec-mode:modular -->` exactly once outside fenced code blocks, AND carries valid YAML frontmatter `type: spec` and valid `status` (`draft | accepted | superseded`) (`FAIL` if missing or malformed; `WARN [spec-inactive-dir]` if `paths.specs` contains only unmarked legacy files with no `00-overview.md` and no active contexts).
-   - Every `<NN>-*.md` context file carries `<!-- aif:spec-mode:modular -->` + `type: spec` + valid `status` (`draft | accepted | superseded`), preserves section anchors (`<!-- aif:section:scope-register -->`, `<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`, `<!-- aif:section:changelog -->`), and is listed in `00-overview.md` Bounded Contexts Map (`WARN` if unindexed).
+   - Every `<NN>-*.md` context file carries `<!-- aif:spec-mode:modular -->` + `type: spec` + valid `status` (`draft | accepted | superseded`), preserves context section anchors (`<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`, `<!-- aif:section:changelog -->`; `<!-- aif:section:scope-register -->` and `<!-- aif:section:contexts-map -->` belong to `00-overview.md`), and is listed in `00-overview.md` Bounded Contexts Map (`WARN` if unindexed).
    - YAML frontmatter `id` values are unique; `depends_on` and `supersedes` (required on `status: superseded`) point to existing `id`s with no dependency cycles and no active spec depending on a `superseded` spec (`FAIL`).
 2. **ID, Traceability & `ROADMAP.md` Alignment:**
    - No duplicate `SPEC-*` IDs across all files (`FAIL`); `SPEC-<CTX>-EXT-*` is used only for `[Backlog + extension point]` contracts, while scope rows use `SPEC-<CTX>-CAP-*`.
@@ -64,8 +64,8 @@ Run all checks below without modifying any file (use `ai-factory spec check --js
 4. **EARS & Meaning Quality:**
    - Scan for vague adjectives/phrases without observable criteria (*"properly", "fast", "as needed", "etc."*).
    - Ensure no `Open Questions` remain on contexts marked `status: accepted` (`FAIL` if `accepted` still has blocking open questions).
-5. **Downstream Drift Check (Advisory):**
-   - Compare normalized `SHA256` of normative spec files (`00-overview.md` and `<NN>-*.md`, excluding `Spec Changelog` / `<!-- aif:section:changelog -->` and volatile frontmatter metadata) against `## Spec Context` in active plans; report stale plans as `WARN [spec-drift]`, draft specs as `WARN [spec-draft]`, missing/unverified `SHA256` pins as `WARN [spec-unpinned]`, malformed pin metadata as `WARN [spec-context-invalid]`, and missing target files as `WARN [spec-ref-missing]`.
+5. **Downstream Drift Check (Advisory / Policy-Gated):**
+   - Compare normalized `SHA256` of normative spec files (`00-overview.md` and `<NN>-*.md`, excluding `Spec Changelog` / `<!-- aif:section:changelog -->` and volatile frontmatter metadata) against `## Spec Context` in active plans; report stale plans as `WARN [spec-drift]` (with `plans[].versionStale` recorded when only `version` changed, and enforced as `version-stale` under `spec pin --check --strict`), draft specs as `WARN [spec-draft]` (`FAIL` under `workflow.spec_policy: required`), missing/unverified `SHA256` pins as `WARN [spec-unpinned]` (`FAIL` under `required`), malformed pin metadata as `WARN [spec-context-invalid]` (`FAIL` under `required`), and missing target files as `WARN [spec-ref-missing]` (`FAIL` under `required`).
 
 ## 3. Coverage & Status Summary (`status`)
 

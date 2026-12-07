@@ -133,5 +133,15 @@ async function loadExtensionCommands(): Promise<void> {
 }
 
 // Discovery, spec checks, and completion hooks must not import unapproved project extension modules.
-if (!['commands', 'worktree-check', 'completion-hook', 'swarm', 'spec'].includes(process.argv.slice(2).find(argument => !argument.startsWith('-')) ?? '')) await loadExtensionCommands();
+const BUILTIN_EXTENSION_FREE_COMMANDS = new Set([
+  'commands',
+  'worktree-check',
+  'completion-hook',
+  'swarm',
+  'spec',
+]);
+const invokedSubcommand = process.argv.slice(2).find(argument => !argument.startsWith('-')) ?? '';
+if (!BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand)) {
+  await loadExtensionCommands();
+}
 program.parse();

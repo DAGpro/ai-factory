@@ -176,8 +176,8 @@
       "severity": "WARNING",
       "description": "Dynamic execution: evaluates code or invokes an execution API",
       "match": "exec(",
-      "line": 307,
-      "source_sha256": "2a92bd257d76be2355a065950ecb4a75ac7e6c326a04653e6fd317bf7d672f86",
+      "line": 310,
+      "source_sha256": "379380fe1030d844cae45e927314f8d7bca036839f3c144fc136cadcdc64b2bc",
       "reason": "Commented vulnerable command-injection example followed by an execFile alternative."
     },
     {

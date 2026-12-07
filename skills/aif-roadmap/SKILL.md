@@ -116,7 +116,7 @@ In `HANDOFF_MODE=1` or subagent runs:
 Historical AI Factory versions documented `paths.specs` as a legacy directory for archived plans (now owned by `paths.archive`). Before creating or modifying files in `paths.specs`:
 
 1. `Glob` all `*.md` files inside `paths.specs`.
-2. If files exist that have neither `<!-- aif:spec-mode:modular -->` nor `type: spec` frontmatter (e.g., legacy implementation plans or notes):
+2. If files exist that do not satisfy `is_active_spec` (missing `<!-- aif:spec-mode:modular -->` once outside fenced blocks OR missing valid `type: spec` frontmatter — e.g., legacy implementation plans, notes, or partially marked files):
    - Do **NOT** overwrite, delete, or automatically move those legacy files.
    - Report the exact paths found and ask the user whether to:
      1. Keep them untouched and write new spec files alongside (only if filenames do not collide with `00-overview.md` or `<NN>-<context>.md`),

@@ -33,6 +33,7 @@ export interface SpecHashEntry {
 export interface SpecFinding {
   level: 'fail' | 'warn';
   file?: string;
+  line?: number;
   id?: string;
   code: string;
   message: string;
@@ -55,6 +56,8 @@ export interface SpecPlanDriftEntry {
   planFile: string;
   specFile: string;
   pinnedVersion?: string;
+  currentVersion?: string;
+  versionStale?: boolean;
   pinnedStatus?: string;
   currentStatus?: string;
   pinnedSha256?: string;
@@ -102,6 +105,8 @@ export type TraceCoverageState =
   | 'leaked'
   | 'unknown';
 
+export type TraceImplementationState = 'done' | 'in-progress' | 'planned' | 'unplanned';
+
 export interface SpecTraceCapabilityEntry {
   capId: string;
   context: string;
@@ -110,9 +115,24 @@ export interface SpecTraceCapabilityEntry {
   targetMilestone: string;
   linkedReqs: string[];
   linkedAcs: string[];
+  missingReqs: string[];
+  missingAcs: string[];
   plans: string[];
   leakedInPlans: string[];
   coverage: TraceCoverageState;
+  implementationState?: TraceImplementationState;
+}
+
+export interface SpecTraceMilestoneSummary {
+  milestone: string;
+  total: number;
+  covered: number;
+  partial: number;
+  unlinked: number;
+  reserved: number;
+  deferred: number;
+  excluded: number;
+  leaked: number;
 }
 
 export interface SpecTraceReport {
@@ -132,7 +152,34 @@ export interface SpecTraceReport {
     extReserved: number;
     extUnlinked: number;
     leaked: number;
+    byMilestone?: SpecTraceMilestoneSummary[];
   };
+}
+
+export interface SpecPinCheckIssue {
+  planFile: string;
+  specFile?: string;
+  state: 'missing-context' | 'drift' | 'missing' | 'draft' | 'superseded' | 'unpinned' | 'invalid' | 'version-stale';
+  message: string;
+}
+
+export interface SpecPinCheckReport {
+  status: 'pass' | 'fail';
+  specsDir: string;
+  checkedPlans: string[];
+  issues: SpecPinCheckIssue[];
+}
+
+export interface SpecImpactReport {
+  target: string;
+  specsDir: string;
+  found: boolean;
+  matchedArtifacts: Array<{ file: string; id?: string; status?: string }>;
+  dependentArtifacts: Array<{ file: string; id?: string; status?: string }>;
+  affectedCapabilities: string[];
+  affectedRequirements: string[];
+  affectedAcs: string[];
+  affectedPlans: string[];
 }
 
 export interface SpecPinEntry {

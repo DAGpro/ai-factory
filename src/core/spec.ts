@@ -5,7 +5,10 @@ export type {
   SpecFinding,
   SpecFrontmatter,
   SpecHashEntry,
+  SpecImpactReport,
   SpecPaths,
+  SpecPinCheckIssue,
+  SpecPinCheckReport,
   SpecPinEntry,
   SpecPinReport,
   SpecPinSkippedEntry,
@@ -13,8 +16,10 @@ export type {
   SpecPolicy,
   SpecStatusReport,
   SpecTraceCapabilityEntry,
+  SpecTraceMilestoneSummary,
   SpecTraceReport,
   TraceCoverageState,
+  TraceImplementationState,
 } from './spec/types.js';
 
 export {
@@ -32,4 +37,5 @@ export {
 
 export { checkSpecs, getSpecStatus } from './spec/check.js';
 export { traceSpecs } from './spec/trace.js';
-export { pinPlanSpecContext } from './spec/pin.js';
+export { checkPlanSpecPins, pinPlanSpecContext } from './spec/pin.js';
+export { analyzeSpecImpact } from './spec/impact.js';

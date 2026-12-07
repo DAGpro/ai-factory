@@ -22,9 +22,11 @@ interface FencedSegment {
 const SPEC_MODULAR_MARKER = '<!-- aif:spec-mode:modular -->';
 const VOLATILE_FRONTMATTER_KEYS = new Set(['version', 'updated', 'affects', 'owners', 'owner']);
 export const VALID_SPEC_STATUSES = new Set(['draft', 'accepted', 'superseded']);
-const SECTION_MARKER_RE = /<!--\s*aif:section:([a-z0-9-]+)\s*-->/i;
+const SECTION_MARKER_RE = /^\s*<!--\s*aif:section:([a-z0-9-]+)\s*-->\s*$/i;
+export const CAP_ID_RE = /^SPEC-[A-Z0-9-]+-CAP-\d+$/;
 const SPEC_ID_BODY_PATTERN = 'SPEC-(?:[A-Z0-9-]+-)?(?:CAP|REQ|INV|NFR|EXT|AC)-\\d+|SPEC-NFR-(?:[A-Z0-9-]+-)?\\d+';
 const SPEC_ID_TOKEN_RE = new RegExp(SPEC_ID_BODY_PATTERN, 'g');
+export const SPEC_ID_EXACT_RE = new RegExp(`^(?:${SPEC_ID_BODY_PATTERN})$`, 'i');
 const DECLARED_SPEC_ID_RE = new RegExp(`^(?:\\s*(?:[-*]|\\d+[.)])|\\|)\\s*\`(${SPEC_ID_BODY_PATTERN})\``, 'gm');
 export const REQ_LIKE_SPEC_ID_RE = /^SPEC-(?:[A-Z0-9-]+-)?(?:REQ|INV|NFR)-\d+$|^SPEC-NFR-(?:[A-Z0-9-]+-)?\d+$/;
 export const TRACE_REQ_LIKE_SPEC_ID_RE = /^SPEC-(?:[A-Z0-9-]+-)?(?:REQ|INV|NFR|EXT)-\d+$|^SPEC-NFR-(?:[A-Z0-9-]+-)?\d+$/;
@@ -176,19 +178,66 @@ export function splitFencedSegments(text: string): FencedSegment[] {
   return segments;
 }
 
+export function stripBomAndNormalizeLf(text: string): string {
+  return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+}
+
+function stripInlineCodeSpans(line: string): string {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      out += line[i];
+      i += 1;
+      continue;
+    }
+    let runLen = 0;
+    while (i + runLen < line.length && line[i + runLen] === '`') {
+      runLen += 1;
+    }
+    let j = i + runLen;
+    let closedAt = -1;
+    while (j < line.length) {
+      if (line[j] !== '`') {
+        j += 1;
+        continue;
+      }
+      let closeLen = 0;
+      while (j + closeLen < line.length && line[j + closeLen] === '`') {
+        closeLen += 1;
+      }
+      if (closeLen === runLen) {
+        closedAt = j + closeLen;
+        break;
+      }
+      j += closeLen;
+    }
+    if (closedAt >= 0) {
+      i = closedAt;
+    } else {
+      out += line.slice(i, i + runLen);
+      i += runLen;
+    }
+  }
+  return out;
+}
+
 export function stripFencedCodeBlocks(text: string): string {
-  return splitFencedSegments(text.replace(/\r\n/g, '\n'))
+  return splitFencedSegments(stripBomAndNormalizeLf(text))
     .filter(seg => !seg.inFence)
     .flatMap(seg => seg.lines)
     .join('\n');
 }
 
 export function countMarkerOccurrences(content: string, marker: string): number {
-  const outsideFences = stripFencedCodeBlocks(content);
+  const outsideFencesAndInline = stripFencedCodeBlocks(content)
+    .split('\n')
+    .map(stripInlineCodeSpans)
+    .join('\n');
   let count = 0;
   let index = 0;
   while (true) {
-    const found = outsideFences.indexOf(marker, index);
+    const found = outsideFencesAndInline.indexOf(marker, index);
     if (found < 0) break;
     count += 1;
     index = found + marker.length;
@@ -245,7 +294,7 @@ function extractFrontmatterSplit(normalizedLf: string): { rawYaml: string; body:
  * Parse YAML frontmatter from a markdown specification file.
  */
 export function parseSpecFrontmatter(content: string): SpecFrontmatter | null {
-  const normalized = content.replace(/\r\n/g, '\n');
+  const normalized = stripBomAndNormalizeLf(content);
   const split = extractFrontmatterSplit(normalized);
   if (!split) return null;
 
@@ -282,6 +331,52 @@ export function isActiveSpecContent(content: string): boolean {
   return countMarkerOccurrences(content, SPEC_MODULAR_MARKER) === 1;
 }
 
+function stripYamlInlineComment(value: string): string {
+  let quote: '' | '"' | "'" = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < value.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') quote = '';
+    } else if (quote === "'") {
+      if (ch === "'" && value[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
+      if (ch === "'") quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || /\s/.test(value[i - 1]))) {
+      return value.slice(0, i).trimEnd();
+    }
+  }
+  return value;
+}
+
+function normalizeYamlScalar(raw: string): string {
+  const trimmed = stripYamlInlineComment(raw).trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      const inner = trimmed.slice(1, -1);
+      if (first === '"' && inner.includes('\\')) {
+        return trimmed;
+      }
+      if (first === "'" && inner.includes("''")) {
+        return trimmed;
+      }
+      if (!/[,\[\]{}#:]/.test(inner) && inner.trim() === inner && inner !== '') {
+        return inner;
+      }
+    }
+  }
+  return trimmed;
+}
+
 function normalizeFrontmatterForHash(rawYaml: string): string {
   const fmLines = rawYaml.split('\n');
   const entries: Array<{ key: string; inlineRest: string; continuationLines: string[] }> = [];
@@ -310,24 +405,27 @@ function normalizeFrontmatterForHash(rawYaml: string): string {
       continue;
     }
 
-    const inlineTrimmed = entry.inlineRest.trim();
-    const nonEmptyCont = entry.continuationLines.filter(l => l.trim() !== '' && !l.trimStart().startsWith('#'));
+    const inlineTrimmed = stripYamlInlineComment(entry.inlineRest).trim();
+    const nonEmptyCont = entry.continuationLines
+      .map(l => stripYamlInlineComment(l))
+      .filter(l => l.trim() !== '' && !l.trimStart().startsWith('#'));
 
     let formatted: string;
     if (inlineTrimmed === '' && nonEmptyCont.length > 0 && nonEmptyCont.every(l => /^\s*-\s+/.test(l))) {
-      const items = nonEmptyCont.map(l => l.replace(/^\s*-\s+/, '').trim()).filter(Boolean);
+      const items = nonEmptyCont.map(l => normalizeYamlScalar(l.replace(/^\s*-\s+/, ''))).filter(Boolean);
       formatted = `${entry.key}: [${items.join(', ')}]`;
     } else if (inlineTrimmed.startsWith('[') && inlineTrimmed.endsWith(']')) {
       const items = inlineTrimmed
         .slice(1, -1)
         .split(',')
-        .map(item => item.trim())
+        .map(item => normalizeYamlScalar(item))
         .filter(Boolean);
       formatted = `${entry.key}: [${items.join(', ')}]`;
     } else if (nonEmptyCont.length > 0) {
-      formatted = `${entry.key}:${entry.inlineRest}\n${nonEmptyCont.join('\n')}`;
+      formatted = `${entry.key}:${stripYamlInlineComment(entry.inlineRest)}\n${nonEmptyCont.join('\n')}`;
     } else {
-      formatted = inlineTrimmed ? `${entry.key}: ${inlineTrimmed}` : `${entry.key}:`;
+      const normalizedScalar = normalizeYamlScalar(inlineTrimmed);
+      formatted = normalizedScalar ? `${entry.key}: ${normalizedScalar}` : `${entry.key}:`;
     }
 
     keptBlocks.push({ key: entry.key, formatted });
@@ -481,12 +579,22 @@ function stripChangelogSectionsOutsideFences(body: string): string {
 }
 
 /**
+ * Return specification body outside fenced code blocks, frontmatter, and non-normative Spec Changelog sections.
+ */
+export function extractNormativeSpecBody(content: string): string {
+  const normalizedLf = stripBomAndNormalizeLf(content);
+  const split = extractFrontmatterSplit(normalizedLf);
+  const body = split ? split.body : normalizedLf;
+  return stripFencedCodeBlocks(stripChangelogSectionsOutsideFences(body));
+}
+
+/**
  * Strip volatile metadata (`version`, `updated`, `affects`, `owners`), `Spec Changelog` sections
  * (identified via `<!-- aif:section:changelog -->` or heading), and non-fenced HTML comments,
  * and normalize to LF with trimmed line endings and a single trailing newline.
  */
 export function normalizeSpecForHash(content: string): string {
-  const normalizedLf = content.replace(/\r\n/g, '\n');
+  const normalizedLf = stripBomAndNormalizeLf(content);
   const split = extractFrontmatterSplit(normalizedLf);
 
   let text: string;
@@ -527,31 +635,39 @@ export async function resolveSpecPaths(projectDir: string, specsDirOverride?: st
   let specPolicy: SpecPolicy = 'optional';
 
   const configRaw = await readTextFile(configPath);
-  if (configRaw) {
+  if (configRaw !== null) {
+    let parsedRaw: unknown;
     try {
-      const parsed = parseYaml(configRaw) as {
-        paths?: Record<string, unknown>;
-        workflow?: Record<string, unknown>;
-      } | null;
-      const pathsCfg = parsed?.paths;
-      if (pathsCfg && typeof pathsCfg === 'object') {
-        if (typeof pathsCfg.specs === 'string' && pathsCfg.specs.trim()) specsRel = pathsCfg.specs.trim();
-        if (typeof pathsCfg.roadmap === 'string' && pathsCfg.roadmap.trim()) roadmapRel = pathsCfg.roadmap.trim();
-        if (typeof pathsCfg.plan === 'string' && pathsCfg.plan.trim()) planRel = pathsCfg.plan.trim();
-        if (typeof pathsCfg.fix_plan === 'string' && pathsCfg.fix_plan.trim()) fixPlanRel = pathsCfg.fix_plan.trim();
-        if (typeof pathsCfg.plans === 'string' && pathsCfg.plans.trim()) plansRel = pathsCfg.plans.trim();
-      }
-      const rawPolicy = parsed?.workflow?.spec_policy;
-      if (typeof rawPolicy === 'string') {
-        const normalizedPolicy = rawPolicy.trim().toLowerCase();
-        if (normalizedPolicy === 'optional' || normalizedPolicy === 'recommended' || normalizedPolicy === 'required') {
-          specPolicy = normalizedPolicy;
-        }
-      }
+      parsedRaw = parseYaml(configRaw);
     } catch (err) {
-      logDebug('Failed to parse .ai-factory/config.yaml; using default paths', {
-        error: (err as Error).message,
-      });
+      throw new Error(`Failed to parse ".ai-factory/config.yaml": ${(err as Error).message}`);
+    }
+    if (parsedRaw !== null && parsedRaw !== undefined && (typeof parsedRaw !== 'object' || Array.isArray(parsedRaw))) {
+      throw new Error('Invalid ".ai-factory/config.yaml": root value must be a YAML mapping.');
+    }
+    const parsed = parsedRaw as {
+      paths?: Record<string, unknown>;
+      workflow?: Record<string, unknown>;
+    } | null | undefined;
+    const pathsCfg = parsed?.paths;
+    if (pathsCfg && typeof pathsCfg === 'object' && !Array.isArray(pathsCfg)) {
+      if (typeof pathsCfg.specs === 'string' && pathsCfg.specs.trim()) specsRel = pathsCfg.specs.trim();
+      if (typeof pathsCfg.roadmap === 'string' && pathsCfg.roadmap.trim()) roadmapRel = pathsCfg.roadmap.trim();
+      if (typeof pathsCfg.plan === 'string' && pathsCfg.plan.trim()) planRel = pathsCfg.plan.trim();
+      if (typeof pathsCfg.fix_plan === 'string' && pathsCfg.fix_plan.trim()) fixPlanRel = pathsCfg.fix_plan.trim();
+      if (typeof pathsCfg.plans === 'string' && pathsCfg.plans.trim()) plansRel = pathsCfg.plans.trim();
+    }
+    const rawPolicy = parsed?.workflow?.spec_policy;
+    if (rawPolicy !== undefined && rawPolicy !== null) {
+      if (typeof rawPolicy !== 'string') {
+        throw new Error('Invalid workflow.spec_policy in ".ai-factory/config.yaml" (expected: optional, recommended, or required).');
+      }
+      const normalizedPolicy = rawPolicy.trim().toLowerCase();
+      if (normalizedPolicy === 'optional' || normalizedPolicy === 'recommended' || normalizedPolicy === 'required') {
+        specPolicy = normalizedPolicy;
+      } else {
+        throw new Error(`Invalid workflow.spec_policy "${rawPolicy}" in ".ai-factory/config.yaml" (expected: optional, recommended, or required).`);
+      }
     }
   }
 
@@ -743,10 +859,68 @@ export function findSection(sections: MarkdownSection[], tag: string, headingFal
   return sections.find(sec => sec.tag === tag) ?? sections.find(sec => headingFallback.test(sec.heading));
 }
 
+function hasClosingBacktickRun(text: string, start: number, runLen: number): boolean {
+  let j = start;
+  while (j < text.length) {
+    if (text[j] !== '`') {
+      j += 1;
+      continue;
+    }
+    let closeLen = 0;
+    while (j + closeLen < text.length && text[j + closeLen] === '`') {
+      closeLen += 1;
+    }
+    if (closeLen === runLen) {
+      return true;
+    }
+    j += closeLen;
+  }
+  return false;
+}
+
 function splitMarkdownTableRow(line: string): string[] {
   const trimmed = line.trim();
   const inner = trimmed.replace(/^\|/, '').replace(/\|$/, '');
-  return inner.split('|').map(cell => cell.trim());
+  const cells: string[] = [];
+  let current = '';
+  let i = 0;
+  let backtickFence = 0;
+
+  while (i < inner.length) {
+    const ch = inner[i];
+    if (ch === '\\' && backtickFence === 0 && i + 1 < inner.length) {
+      current += inner[i] + inner[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      let run = 0;
+      while (i + run < inner.length && inner[i + run] === '`') {
+        run += 1;
+      }
+      current += inner.slice(i, i + run);
+      if (backtickFence === 0) {
+        if (hasClosingBacktickRun(inner, i + run, run)) {
+          backtickFence = run;
+        }
+      } else if (backtickFence === run) {
+        backtickFence = 0;
+      }
+      i += run;
+      continue;
+    }
+    if (ch === '|' && backtickFence === 0) {
+      cells.push(current.trim());
+      current = '';
+      i += 1;
+      continue;
+    }
+    current += ch;
+    i += 1;
+  }
+
+  cells.push(current.trim());
+  return cells;
 }
 
 function isMarkdownSeparatorRow(line: string): boolean {
@@ -833,6 +1007,7 @@ export function parseScopeTableRows(section: MarkdownSection | undefined, isOver
 
     const capCell = cells[capCol].replace(/`/g, '').trim();
     const statusTag = parseScopeStatusTag(cells[statusCol]);
+    const hasValidCapId = CAP_ID_RE.test(capCell);
     rows.push({
       capId: capCell || undefined,
       contextName: contextCol >= 0 ? (cells[contextCol] ?? '').replace(/`/g, '').trim() : '',
@@ -841,7 +1016,7 @@ export function parseScopeTableRows(section: MarkdownSection | undefined, isOver
       linkedReqs: cells[linkedCol] ?? '',
       extensionContract: extCol >= 0 ? (cells[extCol] ?? '') : '',
       targetMilestone: milestoneCol >= 0 ? (cells[milestoneCol] ?? '') : '',
-      malformed: statusTag === null,
+      malformed: statusTag === null || !hasValidCapId,
     });
   }
 
@@ -1156,4 +1331,219 @@ export function parseContextFileToIdMap(overviewSections: MarkdownSection[]): Ma
     }
   }
   return map;
+}
+
+function isNegativeSpecMention(line: string): boolean {
+  return (
+    /^\s*(?:[-*]\s*(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?(?:Deferred\s*\(Backlog\)|Excluded\s*\(Out of Scope\)|Out of Scope|Deferred|Excluded|Отложено(?:\s*\(Backlog\))?|Исключено(?:\s*\(Out of Scope\))?|Вне\s+области(?:\s*\(Out of Scope\))?):/i.test(line) ||
+    /\b(?:do not|don't|must not|never)\s+implement\b/i.test(line) ||
+    /(?:^|[^\p{L}\p{N}_])(?:не\s+реализовывать|не\s+внедрять|не\s+добавлять|запрещено\s+реализовывать)(?=$|[^\p{L}\p{N}_])/iu.test(line)
+  );
+}
+
+function isSkippedChecklistH2(headingLine: string): boolean {
+  return /^##\s+(?:\d+\.\s*)?(?:Spec Context|Research Context|Requirements Reconciliation|Out of Scope|Deferred|Excluded|Definition of Done|Phase Risks|Risks|Вне\s+области|Исключено|Отложено|Определение\s+готовности|Риски)\b/i.test(
+    headingLine.trim(),
+  );
+}
+
+function isNegativeSpecSubheading(line: string): boolean {
+  return /^#{3,6}\s+(?:Out of Scope|Deferred|Excluded|Вне\s+области|Исключено|Отложено)\b/i.test(line.trim());
+}
+
+function addPositiveSpecTokensFromLines(
+  lines: string[],
+  target: Set<string>,
+  options: { checklistOnly?: boolean; doneTarget?: Set<string>; pendingTarget?: Set<string> } = {},
+): void {
+  const checklistOnly = Boolean(options.checklistOnly);
+  const doneTarget = options.doneTarget;
+  const pendingTarget = options.pendingTarget;
+  let inSkippedH2 = false;
+  let inNegativeSubheading = false;
+  let negativeBulletIndent: number | null = null;
+  let currentTaskState: 'done' | 'pending' | null = null;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (/^##\s+/.test(trimmed)) {
+      negativeBulletIndent = null;
+      inNegativeSubheading = false;
+      currentTaskState = null;
+      inSkippedH2 = checklistOnly && isSkippedChecklistH2(trimmed);
+      if (checklistOnly || isSkippedChecklistH2(trimmed)) {
+        continue;
+      }
+      logDebug('Scanning task H2 heading for positive spec tokens', { heading: trimmed });
+      if (!isNegativeSpecMention(line)) {
+        for (const tok of extractSpecTokens(line)) {
+          target.add(tok);
+        }
+      }
+      continue;
+    }
+    if (/^#{3,6}\s+/.test(trimmed)) {
+      negativeBulletIndent = null;
+      currentTaskState = null;
+      inNegativeSubheading = isNegativeSpecSubheading(trimmed);
+      if (!inSkippedH2 && !checklistOnly && !inNegativeSubheading && !isNegativeSpecMention(line)) {
+        for (const tok of extractSpecTokens(line)) {
+          target.add(tok);
+        }
+      }
+      continue;
+    }
+
+    if (inSkippedH2 || inNegativeSubheading) {
+      continue;
+    }
+
+    if (trimmed === '') {
+      continue;
+    }
+
+    const indent = line.match(/^(\s*)/)?.[1].length ?? 0;
+    if (negativeBulletIndent !== null) {
+      if (indent > negativeBulletIndent) {
+        continue;
+      }
+      negativeBulletIndent = null;
+    }
+
+    if (isNegativeSpecMention(line)) {
+      if (/^\s*(?:[-*]|\d+[.)])\s+/.test(line)) {
+        negativeBulletIndent = indent;
+      }
+      continue;
+    }
+
+    const checkboxMatch = line.match(/^\s*-\s+\[([ xX])\]/);
+    if (checklistOnly && !checkboxMatch) {
+      continue;
+    }
+    if (checkboxMatch) {
+      currentTaskState = checkboxMatch[1].toLowerCase() === 'x' ? 'done' : 'pending';
+    } else if (indent === 0) {
+      // [FIX] Reset task checkbox state on any unindented non-checkbox line (including plain prose).
+      if (currentTaskState !== null) {
+        logDebug('[FIX] Resetting checkbox task state on indent-0 non-checkbox line', { line: trimmed });
+      }
+      currentTaskState = null;
+    }
+
+    for (const tok of extractSpecTokens(line)) {
+      target.add(tok);
+      if (currentTaskState === 'done') {
+        doneTarget?.add(tok);
+      } else if (currentTaskState === 'pending') {
+        pendingTarget?.add(tok);
+      }
+    }
+  }
+}
+
+/**
+ * Extract positive `SPEC-*` tokens and checklist completion state from a plan and its ultra phase files,
+ * excluding `Deferred (Backlog)`, `Excluded (Out of Scope)`, and negative mentions.
+ */
+export async function readPlanAndPhaseTokens(
+  canonicalRoot: string,
+  planFileAbs: string,
+): Promise<{
+  planRel: string;
+  inScopeTokens: Set<string>;
+  reservedExtTokens: Set<string>;
+  taskAndPhaseTokens: Set<string>;
+  doneTokens: Set<string>;
+  pendingTokens: Set<string>;
+}> {
+  const content = (await readTextFile(planFileAbs)) ?? '';
+  const stripped = stripFencedCodeBlocks(content);
+  const planRel = normalizeRelPath(canonicalRoot, planFileAbs);
+  const inScopeTokens = new Set<string>();
+  const reservedExtTokens = new Set<string>();
+  const taskAndPhaseTokens = new Set<string>();
+  const doneTokens = new Set<string>();
+  const pendingTokens = new Set<string>();
+
+  const specCtxMatch = stripped.match(/^##\s+Spec Context[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
+  if (specCtxMatch) {
+    for (const line of specCtxMatch[1].split(/\r?\n/)) {
+      if (/^In-Scope Requirements:/i.test(line.trim())) {
+        for (const tok of extractSpecTokens(line)) inScopeTokens.add(tok);
+      } else if (/^Extension Points Reserved:/i.test(line.trim())) {
+        for (const tok of extractSpecTokens(line)) reservedExtTokens.add(tok);
+      }
+    }
+  }
+
+  const planSections = extractSectionsOutsideFences(content);
+  const planTaskSections = planSections.filter(sec =>
+    /^##\s+(?:\d+\.\s*)?(?:Tasks?|Задач[аи]?|Fix Checklist)(?=\s|$|:)/i.test(sec.heading),
+  );
+  logDebug('Scanned plan task sections with full heading context', {
+    planRel,
+    sectionCount: planTaskSections.length,
+  });
+  addPositiveSpecTokensFromLines(stripped.split(/\r?\n/), taskAndPhaseTokens, {
+    checklistOnly: true,
+    doneTarget: doneTokens,
+    pendingTarget: pendingTokens,
+  });
+  for (const sec of planTaskSections) {
+    addPositiveSpecTokensFromLines([sec.heading, ...sec.bodyLines], taskAndPhaseTokens, {
+      doneTarget: doneTokens,
+      pendingTarget: pendingTokens,
+    });
+  }
+
+  // For ultra bundles (`.../index.md`), also scan direct child phase markdown files inside the bundle directory.
+  if (path.basename(planFileAbs) === 'index.md') {
+    const bundleDir = path.dirname(planFileAbs);
+    const canonicalBundleDir = await fs.realpath(bundleDir);
+    const phaseIndexMatch = stripped.match(/^##\s+(?:\d+\.\s*)?Phase Index[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
+    const linkSource = phaseIndexMatch ? phaseIndexMatch[1] : stripped;
+    const linkMatches = [...linkSource.matchAll(/\]\(([^)#]+\.md)(?:#[^)]*)?\)/g)];
+    const seen = new Set<string>();
+    for (const m of linkMatches) {
+      const targetAbs = path.resolve(bundleDir, m[1]);
+      if (path.dirname(targetAbs) !== bundleDir || path.basename(targetAbs) === 'index.md') {
+        continue;
+      }
+      if (!await fs.pathExists(targetAbs)) continue;
+      let canonicalTarget: string;
+      try {
+        canonicalTarget = await fs.realpath(targetAbs);
+      } catch {
+        continue;
+      }
+      if (
+        !isInsideProject(canonicalRoot, canonicalTarget) ||
+        !isInsideProject(canonicalBundleDir, canonicalTarget) ||
+        path.dirname(canonicalTarget) !== canonicalBundleDir ||
+        seen.has(canonicalTarget)
+      ) {
+        continue;
+      }
+      seen.add(canonicalTarget);
+      const phaseText = await readTextFile(canonicalTarget);
+      if (!phaseText) continue;
+      const phaseStripped = stripFencedCodeBlocks(phaseText);
+      const phaseSections = extractSectionsOutsideFences(phaseText);
+      const taskSections = phaseSections.filter(sec => /^##\s+(?:\d+\.\s*)?(?:Tasks?|Задач[аи]?)(?=\s|$|:)/i.test(sec.heading));
+      for (const sec of taskSections) {
+        addPositiveSpecTokensFromLines([sec.heading, ...sec.bodyLines], taskAndPhaseTokens, {
+          doneTarget: doneTokens,
+          pendingTarget: pendingTokens,
+        });
+      }
+      addPositiveSpecTokensFromLines(phaseStripped.split('\n'), taskAndPhaseTokens, {
+        checklistOnly: true,
+        doneTarget: doneTokens,
+        pendingTarget: pendingTokens,
+      });
+    }
+  }
+
+  return { planRel, inScopeTokens, reservedExtTokens, taskAndPhaseTokens, doneTokens, pendingTokens };
 }

@@ -24,7 +24,7 @@ When `spec_files_found = false`:
 Inspect `status` independently on `00-overview.md` and every selected `<NN>-<context>.md` (plus transitive `depends_on` contexts). Completeness (`Open Questions: None`) is distinct from approval — only specs explicitly confirmed by the user/owner carry `status: accepted`:
 - `accepted`: authoritative contract for planning.
 - `draft`: working draft, NOT yet an accepted contract:
-  - Under `workflow.spec_policy: required` (or in `HANDOFF_MODE=1` when `draft` leaves unresolved rules): emit `ERROR [spec-draft]` (with `handoff_outcome: blocked_external` / `blocker: spec-gap` in `HANDOFF_MODE=1`) and STOP, directing the user to review and accept the spec via `/aif-roadmap ultra`.
+  - Under `workflow.spec_policy: required` (or in `HANDOFF_MODE=1` when `draft` leaves unresolved rules): emit `ERROR [spec-gap]` (`spec-draft`; `handoff_outcome: blocked_external` / `blocker: spec-gap` in `HANDOFF_MODE=1`) and STOP, directing the user to review and accept the spec via `/aif-roadmap ultra`.
   - Under `optional` / `recommended` in interactive mode: emit `WARN [spec-draft]` listing the draft file(s) and open questions, and ask the user for explicit confirmation before planning against draft rules (or suggest accepting them first via `/aif-roadmap ultra`).
 - `superseded`: historical only; ignore as an active requirement source and warn if explicitly referenced without its superseding replacement.
 

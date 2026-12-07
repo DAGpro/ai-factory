@@ -19,7 +19,7 @@ Use the resolved config from Step 0:
 - Layer/module boundaries and communication patterns
 - Follow these conventions when implementing — file placement, imports, module boundaries
 
-**Read the resolved domain specification (`paths.specs`, default: `.ai-factory/specs/`)** when `00-overview.md` (marked `<!-- aif:spec-mode:modular -->` or `type: spec`) or files pinned by `## Spec Context` exist:
+**Read the resolved domain specification (`paths.specs`, default: `.ai-factory/specs/`)** when `00-overview.md` satisfies `is_active_spec` (`<!-- aif:spec-mode:modular -->` once outside fenced blocks AND valid `type: spec` frontmatter) or files pinned by `## Spec Context` exist:
 
 - Treat `paths.specs` as **strictly read-only**.
 - Honor `In-Scope` `SPEC-*` behavioral rules, state-machine transitions, NFR bounds (pagination, concurrency, deletion/archiving), reserved `[Backlog + extension point]` contracts, and `Excluded (Out of Scope)` boundaries.

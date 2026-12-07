@@ -1,0 +1,124 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AI Factory Spec CLI JSON Report Contracts",
+  "$defs": {
+    "SpecPolicy": {
+      "enum": ["optional", "recommended", "required"]
+    },
+    "SpecFinding": {
+      "type": "object",
+      "required": ["level", "code", "message"],
+      "properties": {
+        "level": { "enum": ["fail", "warn"] },
+        "file": { "type": "string" },
+        "line": { "type": "integer", "minimum": 1 },
+        "id": { "type": "string" },
+        "code": { "type": "string" },
+        "message": { "type": "string" }
+      }
+    },
+    "SpecCheckReport": {
+      "type": "object",
+      "required": ["status", "specsDir", "contexts", "findings", "plans"],
+      "properties": {
+        "status": { "enum": ["pass", "warn", "fail"] },
+        "specsDir": { "type": "string" },
+        "overviewStatus": { "type": "string" },
+        "overviewVersion": { "type": "string" },
+        "contexts": { "type": "array" },
+        "findings": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/SpecFinding" }
+        },
+        "plans": { "type": "array" }
+      }
+    },
+    "SpecTraceReport": {
+      "type": "object",
+      "required": ["status", "hasGaps", "specsDir", "active", "specPolicy", "capabilities", "orphanAcs", "summary"],
+      "properties": {
+        "status": { "enum": ["pass", "warn", "fail"] },
+        "hasGaps": { "type": "boolean" },
+        "specsDir": { "type": "string" },
+        "active": { "type": "boolean" },
+        "specPolicy": { "$ref": "#/$defs/SpecPolicy" },
+        "capabilities": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["capId", "context", "item", "statusTag", "targetMilestone", "linkedReqs", "linkedAcs", "missingReqs", "missingAcs", "plans", "leakedInPlans", "coverage"],
+            "properties": {
+              "capId": { "type": "string" },
+              "context": { "type": "string" },
+              "item": { "type": "string" },
+              "statusTag": { "enum": ["mvp", "ext", "backlog", "out_of_scope", null] },
+              "targetMilestone": { "type": "string" },
+              "linkedReqs": { "type": "array", "items": { "type": "string" } },
+              "linkedAcs": { "type": "array", "items": { "type": "string" } },
+              "missingReqs": { "type": "array", "items": { "type": "string" } },
+              "missingAcs": { "type": "array", "items": { "type": "string" } },
+              "plans": { "type": "array", "items": { "type": "string" } },
+              "leakedInPlans": { "type": "array", "items": { "type": "string" } },
+              "coverage": { "enum": ["covered", "partial", "unlinked", "reserved", "deferred", "excluded", "leaked", "unknown"] },
+              "implementationState": { "enum": ["done", "in-progress", "planned", "unplanned"] }
+            }
+          }
+        },
+        "orphanAcs": { "type": "array", "items": { "type": "string" } },
+        "summary": {
+          "type": "object",
+          "required": ["total", "mvpCovered", "mvpPartial", "mvpUnlinked", "extCovered", "extReserved", "extUnlinked", "leaked"],
+          "properties": {
+            "total": { "type": "integer", "minimum": 0 },
+            "mvpCovered": { "type": "integer", "minimum": 0 },
+            "mvpPartial": { "type": "integer", "minimum": 0 },
+            "mvpUnlinked": { "type": "integer", "minimum": 0 },
+            "extCovered": { "type": "integer", "minimum": 0 },
+            "extReserved": { "type": "integer", "minimum": 0 },
+            "extUnlinked": { "type": "integer", "minimum": 0 },
+            "leaked": { "type": "integer", "minimum": 0 },
+            "byMilestone": { "type": "array" }
+          }
+        }
+      }
+    },
+    "SpecPinReport": {
+      "type": "object",
+      "required": ["planFile", "dryRun", "updated", "pinned", "skipped", "specContextBlock"],
+      "properties": {
+        "status": { "type": "string" },
+        "planFile": { "type": "string" },
+        "dryRun": { "type": "boolean" },
+        "updated": { "type": "boolean" },
+        "pinned": { "type": "array" },
+        "skipped": { "type": "array" },
+        "specContextBlock": { "type": "string" }
+      }
+    },
+    "SpecPinCheckReport": {
+      "type": "object",
+      "required": ["status", "specsDir", "checkedPlans", "issues"],
+      "properties": {
+        "status": { "enum": ["pass", "fail"] },
+        "specsDir": { "type": "string" },
+        "checkedPlans": { "type": "array", "items": { "type": "string" } },
+        "issues": { "type": "array" }
+      }
+    },
+    "SpecImpactReport": {
+      "type": "object",
+      "required": ["target", "specsDir", "found", "matchedArtifacts", "dependentArtifacts", "affectedCapabilities", "affectedRequirements", "affectedAcs", "affectedPlans"],
+      "properties": {
+        "target": { "type": "string" },
+        "specsDir": { "type": "string" },
+        "found": { "type": "boolean" },
+        "matchedArtifacts": { "type": "array" },
+        "dependentArtifacts": { "type": "array" },
+        "affectedCapabilities": { "type": "array", "items": { "type": "string" } },
+        "affectedRequirements": { "type": "array", "items": { "type": "string" } },
+        "affectedAcs": { "type": "array", "items": { "type": "string" } },
+        "affectedPlans": { "type": "array", "items": { "type": "string" } }
+      }
+    }
+  }
+}
