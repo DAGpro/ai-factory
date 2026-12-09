@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 70-1043.
 export async function runPart1(ctx) {
-  const { Command, ROADMAP_REFS, ROOT_DIR, TEMP_DIR, WORKFLOW_SKILLS, assert, checkSpecs, computeRefSpecHash, computeSpecHash, createSpecCliRunner, execFileSync, exitCodeFromError, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills, isActiveSpecContent, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseSpecFrontmatter, path, read, registerSpecCommands, spawnSync, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
+  const { Command, ROADMAP_REFS, ROOT_DIR, TEMP_DIR, WORKFLOW_SKILLS, assert, checkSpecs, computeRefSpecHash, computeSpecHash, createSpecCliRunner, execFileSync, exitCodeFromError, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills, isActiveSpecContent, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseSpecFrontmatter, path, read, REF_NORMALIZATION_VERSION, registerSpecCommands, spawnSync, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
   if (ctx.Command === undefined) throw new Error('spec split: missing context value Command');
   if (ctx.ROADMAP_REFS === undefined) throw new Error('spec split: missing context value ROADMAP_REFS');
   if (ctx.ROOT_DIR === undefined) throw new Error('spec split: missing context value ROOT_DIR');
@@ -234,6 +234,10 @@ export async function runPart1(ctx) {
 
   const verifySkill = read('skills/aif-verify/SKILL.md');
   assertSkillAuthorizesSpecTooling('aif-verify', verifySkill);
+  assert.ok(
+    verifySkill.includes('Bash(ai-factory spec pin --check *)') && !verifySkill.includes('Bash(ai-factory spec *)'),
+    'aif-verify must authorize read-only spec commands only (pin --check, never pin writes)',
+  );
   const verifyOwnership = read('skills/aif-verify/references/CONTEXT-GATES-AND-OWNERSHIP.md');
   const verifyConsistency = read('skills/aif-verify/references/VERIFY-CONSISTENCY.md');
   assert.ok(!verifyOwnership.includes('| `aif-spec`'), 'aif-verify ownership table must not list removed aif-spec');
@@ -456,6 +460,8 @@ affects: []
     encoding: 'utf8',
   }));
   assert.equal(hashJson.status, 'ok');
+  assert.equal(hashJson.normalization, REF_NORMALIZATION_VERSION,
+    'spec hash --json must expose the normalization contract version shared with spec-hash.mjs');
   assert.equal(hashJson.files.length, 2);
   const overviewFileEntry = hashJson.files.find(f => f.file.endsWith('00-overview.md'));
   const authFileEntry = hashJson.files.find(f => f.file.endsWith('01-auth.md'));

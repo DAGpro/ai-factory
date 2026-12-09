@@ -955,6 +955,10 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
 
   const implementSkill = read('skills/aif-implement/SKILL.md');
   assertSkillAuthorizesSpecTooling('aif-implement', implementSkill);
+  assert.ok(
+    implementSkill.includes('Bash(ai-factory spec pin --check *)') && !implementSkill.includes('Bash(ai-factory spec *)'),
+    'aif-implement must authorize read-only spec commands only (pin --check, never pin writes)',
+  );
 
   if (process.platform === 'win32') {
     const specHashCliLower = path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs').toLowerCase();

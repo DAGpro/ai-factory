@@ -126,9 +126,10 @@
     "SpecHashReport": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "files"],
+      "required": ["status", "normalization", "files"],
       "properties": {
         "status": { "enum": ["ok"] },
+        "normalization": { "type": "string", "minLength": 1 },
         "files": {
           "type": "array",
           "items": { "$ref": "#/$defs/SpecHashEntry" }

@@ -1,4 +1,5 @@
 import { createHash } from 'crypto';
+import { splitFrontmatter } from '../../utils/frontmatter.js';
 import { logDebug } from './log.js';
 import {
   compareCodePoints,
@@ -13,6 +14,10 @@ import {
 } from './markdown.js';
 
 // Keep these alias lists identical to skills/aif-roadmap/references/spec-hash.mjs (asserted by scripts/spec-tests).
+// Version of the normalized-hash contract. Bump when normalization rules change: existing pins
+// then legitimately report spec-drift, and the version recorded next to them explains why.
+// Mirrored as NORMALIZATION_VERSION in spec-hash.mjs.
+export const SPEC_HASH_NORMALIZATION_VERSION = 'v1';
 const CHANGELOG_HEADING_ALIASES = [
   'spec changelog',
   'changelog',
@@ -292,21 +297,7 @@ export function toStringArray(value: unknown): string[] {
 }
 
 export function extractFrontmatterSplit(normalizedLf: string): { rawYaml: string; body: string } | null {
-  if (!normalizedLf.startsWith('---\n')) {
-    return null;
-  }
-  // The closing delimiter is a whole line `---` (YAML document end marker), not the first
-  // `\n---\n` substring: a block scalar may legitimately contain an indented `---` line.
-  const lines = normalizedLf.split('\n');
-  for (let i = 1; i < lines.length; i += 1) {
-    if (/^---\s*$/.test(lines[i])) {
-      return {
-        rawYaml: lines.slice(1, i).join('\n'),
-        body: lines.slice(i + 1).join('\n'),
-      };
-    }
-  }
-  return null;
+  return splitFrontmatter(normalizedLf);
 }
 
 /**

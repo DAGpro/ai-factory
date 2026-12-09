@@ -118,7 +118,7 @@ export function writeConfig(projectDir, content) {
  */
 export function assertSkillAuthorizesSpecTooling(skillName, source) {
   assert.ok(
-    source.includes('Bash(ai-factory spec *)') && source.includes('Bash(node *spec-hash.mjs*)'),
+    /Bash\(ai-factory spec [^)]*\)/.test(source) && source.includes('Bash(node *spec-hash.mjs*)'),
     `${skillName} must authorize ai-factory spec and spec-hash.mjs`,
   );
 }

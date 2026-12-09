@@ -5,7 +5,7 @@ description: >-
   tests pass, and quality standards met. Use after "/aif-implement", or when
   user says "verify", "check work", "did we miss anything".
 argument-hint: "[--strict]"
-allowed-tools: Read Edit Glob Grep Bash(git *) Bash(npm *) Bash(npx *) Bash(yarn *) Bash(pnpm *) Bash(bun *) Bash(go *) Bash(python *) Bash(php *) Bash(composer *) Bash(cargo *) Bash(make *) Bash(task *) Bash(just *) Bash(mage *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory spec *) Bash(node *spec-hash.mjs*) TaskList TaskGet AskUserQuestion Questions
+allowed-tools: Read Edit Glob Grep Bash(git *) Bash(npm *) Bash(npx *) Bash(yarn *) Bash(pnpm *) Bash(bun *) Bash(go *) Bash(python *) Bash(php *) Bash(composer *) Bash(cargo *) Bash(make *) Bash(task *) Bash(just *) Bash(mage *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory spec check *) Bash(ai-factory spec pin --check *) Bash(ai-factory spec hash *) Bash(ai-factory spec trace *) Bash(ai-factory spec status *) Bash(ai-factory spec impact *) Bash(node *spec-hash.mjs*) TaskList TaskGet AskUserQuestion Questions
 disable-model-invocation: false
 metadata:
   author: AI Factory

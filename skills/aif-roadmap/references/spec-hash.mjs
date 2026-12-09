@@ -590,6 +590,8 @@ function stripHtmlCommentsOutsideInlineCode(text) {
   return out;
 }
 
+export const NORMALIZATION_VERSION = 'v1';
+
 export function normalizeSpecForHash(content) {
   const normalizedLf = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const split = extractFrontmatterSplit(normalizedLf);
@@ -651,7 +653,7 @@ if (isMain) {
   }
 
   if (jsonMode) {
-    console.log(JSON.stringify({ status: 'ok', files: results }, null, 2));
+    console.log(JSON.stringify({ status: 'ok', normalization: NORMALIZATION_VERSION, files: results }, null, 2));
   } else {
     for (const r of results) {
       console.log(`${r.sha256}  ${r.file}`);

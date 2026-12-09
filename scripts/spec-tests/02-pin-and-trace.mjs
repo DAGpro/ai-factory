@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 1044-2005.
 export async function runPart2(ctx) {
-  const { TEMP_DIR, assert, checkSpecs, cliPath, execFileSync, exitCodeFromError, fs, path, pinPlanSpecContext, tracePinDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
+  const { TEMP_DIR, assert, checkSpecs, cliPath, execFileSync, exitCodeFromError, fs, path, pinPlanSpecContext, REF_NORMALIZATION_VERSION, tracePinDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
   if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
   if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
   if (ctx.checkSpecs === undefined) throw new Error('spec split: missing context value checkSpecs');
@@ -420,6 +420,8 @@ depends_on: [spec-overview]
     `--context auth must scope Extension Points Reserved to AUTH only, got:\n${scopedPin.specContextBlock}`);
   assert.ok(scopedPin.specContextBlock.includes('Deferred (Backlog): SPEC-BILLING-CAP-003\n'),
     '--context auth must keep overview Deferred (Backlog) guardrails');
+  assert.ok(scopedPin.specContextBlock.includes(`Norm: ${REF_NORMALIZATION_VERSION}`),
+    `Pinned spec lines must record the normalization contract version, got:\n${scopedPin.specContextBlock}`);
 
   const scopedTrace = await traceSpecs(scopedDir);
   assert.equal(scopedTrace.summary.leaked, 0,

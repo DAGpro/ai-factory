@@ -8,6 +8,7 @@ import type {
   SpecContextSummary,
   SpecFinding,
   SpecFrontmatter,
+  SpecPaths,
   SpecPlanDriftEntry,
   SpecStatusReport,
 } from './types.js';
@@ -77,6 +78,32 @@ const VALID_VERIFICATION_METHODS = new Set([
 ]);
 
 const PLACEHOLDER_EXTENSION_CONTRACT_RE = /^(?:\[.*\]|[—–-]+|tbd|todo|n\/?a|none|null|unknown|\.{2,}|…|\?+)$/i;
+
+/** Per-spec-file state assembled while walking discovered specs. */
+interface SpecCheckFileState {
+  sha256: string;
+  status?: string;
+  id?: string;
+  version?: string;
+  content: string;
+}
+
+/** Parsed acceptance-criteria row used by scope/coverage checks. */
+interface AcRow {
+  file: string;
+  acId: string;
+  linkedReqIds: string[];
+  category: string;
+}
+
+/** Capability definition mirrored from the 00-overview.md Master Scope Register. */
+interface OverviewCapEntry {
+  statusTag: ScopeRow['statusTag'];
+  contextName: string;
+  linkedReqs: string;
+  extensionContract: string;
+  file: string;
+}
 
 function normalizeExtensionContract(value: string): string {
   return value.replace(/`/g, '').trim();
@@ -328,7 +355,7 @@ async function checkSpecsWithContext(
   }
 
   const allSpecPaths = [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths];
-  const fileHashes = new Map<string, { sha256: string; status?: string; id?: string; version?: string; content: string }>();
+  const fileHashes = new Map<string, SpecCheckFileState>();
   // Contexts Map links resolve to canonical paths while `fileHashes` is keyed by discovered
   // (possibly symlinked) paths; keep a canonical -> discovered key map so status checks still run.
   const fileHashRelByCanonical = new Map<string, string>();
@@ -336,12 +363,9 @@ async function checkSpecsWithContext(
   const idOwners = new Map<string, string[]>();
   const specIdOwners = new Map<string, string[]>();
   const frontmatterGraph = new Map<string, SpecFrontmatter>();
-  const overviewCaps = new Map<
-    string,
-    { statusTag: ScopeRow['statusTag']; contextName: string; linkedReqs: string; extensionContract: string; file: string }
-  >();
+  const overviewCaps = new Map<string, OverviewCapEntry>();
   const referencedExtIds = new Set<string>();
-  const allAcRows: Array<{ file: string; acId: string; linkedReqIds: string[]; category: string }> = [];
+  const allAcRows: AcRow[] = [];
 
   let overviewStatus: string | undefined;
   let overviewVersion: string | undefined;
@@ -1082,137 +1106,244 @@ async function checkSpecsWithContext(
       }
     }
     if (roadmapText) {
-      type MilestoneEntry = { name: string; order: number; done: boolean; line: number };
-      const roadmapLines = roadmapText.split(/\r?\n/);
-      const milestoneEntries: MilestoneEntry[] = [];
-      let inMilestonesSection = false;
-      for (let i = 0; i < roadmapLines.length; i += 1) {
-        const trimmed = roadmapLines[i].trim();
-        if (/^##\s+Milestones\b/i.test(trimmed)) {
-          inMilestonesSection = true;
-          continue;
-        }
-        if (/^##\s+/.test(trimmed)) {
-          inMilestonesSection = false;
-          continue;
-        }
-        if (!inMilestonesSection) continue;
-        const match = roadmapLines[i].match(/^\s*-\s*\[([ xX])\]\s*\*\*(.+?)\*\*\s*(?:[-–—:]\s*)?(.*)$/);
-        if (!match) continue;
-        milestoneEntries.push({
-          name: match[2].trim(),
-          order: milestoneEntries.length,
-          done: match[1].toLowerCase() === 'x',
-          line: i + 1,
-        });
-      }
-
-      if (milestoneEntries.length > 0) {
-        const roadmapRel = normalizeRelPath(canonicalRoot, paths.roadmapPath);
-        const findMilestone = (text: string): MilestoneEntry | undefined => {
-          // Exact match only: a prefix match would resolve `depends on Auth Service` to a
-          // shorter `Auth` milestone and hide a genuinely unknown dependency.
-          const normalized = text.trim().replace(/[;.,:]+$/, '').toLowerCase();
-          return milestoneEntries.find(entry => entry.name.toLowerCase() === normalized);
-        };
-
-        // An explicit `depends on <Milestone>` note must not point at a later active milestone.
-        for (const entry of milestoneEntries) {
-          if (entry.done) continue;
-          const depMatch = roadmapLines[entry.line - 1].match(/\bdepends on\s+(.+)$/i);
-          if (!depMatch) continue;
-          const dependency = findMilestone(depMatch[1]);
-          if (!dependency) {
-            findings.push({
-              level: 'warn',
-              file: roadmapRel,
-              line: entry.line,
-              code: 'spec-roadmap-mismatch',
-              message: `Milestone "${entry.name}" depends on an unknown milestone "${depMatch[1].trim().replace(/[;.]+$/, '')}".`,
-            });
-            continue;
-          }
-          if (!dependency.done && dependency.order > entry.order) {
-            findings.push({
-              level: 'warn',
-              file: roadmapRel,
-              line: entry.line,
-              code: 'spec-milestone-dependency-order',
-              message: `Milestone "${entry.name}" depends on "${dependency.name}", but "${dependency.name}" is listed later in ROADMAP.md. Reorder them, or confirm the dependency is intentionally delivered in parallel.`,
-            });
-          }
-        }
-
-        // When milestones carry `(Specs: ...)`, a capability must sit under the milestone its Target Milestone names,
-        // and an unpromoted [Backlog]/[Out of Scope] capability must not enter an active milestone.
-        const scopeRowByCap = new Map<string, ScopeRow>();
-        for (const row of overviewScopeRows) {
-          if (row.capId) scopeRowByCap.set(row.capId, row);
-        }
-        const milestoneForCap = new Map<string, string>();
-        for (const entry of milestoneEntries) {
-          const specsMatch = roadmapLines[entry.line - 1].match(/\(Specs:([^)]*)\)/i);
-          if (!specsMatch) continue;
-          for (const token of extractSpecTokens(specsMatch[1])) {
-            const previousMilestone = milestoneForCap.get(token);
-            if (previousMilestone && previousMilestone !== entry.name) {
-              findings.push({
-                level: 'warn',
-                file: roadmapRel,
-                line: entry.line,
-                id: token,
-                code: 'spec-roadmap-mismatch',
-                message: `Capability "${token}" is listed under multiple milestones ("${previousMilestone}" and "${entry.name}"). Keep a single owning milestone.`,
-              });
-            }
-            milestoneForCap.set(token, entry.name);
-
-            const scopeRow = scopeRowByCap.get(token);
-            if (
-              !entry.done &&
-              scopeRow &&
-              (scopeRow.statusTag === 'backlog' || scopeRow.statusTag === 'out_of_scope')
-            ) {
-              const tag = scopeRow.statusTag === 'backlog' ? '[Backlog]' : '[Out of Scope]';
-              findings.push({
-                level: 'warn',
-                file: roadmapRel,
-                line: entry.line,
-                id: token,
-                code: 'spec-roadmap-mismatch',
-                message: `Capability "${token}" is ${tag} in the Master Scope Register but is listed under active milestone "${entry.name}". Move it to a Backlog/Deferred milestone or promote it in the specification first.`,
-              });
-            }
-          }
-        }
-        if (milestoneForCap.size > 0) {
-          for (const row of overviewScopeRows) {
-            if (!row.capId) continue;
-            const listedMilestone = milestoneForCap.get(row.capId);
-            const targetMilestone = row.targetMilestone.replace(/`/g, '').trim();
-            if (!listedMilestone || !targetMilestone || /^(TBD|Backlog|Excluded|\[.*\])$/i.test(targetMilestone)) continue;
-            if (listedMilestone.toLowerCase() !== targetMilestone.toLowerCase()) {
-              findings.push({
-                level: 'warn',
-                file: roadmapRel,
-                ...optionalLineProp(findLineNumber(roadmapText, row.capId)),
-                id: row.capId,
-                code: 'spec-roadmap-mismatch',
-                message: `Capability "${row.capId}" is listed under milestone "${listedMilestone}" in ROADMAP.md but its Target Milestone is "${targetMilestone}".`,
-              });
-            }
-          }
-        }
-      } else {
-        logDebug('No milestone entries found for dependency-order check', { roadmap: paths.roadmapPath });
-      }
+      checkRoadmapAlignment(canonicalRoot, paths.roadmapPath, roadmapText, overviewScopeRows, findings);
     }
   }
 
   // Validate context Layer 3 CAP references against 00-overview.md Master Scope Register.
+  const contextCapOwners = checkContextLayerExtensions({
+    canonicalRoot,
+    contextPaths: discovered.contextPaths,
+    fileHashes,
+    parsedSectionsByRel,
+    overviewCaps,
+    referencedExtIds,
+    findings,
+  });
+  for (const [capId, owners] of contextCapOwners) {
+    if (owners.length > 1) {
+      findings.push({
+        level: 'fail',
+        file: owners[0],
+        ...optionalLineProp(findLineNumber(fileHashes.get(owners[0])?.content ?? '', capId)),
+        id: capId,
+        code: 'spec-duplicate-cap-owner',
+        message: `Capability "${capId}" is claimed in Layer 3 of multiple active contexts: ${owners.join(', ')}.`,
+      });
+    }
+  }
+
+  checkAcceptanceCriteriaCoverage({
+    overviewScopeRows,
+    allAcRows,
+    specIdOwners,
+    fileHashes,
+    referencedExtIds,
+    activeDeclaredIds,
+    historicalDeclaredIds,
+    findings,
+  });
+  // Check active plans for missing Spec Context (under required), missing refs, unpinned/invalid metadata, drift, superseded, and draft status.
+  const plans = await checkPlanSpecIntegrity({
+    canonicalRoot,
+    paths,
+    specsDirRel,
+    requiredPolicy,
+    findings,
+    fileHashes,
+    overviewStatus,
+    overviewPath: discovered.overviewPath,
+    overviewScopeRows,
+    allAcRows,
+    declaredIds,
+  });
+  findings.sort(
+    (a, b) =>
+      compareCodePoints(a.file ?? '', b.file ?? '') ||
+      (a.line ?? 0) - (b.line ?? 0) ||
+      compareCodePoints(a.code, b.code) ||
+      compareCodePoints(a.message, b.message),
+  );
+
+  const hasFail = findings.some(f => f.level === 'fail');
+  const hasWarn = findings.some(f => f.level === 'warn');
+
+  return {
+    status: hasFail ? 'fail' : hasWarn ? 'warn' : 'pass',
+    specsDir: specsDirRel,
+    overviewStatus,
+    overviewVersion,
+    contexts,
+    findings,
+    plans,
+  };
+}
+
+/**
+ * Validate ROADMAP.md milestone ordering and capability placement against the
+ * 00-overview.md Master Scope Register. Findings are appended to `findings`.
+ */
+function checkRoadmapAlignment(
+  canonicalRoot: string,
+  roadmapPath: string,
+  roadmapText: string,
+  overviewScopeRows: ScopeRow[],
+  findings: SpecFinding[],
+): void {
+  type MilestoneEntry = { name: string; order: number; done: boolean; line: number };
+  const roadmapLines = roadmapText.split(/\r?\n/);
+  const milestoneEntries: MilestoneEntry[] = [];
+  let inMilestonesSection = false;
+  for (let i = 0; i < roadmapLines.length; i += 1) {
+    const trimmed = roadmapLines[i].trim();
+    if (/^##\s+Milestones\b/i.test(trimmed)) {
+      inMilestonesSection = true;
+      continue;
+    }
+    if (/^##\s+/.test(trimmed)) {
+      inMilestonesSection = false;
+      continue;
+    }
+    if (!inMilestonesSection) continue;
+    const match = roadmapLines[i].match(/^\s*-\s*\[([ xX])\]\s*\*\*(.+?)\*\*\s*(?:[-–—:]\s*)?(.*)$/);
+    if (!match) continue;
+    milestoneEntries.push({
+      name: match[2].trim(),
+      order: milestoneEntries.length,
+      done: match[1].toLowerCase() === 'x',
+      line: i + 1,
+    });
+  }
+
+  if (milestoneEntries.length === 0) {
+    logDebug('No milestone entries found for dependency-order check', { roadmap: roadmapPath });
+    return;
+  }
+
+  const roadmapRel = normalizeRelPath(canonicalRoot, roadmapPath);
+  const findMilestone = (text: string): MilestoneEntry | undefined => {
+    // Exact match only: a prefix match would resolve `depends on Auth Service` to a
+    // shorter `Auth` milestone and hide a genuinely unknown dependency.
+    const normalized = text.trim().replace(/[;.,:]+$/, '').toLowerCase();
+    return milestoneEntries.find(entry => entry.name.toLowerCase() === normalized);
+  };
+
+  // An explicit `depends on <Milestone>` note must not point at a later active milestone.
+  for (const entry of milestoneEntries) {
+    if (entry.done) continue;
+    const depMatch = roadmapLines[entry.line - 1].match(/\bdepends on\s+(.+)$/i);
+    if (!depMatch) continue;
+    const dependency = findMilestone(depMatch[1]);
+    if (!dependency) {
+      findings.push({
+        level: 'warn',
+        file: roadmapRel,
+        line: entry.line,
+        code: 'spec-roadmap-mismatch',
+        message: `Milestone "${entry.name}" depends on an unknown milestone "${depMatch[1].trim().replace(/[;.]+$/, '')}".`,
+      });
+      continue;
+    }
+    if (!dependency.done && dependency.order > entry.order) {
+      findings.push({
+        level: 'warn',
+        file: roadmapRel,
+        line: entry.line,
+        code: 'spec-milestone-dependency-order',
+        message: `Milestone "${entry.name}" depends on "${dependency.name}", but "${dependency.name}" is listed later in ROADMAP.md. Reorder them, or confirm the dependency is intentionally delivered in parallel.`,
+      });
+    }
+  }
+
+  // When milestones carry `(Specs: ...)`, a capability must sit under the milestone its Target Milestone names,
+  // and an unpromoted [Backlog]/[Out of Scope] capability must not enter an active milestone.
+  const scopeRowByCap = new Map<string, ScopeRow>();
+  for (const row of overviewScopeRows) {
+    if (row.capId) scopeRowByCap.set(row.capId, row);
+  }
+  const milestoneForCap = new Map<string, string>();
+  for (const entry of milestoneEntries) {
+    const specsMatch = roadmapLines[entry.line - 1].match(/\(Specs:([^)]*)\)/i);
+    if (!specsMatch) continue;
+    for (const token of extractSpecTokens(specsMatch[1])) {
+      const previousMilestone = milestoneForCap.get(token);
+      if (previousMilestone && previousMilestone !== entry.name) {
+        findings.push({
+          level: 'warn',
+          file: roadmapRel,
+          line: entry.line,
+          id: token,
+          code: 'spec-roadmap-mismatch',
+          message: `Capability "${token}" is listed under multiple milestones ("${previousMilestone}" and "${entry.name}"). Keep a single owning milestone.`,
+        });
+      }
+      milestoneForCap.set(token, entry.name);
+
+      const scopeRow = scopeRowByCap.get(token);
+      if (
+        !entry.done &&
+        scopeRow &&
+        (scopeRow.statusTag === 'backlog' || scopeRow.statusTag === 'out_of_scope')
+      ) {
+        const tag = scopeRow.statusTag === 'backlog' ? '[Backlog]' : '[Out of Scope]';
+        findings.push({
+          level: 'warn',
+          file: roadmapRel,
+          line: entry.line,
+          id: token,
+          code: 'spec-roadmap-mismatch',
+          message: `Capability "${token}" is ${tag} in the Master Scope Register but is listed under active milestone "${entry.name}". Move it to a Backlog/Deferred milestone or promote it in the specification first.`,
+        });
+      }
+    }
+  }
+  if (milestoneForCap.size > 0) {
+    for (const row of overviewScopeRows) {
+      if (!row.capId) continue;
+      const listedMilestone = milestoneForCap.get(row.capId);
+      const targetMilestone = row.targetMilestone.replace(/`/g, '').trim();
+      if (!listedMilestone || !targetMilestone || /^(TBD|Backlog|Excluded|\[.*\])$/i.test(targetMilestone)) continue;
+      if (listedMilestone.toLowerCase() !== targetMilestone.toLowerCase()) {
+        findings.push({
+          level: 'warn',
+          file: roadmapRel,
+          ...optionalLineProp(findLineNumber(roadmapText, row.capId)),
+          id: row.capId,
+          code: 'spec-roadmap-mismatch',
+          message: `Capability "${row.capId}" is listed under milestone "${listedMilestone}" in ROADMAP.md but its Target Milestone is "${targetMilestone}".`,
+        });
+      }
+    }
+  }
+}
+
+interface ContextLayerExtensionsContext {
+  canonicalRoot: string;
+  contextPaths: string[];
+  fileHashes: Map<string, SpecCheckFileState>;
+  parsedSectionsByRel: Map<string, MarkdownSection[]>;
+  overviewCaps: Map<string, OverviewCapEntry>;
+  referencedExtIds: Set<string>;
+  findings: SpecFinding[];
+}
+
+/**
+ * Validate context Layer 3 CAP references against the 00-overview.md Master Scope Register.
+ * Returns capability ownership across active context files.
+ */
+function checkContextLayerExtensions(context: ContextLayerExtensionsContext): Map<string, string[]> {
+  const {
+    canonicalRoot,
+    contextPaths,
+    fileHashes,
+    parsedSectionsByRel,
+    overviewCaps,
+    referencedExtIds,
+    findings,
+  } = context;
   const contextCapOwners = new Map<string, string[]>();
   const contextCapRowSeen = new Map<string, number>();
-  for (const absPath of discovered.contextPaths) {
+  for (const absPath of contextPaths) {
     const rel = normalizeRelPath(canonicalRoot, absPath);
     const meta = fileHashes.get(rel);
     if (!meta || meta.status?.toLowerCase() === 'superseded') continue;
@@ -1326,18 +1457,35 @@ async function checkSpecsWithContext(
       }
     }
   }
-  for (const [capId, owners] of contextCapOwners) {
-    if (owners.length > 1) {
-      findings.push({
-        level: 'fail',
-        file: owners[0],
-        ...optionalLineProp(findLineNumber(fileHashes.get(owners[0])?.content ?? '', capId)),
-        id: capId,
-        code: 'spec-duplicate-cap-owner',
-        message: `Capability "${capId}" is claimed in Layer 3 of multiple active contexts: ${owners.join(', ')}.`,
-      });
-    }
-  }
+  return contextCapOwners;
+}
+
+interface AcceptanceCriteriaCoverageContext {
+  overviewScopeRows: ScopeRow[];
+  allAcRows: AcRow[];
+  specIdOwners: Map<string, string[]>;
+  fileHashes: Map<string, SpecCheckFileState>;
+  referencedExtIds: Set<string>;
+  activeDeclaredIds: Set<string>;
+  historicalDeclaredIds: Set<string>;
+  findings: SpecFinding[];
+}
+
+/**
+ * Require an AC per active requirement, a capability per extension contract, and
+ * resolvable requirement links on every AC.
+ */
+function checkAcceptanceCriteriaCoverage(context: AcceptanceCriteriaCoverageContext): void {
+  const {
+    overviewScopeRows,
+    allAcRows,
+    specIdOwners,
+    fileHashes,
+    referencedExtIds,
+    activeDeclaredIds,
+    historicalDeclaredIds,
+    findings,
+  } = context;
 
   // Every active requirement should be covered by at least one acceptance criterion.
   const scopeBuckets = collectScopeTokenBuckets(overviewScopeRows, allAcRows);
@@ -1408,8 +1556,42 @@ async function checkSpecsWithContext(
       });
     }
   }
+}
 
-  // Check active plans for missing Spec Context (under required), missing refs, unpinned/invalid metadata, drift, superseded, and draft status.
+interface PlanSpecIntegrityContext {
+  canonicalRoot: string;
+  paths: SpecPaths;
+  specsDirRel: string;
+  requiredPolicy: boolean;
+  findings: SpecFinding[];
+  fileHashes: Map<string, SpecCheckFileState>;
+  overviewStatus?: string;
+  overviewPath?: string;
+  overviewScopeRows: ScopeRow[];
+  allAcRows: AcRow[];
+  declaredIds: Set<string>;
+}
+
+/**
+ * Check active plans for missing Spec Context (under required), missing refs,
+ * unpinned/invalid metadata, drift, superseded and draft status.
+ */
+async function checkPlanSpecIntegrity(
+  context: PlanSpecIntegrityContext,
+): Promise<SpecPlanDriftEntry[]> {
+  const {
+    canonicalRoot,
+    paths,
+    specsDirRel,
+    requiredPolicy,
+    findings,
+    fileHashes,
+    overviewStatus,
+    overviewPath,
+    overviewScopeRows,
+    allAcRows,
+    declaredIds,
+  } = context;
   const plans: SpecPlanDriftEntry[] = [];
   const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
   const policyGateLevel: 'fail' | 'warn' = requiredPolicy ? 'fail' : 'warn';
@@ -1417,7 +1599,7 @@ async function checkSpecsWithContext(
     v => v.status?.toLowerCase() !== 'superseded',
   );
   const overviewIsSuperseded = overviewStatus?.toLowerCase() === 'superseded';
-  const hasActiveSpecSuite = Boolean(discovered.overviewPath) && !overviewIsSuperseded && hasActiveNonSupersededSpecs;
+  const hasActiveSpecSuite = Boolean(overviewPath) && !overviewIsSuperseded && hasActiveNonSupersededSpecs;
   if (overviewIsSuperseded) {
     const activeContextCount = [...fileHashes.entries()].filter(
       ([rel, v]) =>
@@ -1648,27 +1830,7 @@ async function checkSpecsWithContext(
       });
     }
   }
-
-  findings.sort(
-    (a, b) =>
-      compareCodePoints(a.file ?? '', b.file ?? '') ||
-      (a.line ?? 0) - (b.line ?? 0) ||
-      compareCodePoints(a.code, b.code) ||
-      compareCodePoints(a.message, b.message),
-  );
-
-  const hasFail = findings.some(f => f.level === 'fail');
-  const hasWarn = findings.some(f => f.level === 'warn');
-
-  return {
-    status: hasFail ? 'fail' : hasWarn ? 'warn' : 'pass',
-    specsDir: specsDirRel,
-    overviewStatus,
-    overviewVersion,
-    contexts,
-    findings,
-    plans,
-  };
+  return plans;
 }
 
 async function loadSpecCheckContext(

@@ -47,6 +47,7 @@ import {
   tryResolveExternalSpec,
   VALID_SPEC_STATUSES,
 } from './shared.js';
+import { SPEC_HASH_NORMALIZATION_VERSION } from './hashing.js';
 
 function isPlaceholderScopeValue(line: string | undefined): boolean {
   if (!line) return true;
@@ -105,7 +106,7 @@ function buildPlanSpecContextBlock(
 
   const sanitizeInline = (value: string): string => value.replace(/[\r\n]+/g, ' ').trim();
   const specsList = pinned
-    .map(p => `- \`${p.file.replace(/`/g, '')}\` (Version: ${sanitizeInline(p.version)}, Status: ${sanitizeInline(p.status)}, SHA256: ${p.sha256})`)
+    .map(p => `- \`${p.file.replace(/`/g, '')}\` (Version: ${sanitizeInline(p.version)}, Status: ${sanitizeInline(p.status)}, SHA256: ${p.sha256}, Norm: ${SPEC_HASH_NORMALIZATION_VERSION})`)
     .join('\n');
 
   const existingInScope = existingLines.get('in-scope requirements');
@@ -193,6 +194,8 @@ export async function pinPlanSpecContext(
   if (planContent === null) {
     throw new Error(`Unable to read plan file: ${planTarget}`);
   }
+  // Snapshot taken with the read; re-checked right before rename to narrow the write race.
+  const planStatAtRead = await fs.stat(planAbs);
 
   const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
   if (discovered.escapedFiles.length > 0) {
@@ -681,8 +684,17 @@ export async function pinPlanSpecContext(
       // rename() replaces the inode, so carry the original permission bits over explicitly.
       if (existingMode !== undefined) await fs.chmod(tempPath, existingMode);
       // Optimistic concurrency: never overwrite a plan another process changed after we read it.
+      // Comparing the stat snapshot as well as the content closes most of the read-to-rename window
+      // (rename itself is still atomic, but there is no portable compare-and-swap).
       const currentContent = await readTextFile(planAbs);
-      if (currentContent !== planContent) {
+      const currentStat = await fs.stat(planAbs).catch(() => undefined);
+      if (
+        currentContent !== planContent ||
+        !currentStat ||
+        currentStat.mtimeMs !== planStatAtRead.mtimeMs ||
+        currentStat.size !== planStatAtRead.size ||
+        currentStat.ino !== planStatAtRead.ino
+      ) {
         throw new Error(
           `Plan file "${normalizeRelPath(canonicalRoot, planAbs)}" changed while it was being pinned; re-run the command.`,
         );

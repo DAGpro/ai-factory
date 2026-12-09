@@ -1,8 +1,8 @@
 import path from 'path';
 import fs from 'fs-extra';
 import chalk from 'chalk';
-import { parse as parseYaml } from 'yaml';
 import { readTextFile } from '../../utils/fs.js';
+import { parseFrontmatterObject } from '../../utils/frontmatter.js';
 import {
   compareCodePoints,
   detectDependencyCycles,
@@ -93,20 +93,8 @@ function toFieldValues(value: unknown): string[] {
 }
 
 function parseFrontmatter(content: string): Record<string, string[]> | null {
-  const normalized = content.replace(/^\uFEFF/, '');
-  const match = normalized.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
-  if (!match) {
-    return null;
-  }
-
-  let parsed: unknown;
-  try {
-    // `failsafe` keeps scalars like `on`/`1.0` as written instead of coercing them to booleans/numbers.
-    parsed = parseYaml(match[1], { schema: 'failsafe' });
-  } catch {
-    return null;
-  }
-  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+  const parsed = parseFrontmatterObject(content);
+  if (!parsed) {
     return null;
   }
 
