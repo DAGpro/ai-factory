@@ -680,6 +680,13 @@ export async function pinPlanSpecContext(
       await fs.writeFile(tempPath, nextContent, 'utf8');
       // rename() replaces the inode, so carry the original permission bits over explicitly.
       if (existingMode !== undefined) await fs.chmod(tempPath, existingMode);
+      // Optimistic concurrency: never overwrite a plan another process changed after we read it.
+      const currentContent = await readTextFile(planAbs);
+      if (currentContent !== planContent) {
+        throw new Error(
+          `Plan file "${normalizeRelPath(canonicalRoot, planAbs)}" changed while it was being pinned; re-run the command.`,
+        );
+      }
       await fs.rename(tempPath, planAbs);
     } catch (err) {
       await fs.remove(tempPath).catch(() => {});
