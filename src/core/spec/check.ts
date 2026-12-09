@@ -1110,10 +1110,10 @@ async function checkSpecsWithContext(
       if (milestoneEntries.length > 0) {
         const roadmapRel = normalizeRelPath(canonicalRoot, paths.roadmapPath);
         const findMilestone = (text: string): MilestoneEntry | undefined => {
-          const lower = text.trim().toLowerCase();
-          return [...milestoneEntries]
-            .sort((a, b) => b.name.length - a.name.length)
-            .find(entry => lower.startsWith(entry.name.toLowerCase()));
+          // Exact match only: a prefix match would resolve `depends on Auth Service` to a
+          // shorter `Auth` milestone and hide a genuinely unknown dependency.
+          const normalized = text.trim().replace(/[;.,:]+$/, '').toLowerCase();
+          return milestoneEntries.find(entry => entry.name.toLowerCase() === normalized);
         };
 
         // An explicit `depends on <Milestone>` note must not point at a later active milestone.
@@ -1143,13 +1143,46 @@ async function checkSpecsWithContext(
           }
         }
 
-        // When milestones carry `(Specs: ...)`, a capability must sit under the milestone its Target Milestone names.
+        // When milestones carry `(Specs: ...)`, a capability must sit under the milestone its Target Milestone names,
+        // and an unpromoted [Backlog]/[Out of Scope] capability must not enter an active milestone.
+        const scopeRowByCap = new Map<string, ScopeRow>();
+        for (const row of overviewScopeRows) {
+          if (row.capId) scopeRowByCap.set(row.capId, row);
+        }
         const milestoneForCap = new Map<string, string>();
         for (const entry of milestoneEntries) {
           const specsMatch = roadmapLines[entry.line - 1].match(/\(Specs:([^)]*)\)/i);
           if (!specsMatch) continue;
           for (const token of extractSpecTokens(specsMatch[1])) {
+            const previousMilestone = milestoneForCap.get(token);
+            if (previousMilestone && previousMilestone !== entry.name) {
+              findings.push({
+                level: 'warn',
+                file: roadmapRel,
+                line: entry.line,
+                id: token,
+                code: 'spec-roadmap-mismatch',
+                message: `Capability "${token}" is listed under multiple milestones ("${previousMilestone}" and "${entry.name}"). Keep a single owning milestone.`,
+              });
+            }
             milestoneForCap.set(token, entry.name);
+
+            const scopeRow = scopeRowByCap.get(token);
+            if (
+              !entry.done &&
+              scopeRow &&
+              (scopeRow.statusTag === 'backlog' || scopeRow.statusTag === 'out_of_scope')
+            ) {
+              const tag = scopeRow.statusTag === 'backlog' ? '[Backlog]' : '[Out of Scope]';
+              findings.push({
+                level: 'warn',
+                file: roadmapRel,
+                line: entry.line,
+                id: token,
+                code: 'spec-roadmap-mismatch',
+                message: `Capability "${token}" is ${tag} in the Master Scope Register but is listed under active milestone "${entry.name}". Move it to a Backlog/Deferred milestone or promote it in the specification first.`,
+              });
+            }
           }
         }
         if (milestoneForCap.size > 0) {

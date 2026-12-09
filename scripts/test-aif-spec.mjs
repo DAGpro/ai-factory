@@ -46,7 +46,7 @@ const {
   SPEC_TRACE_WARNING_CODES,
   traceSpecs,
 } = await import('../dist/core/spec.js');
-const { findLineNumber, extractSectionsOutsideFences, findSection, parseAcceptanceCriteriaRows, countOpenQuestions } = await import('../dist/core/spec/shared.js');
+const { findLineNumber, extractSectionsOutsideFences, findSection, parseAcceptanceCriteriaRows, countOpenQuestions, readPlanAndPhaseTokens } = await import('../dist/core/spec/shared.js');
 import { computeSpecHash as computeRefSpecHash, normalizeSpecForHash as normalizeRefSpecForHash } from '../skills/aif-roadmap/references/spec-hash.mjs';
 
 const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-spec-test-'));
@@ -73,7 +73,7 @@ function read(relPath) {
 }
 
 try {
-  const ctx = { Command, DIST_SPEC_PATH, ROADMAP_REFS, ROOT_DIR, SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, WORKFLOW_SKILLS, analyzeSpecImpact, assert, assertMatchesSchema, assertSkillAuthorizesSpecTooling, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, countOpenQuestions, createSpecCliRunner, ensurePlansDir, ensureSpecProject, ensureSpecsDir, execFileSync, exitCodeFromError, extractSectionsOutsideFences, fileURLToPath, findLineNumber, findSection, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, getSpecStatus, installSkills, isActiveSpecContent, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseAcceptanceCriteriaRows, parseSpecFrontmatter, path, pinPlanSpecContext, read, registerSpecCommands, resolveSpecInputPath, resolveSpecProjectRoot, spawnSync, traceSpecs, writeConfig, writePlanFile, writeRoadmap, writeSpecFile };
+  const ctx = { Command, DIST_SPEC_PATH, ROADMAP_REFS, ROOT_DIR, SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, WORKFLOW_SKILLS, analyzeSpecImpact, assert, assertMatchesSchema, assertSkillAuthorizesSpecTooling, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, countOpenQuestions, createSpecCliRunner, ensurePlansDir, ensureSpecProject, ensureSpecsDir, execFileSync, exitCodeFromError, extractSectionsOutsideFences, fileURLToPath, findLineNumber, findSection, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, getSpecStatus, installSkills, isActiveSpecContent, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseAcceptanceCriteriaRows, parseSpecFrontmatter, path, pinPlanSpecContext, read, readPlanAndPhaseTokens, registerSpecCommands, resolveSpecInputPath, resolveSpecProjectRoot, spawnSync, traceSpecs, writeConfig, writePlanFile, writeRoadmap, writeSpecFile };
   await runPart1(ctx);
   await runPart2(ctx);
   await runPart3(ctx);

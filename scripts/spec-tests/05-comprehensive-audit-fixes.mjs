@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 3947-4903.
 export async function runPart5(ctx) {
-  const { SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, cliPath, computeRefSpecHash, computeSpecHash, countOpenQuestions, execFileSync, extractSectionsOutsideFences, findSection, fs, normalizeRefSpecForHash, normalizeSpecForHash, path, pinPlanSpecContext, read, resolveSpecInputPath, resolveSpecProjectRoot, review2Dir, runSpecCliInProcess, supOverviewDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
+  const { SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, cliPath, computeRefSpecHash, computeSpecHash, countOpenQuestions, execFileSync, extractSectionsOutsideFences, findSection, fs, normalizeRefSpecForHash, normalizeSpecForHash, parseSpecFrontmatter, path, pinPlanSpecContext, read, readPlanAndPhaseTokens, resolveSpecInputPath, resolveSpecProjectRoot, review2Dir, runSpecCliInProcess, supOverviewDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
   if (ctx.SPEC_FINDING_CODES === undefined) throw new Error('spec split: missing context value SPEC_FINDING_CODES');
   if (ctx.SPEC_PIN_WARNING_CODES === undefined) throw new Error('spec split: missing context value SPEC_PIN_WARNING_CODES');
   if (ctx.SPEC_TRACE_WARNING_CODES === undefined) throw new Error('spec split: missing context value SPEC_TRACE_WARNING_CODES');
@@ -982,5 +982,66 @@ version: 1.0.0
 |---|---|---|
 | a | b | c |
 `);
+  // (q) Markdown scanning regressions: indented code blocks and commented Phase Index entries
+  //     must not contribute coverage tokens.
+  const scanRegressionDir = path.join(TEMP_DIR, 'plan-scan-regressions');
+  fs.mkdirSync(scanRegressionDir, { recursive: true });
+  const canonicalScanRoot = fs.realpathSync(scanRegressionDir);
+
+  const indentedPlanPath = path.join(scanRegressionDir, 'indented.md');
+  fs.writeFileSync(
+    indentedPlanPath,
+    '# Indented\n\n## Tasks\n\n    SPEC-AUTH-CAP-001\n\n- [ ] Real task SPEC-AUTH-CAP-002\n\n- [ ] Nested task\n\n        SPEC-AUTH-CAP-003\n',
+  );
+  const indentedScan = await readPlanAndPhaseTokens(canonicalScanRoot, indentedPlanPath);
+  assert.deepEqual(
+    [...indentedScan.taskAndPhaseTokens].sort(),
+    ['SPEC-AUTH-CAP-002'],
+    `Indented code block identifiers must not count as tasks, got: ${JSON.stringify([...indentedScan.taskAndPhaseTokens])}`,
+  );
+
+  const ultraScanDir = path.join(scanRegressionDir, 'ultra');
+  fs.mkdirSync(ultraScanDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(ultraScanDir, 'index.md'),
+    '<!-- aif:plan-mode:ultra -->\n# Ultra\n\n## Phase Index\n1. [Phase 1](phase-01.md)\n<!-- 2. [Future](phase-02.md) -->\n',
+  );
+  fs.writeFileSync(path.join(ultraScanDir, 'phase-01.md'), '## Tasks\n- [ ] SPEC-AUTH-CAP-001\n');
+  fs.writeFileSync(path.join(ultraScanDir, 'phase-02.md'), '## Tasks\n- [ ] SPEC-AUTH-CAP-002\n');
+  const ultraScan = await readPlanAndPhaseTokens(canonicalScanRoot, path.join(ultraScanDir, 'index.md'));
+  assert.deepEqual(
+    [...ultraScan.taskAndPhaseTokens].sort(),
+    ['SPEC-AUTH-CAP-001'],
+    `A commented-out Phase Index entry must not be scanned, got: ${JSON.stringify([...ultraScan.taskAndPhaseTokens])}`,
+  );
+  assert.deepEqual(
+    ultraScan.phaseFiles.map(file => path.basename(file.fileRel)),
+    ['phase-01.md'],
+    `Only Phase Index phases may be scanned, got: ${JSON.stringify(ultraScan.phaseFiles.map(file => file.fileRel))}`,
+  );
+
+  const noIndexDir = path.join(scanRegressionDir, 'no-phase-index');
+  fs.mkdirSync(noIndexDir, { recursive: true });
+  fs.writeFileSync(path.join(noIndexDir, 'index.md'), '# Ultra\n\nSee [Phase 1](phase-01.md) for details.\n');
+  fs.writeFileSync(path.join(noIndexDir, 'phase-01.md'), '## Tasks\n- [ ] SPEC-AUTH-CAP-001\n');
+  const noIndexScan = await readPlanAndPhaseTokens(canonicalScanRoot, path.join(noIndexDir, 'index.md'));
+  assert.deepEqual(
+    noIndexScan.phaseFiles,
+    [],
+    'Without a Phase Index section, index.md prose links must not be scanned as phases',
+  );
+
+  // (r) YAML scalars must stay as written: `version: 1.10` is not the number 1.1.
+  assert.equal(
+    parseSpecFrontmatter('---\nid: spec-auth\ntype: spec\nstatus: accepted\nversion: 1.10\nupdated: 2026-12-09\n---\n')?.version,
+    '1.10',
+    'parseSpecFrontmatter must preserve version 1.10 instead of coercing it to 1.1',
+  );
+  assert.equal(
+    parseSpecFrontmatter('---\nversion: 1.0\n---\n')?.version,
+    '1.0',
+    'parseSpecFrontmatter must preserve version 1.0 instead of coercing it to 1',
+  );
+
   Object.assign(ctx, { lineDiagDir: lineDiagDir, reportSchema: reportSchema });
 }

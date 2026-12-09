@@ -590,9 +590,9 @@ depends_on:
 
   const parsedScalarFm = parseSpecFrontmatter(edgeSpec);
   assert.equal(parsedScalarFm?.id, '123', 'Numeric YAML id must coerce to string');
-  assert.equal(parsedScalarFm?.version, '1', 'Numeric YAML version (1.0) must coerce to string instead of being dropped');
+  assert.equal(parsedScalarFm?.version, '1.0', 'Numeric YAML version (1.0) must keep its trailing zero as a string');
   assert.equal(parseSpecFrontmatter(edgeSpec.replace('version: 1.0', 'version: 1.2'))?.version, '1.2',
-    'Decimal YAML version (1.2) must coerce to string');
+    'Decimal YAML version (1.2) must stay as written');
   assert.ok(parseSpecFrontmatter(eofFrontmatter), 'Frontmatter terminated at EOF must parse');
   assert.equal(isActiveSpecContent(edgeSpec), true, 'Marker inside fenced code block must not count as duplicate');
   assert.equal(isActiveSpecContent(`---\nid: docs\ntype: spec\n---\n\`\`\`md\n<!-- aif:spec-mode:modular -->\n\`\`\`\n`), false,

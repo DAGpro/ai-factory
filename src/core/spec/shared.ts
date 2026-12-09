@@ -126,7 +126,9 @@ export function parseSpecFrontmatter(content: string): SpecFrontmatter | null {
   if (!split) return null;
 
   try {
-    const parsed = parseYaml(split.rawYaml) as Record<string, unknown> | null;
+    // `failsafe` keeps every scalar as written: the default schema turns `version: 1.10`
+    // into the number 1.1 (and `1.0` into 1), which silently breaks version pinning.
+    const parsed = parseYaml(split.rawYaml, { schema: 'failsafe' }) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
 
     return {

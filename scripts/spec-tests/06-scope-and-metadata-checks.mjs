@@ -1148,6 +1148,7 @@ owners: [product]
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
 | \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M2 |
+| \`SPEC-AUTH-CAP-002\` | \`AUTH\` | SSO | \`[Backlog]\` | — | — | Backlog |
 `);
   writeSpecFile(milestoneOrderDir, '01-auth.md', `---
 id: spec-auth
@@ -1179,12 +1180,27 @@ depends_on: [spec-overview]
 
 - [ ] **M2** - Auth delivery; depends on M1
 - [ ] **M1** - Core foundation (Specs: \`SPEC-AUTH-CAP-001\`)
+- [ ] **M3** - Backlog delivery (Specs: \`SPEC-AUTH-CAP-002\`)
+- [ ] **Auth** - Auth shell
+- [ ] **Billing** - Billing delivery; depends on Auth Service
 `);
   const milestoneOrderCheck = await checkSpecs(milestoneOrderDir);
   assert.ok(milestoneOrderCheck.findings.some(f => f.code === 'spec-milestone-dependency-order'),
     `A milestone depending on a later milestone must warn spec-milestone-dependency-order, got: ${JSON.stringify(milestoneOrderCheck.findings)}`);
   assert.ok(milestoneOrderCheck.findings.some(f => f.code === 'spec-roadmap-mismatch' && f.id === 'SPEC-AUTH-CAP-001'),
     `A CAP listed under a different milestone than its Target Milestone must warn spec-roadmap-mismatch, got: ${JSON.stringify(milestoneOrderCheck.findings)}`);
+  assert.ok(
+    milestoneOrderCheck.findings.some(
+      f => f.code === 'spec-roadmap-mismatch' && f.id === 'SPEC-AUTH-CAP-002' && f.message.includes('[Backlog]'),
+    ),
+    `A [Backlog] CAP under an active milestone must warn spec-roadmap-mismatch, got: ${JSON.stringify(milestoneOrderCheck.findings)}`,
+  );
+  assert.ok(
+    milestoneOrderCheck.findings.some(
+      f => f.code === 'spec-roadmap-mismatch' && f.message.includes('unknown milestone "Auth Service"'),
+    ),
+    `A dependency must not prefix-match a shorter milestone name, got: ${JSON.stringify(milestoneOrderCheck.findings)}`,
+  );
 
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }
