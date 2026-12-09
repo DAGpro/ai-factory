@@ -1,55 +1,42 @@
 import path from 'path';
-import { createHash } from 'crypto';
 import fs from 'fs-extra';
 import { parse as parseYaml } from 'yaml';
 import { readTextFile } from '../../utils/fs.js';
 import type {
   MarkdownSection,
-  MarkdownTable,
-  ParsedPlanSpecRef,
-  ScopeRow,
   SpecFrontmatter,
   SpecHashEntry,
   SpecPaths,
   SpecPolicy,
 } from './types.js';
 import { computeSpecHash, extractFrontmatterSplit, isContextsMapHeading, toScalarString, toStringArray } from './hashing.js';
-
-export {
-  stripYamlInlineComment,
-} from './hashing.js';
-export {
-  computeSpecHash,
-  extractNormativeSpecBody,
-  isChangelogHeading,
-  isContextsMapHeading,
-  normalizeSpecForHash,
-} from './hashing.js';
-export { collectActivePlanFiles, evaluatePlanSpecPinRef, readTextFilesMap } from './plan-scan.js';
-export { findMalformedAcceptanceCriteriaRows, parseAcceptanceCriteriaRows } from './scope.js';
-export type { EvaluatedPlanSpecPin } from './plan-scan.js';
-export type { MalformedAcceptanceCriteriaRow } from './scope.js';
+import { SPEC_ID_BODY_PATTERN } from './ids.js';
+import { logDebug } from './log.js';
+import {
+  compareCodePoints,
+  countMarkerOccurrences,
+  findSection,
+  parseMarkdownTables,
+  stripBomAndNormalizeLf,
+  stripFencedCodeBlocks,
+} from './markdown.js';
+import { assertBoundedPath, isInsideProject, normalizeRelPath, resolveNearestCanonicalPath } from './paths.js';
 import { resolveColumnIndex } from './scope.js';
 
+// Public API: these re-exports keep `src/core/spec/shared.ts` source-compatible with the
+// pre-split module even though the implementations now live in focused submodules.
+export { logDebug } from './log.js';
 export {
-  collectScopeTokenBuckets,
-  countScopeTagsFromRows,
-  findPlanGuardrailMismatches,
-  findPlanScopeLeaks,
-  parseScopeTableRows,
-  resolveColumnIndex,
-  resolveScopeRowLinks,
-} from './scope.js';
-export type { PlanGuardrailMismatch, ResolvedScopeRowLinks, ScopeTokenBuckets } from './scope.js';
-import {
-  CAP_ID_RE,
-  SPEC_ID_BODY_PATTERN,
-  TRACE_REQ_LIKE_SPEC_ID_RE,
-  extractSpecTokens,
-} from './ids.js';
-import { assertBoundedPath, isInsideProject, normalizeRelPath, resolveNearestCanonicalPath } from './paths.js';
-import type { PlanScopeLeak } from './plan-scan.js';
-
+  compareCodePoints,
+  countMarkerOccurrences,
+  extractSectionsOutsideFences,
+  findLineNumber,
+  findSection,
+  parseMarkdownTables,
+  splitFencedSegments,
+  stripBomAndNormalizeLf,
+  stripFencedCodeBlocks,
+} from './markdown.js';
 export {
   CAP_ID_RE,
   NFR_SPEC_ID_RE,
@@ -70,35 +57,28 @@ export {
   readPlanAndPhaseTokens,
 } from './plan-scan.js';
 export type { PlanScopeLeak } from './plan-scan.js';
-import { logDebug } from './log.js';
-import {
-  compareCodePoints,
-  countMarkerOccurrences,
-  extractInlineHeadingSectionTags,
-  findSection,
-  isMarkdownSeparatorRow,
-  parseMarkdownTables,
-  SECTION_MARKER_RE,
-  splitFencedSegments,
-  splitMarkdownTableRow,
-  stripBomAndNormalizeLf,
-  stripFencedCodeBlocks,
-  stripHtmlCommentsFromLine,
-  stripHtmlCommentsOutsideInlineCode,
-} from './markdown.js';
-
-export { logDebug } from './log.js';
+export { collectActivePlanFiles, evaluatePlanSpecPinRef, readTextFilesMap } from './plan-scan.js';
+export type { EvaluatedPlanSpecPin } from './plan-scan.js';
 export {
-  compareCodePoints,
-  countMarkerOccurrences,
-  extractSectionsOutsideFences,
-  findLineNumber,
-  findSection,
-  parseMarkdownTables,
-  splitFencedSegments,
-  stripBomAndNormalizeLf,
-  stripFencedCodeBlocks,
-} from './markdown.js';
+  collectScopeTokenBuckets,
+  countScopeTagsFromRows,
+  findPlanGuardrailMismatches,
+  findPlanScopeLeaks,
+  parseScopeTableRows,
+  resolveColumnIndex,
+  resolveScopeRowLinks,
+} from './scope.js';
+export type { PlanGuardrailMismatch, ResolvedScopeRowLinks, ScopeTokenBuckets } from './scope.js';
+export { findMalformedAcceptanceCriteriaRows, parseAcceptanceCriteriaRows } from './scope.js';
+export type { MalformedAcceptanceCriteriaRow } from './scope.js';
+export {
+  computeSpecHash,
+  extractNormativeSpecBody,
+  isChangelogHeading,
+  isContextsMapHeading,
+  normalizeSpecForHash,
+  stripYamlInlineComment,
+} from './hashing.js';
 
 export const SPEC_MODULAR_MARKER = '<!-- aif:spec-mode:modular -->';
 export const VALID_SPEC_STATUSES = new Set(['draft', 'accepted', 'superseded']);
