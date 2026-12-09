@@ -20,14 +20,16 @@
 /aif-roadmap ultra init             # Initialize 00-overview.md, first contexts, and ROADMAP.md
 /aif-roadmap context <name>         # Add/deepen bounded context (auto-routed once 00-overview.md exists; or `ultra context <name>`)
 /aif-roadmap promote                # Interactively promote [Backlog] / [Backlog + extension point] items to active scope + ROADMAP.md
-/aif-roadmap update [target]        # Propose spec amendments via Change Log + revision bump
-/aif-roadmap spec-check             # Audit EARS/GWT format and cross-context consistency (also `ultra check`)
+/aif-roadmap update [target]        # Propose spec amendments via Change Log + revision bump (`--dry-run` previews writes)
+/aif-roadmap accept [target]        # Confirm draft → accepted lifecycle after review (owner approval; `--dry-run` previews)
+/aif-roadmap roadmap-sync           # Idempotently rebuild ROADMAP.md ordering from specs, preserving [x] history
+/aif-roadmap spec-check             # Audit EARS/GWT format and cross-context consistency (also `ultra check` / `audit`)
 /aif-roadmap status                 # Read-only coverage summary, context map, and active SHA256 revisions
 ```
 
 ### Legacy `paths.specs` Safety Check
 
-AI Factory 2.x previously documented `paths.specs` as an unused placeholder for archived plans. Before writing to `paths.specs`, `/aif-roadmap ultra` inspects existing files:
+AI Factory 2.x previously documented `paths.specs` as an unused placeholder for archived plans. Before writing to `paths.specs`, `/aif-roadmap ultra` inspects existing files (preferring exact `ai-factory spec check --dir <paths.specs> --json` findings when the CLI is available, with manual inspection as fallback):
 - Active Domain-Driven Specification artifacts require **both** `<!-- aif:spec-mode:modular -->` (once outside fenced code blocks) **and** valid YAML frontmatter `type: spec` (`is_active_spec`), with a valid `status` (`draft`, `accepted`, or `superseded`) and section anchors (`<!-- aif:section:... -->`).
 - `status` governs downstream authority: `accepted` is binding, `draft` triggers `WARN [spec-draft]` (blocking under `workflow.spec_policy: required`), and `superseded` is historical-only.
 - Unmarked markdown files (such as legacy archived plans) trigger a stop in `/aif-roadmap ultra` and ask the user whether to preserve them untouched alongside, relocate/archive them first, or configure a different `paths.specs` directory — `/aif-roadmap ultra` never overwrites or deletes unrecognized files. When `paths.specs` contains only unmarked legacy files with no active specs, `ai-factory spec check` treats the spec suite as inactive (`WARN [spec-inactive-dir]`). A file that carries the modular marker but has invalid or non-spec YAML frontmatter is a broken spec, not a legacy file, and fails as `FAIL [spec-invalid-frontmatter]`.

@@ -1,6 +1,6 @@
 # Controlled Spec Update and Consistency Audit
 
-Use this reference for `/aif-roadmap [ultra] update [<target>]`, `/aif-roadmap [ultra] promote`, `/aif-roadmap spec-check` (`ultra check`), and `/aif-roadmap [ultra] status`.
+Use this reference for `/aif-roadmap [ultra] update [<target>]`, `/aif-roadmap [ultra] promote`, `/aif-roadmap [ultra] accept [<target>]`, `/aif-roadmap [ultra] roadmap-sync`, `/aif-roadmap spec-check` (`audit`, `ultra check`), and `/aif-roadmap [ultra] status`.
 
 ## 1. Controlled Update Protocol (`update`)
 
@@ -23,7 +23,7 @@ Specification changes mid-project must never silently invalidate active work. Fo
      - Domino impacts on sibling contexts;
      - Affected milestones in `paths.roadmap` (if any);
      - Active plans whose `## Spec Context` SHA256 will drift (`WARN [spec-drift]`).
-   - Ask for explicit confirmation before writing. Specification completeness (`Open Questions` empty and checks passing) is distinct from user approval: never transition `draft → accepted` without explicit user/owner confirmation, and record the confirming role/session in `Spec Changelog`. In `HANDOFF_MODE=1` or non-interactive runs, do **NOT** execute spec mutations — return the proposed impact as a blocker for human/spec-team decision.
+   - Ask for explicit confirmation before writing. Specification completeness (`Open Questions` empty and checks passing) is distinct from user approval: never transition `draft → accepted` without explicit user/owner confirmation, and record the confirming role/session in `Spec Changelog`. In `HANDOFF_MODE=1` or non-interactive runs, do **NOT** execute spec mutations — return the proposed impact as a blocker for human/spec-team decision. With `--dry-run`, stop after the Impact Summary and write nothing.
 4. **Apply Update Atomically (Staging & Recovery):**
    - Prepare and validate all modified contents first (`<NN>-<context>.md`, `00-overview.md`, and `paths.roadmap` if affected), checking ID uniqueness and cross-context consistency before writing.
    - Read existing `paths.roadmap` before editing it so `[x]` milestones and `## Completed` history are never lost.
@@ -37,12 +37,33 @@ When running `/aif-roadmap [ultra] promote` (or `update` with no `<target>` when
 
 1. **Collect Backlog Inventory:** Scan `00-overview.md` (`Master Scope Register`) and all `<NN>-*.md` files for items tagged `[Backlog + extension point]` or `[Backlog]`. If none exist, report that no promotable backlog items remain and stop (if invoked via `update` without `<target>`, ask which `<target>` (`overview` or `<slug>`) to update via Mode U3).
 2. **Select Next Wave & Check Dependency Closure:** Display items grouped by context, showing their `CAP` / `EXT` IDs and cross-context dependencies. Let the user pick which items to promote via `AskUserQuestion` (multi-select when supported, or numbered selection). **Dependency-closure rule:** do NOT promote a capability if any required `depends_on` capability or context remains unpromoted in `[Backlog]` — detect the missing dependencies and ask the user to (a) include them in the same wave, (b) anchor on an existing active contract, or (c) skip that item. In `HANDOFF_MODE=1`, stop and return the candidate list instead of choosing scope autonomously.
-3. **Promote & Complete Contracts:** Run Steps 2–4 of the Controlled Update Protocol (`update`) for the selected items:
+3. **Promote & Complete Contracts:** Run Steps 2–4 of the Controlled Update Protocol (`update`) for the selected items (with `--dry-run`, stop after presenting the promotion wave, dependency closure, and planned writes):
    - Promote chosen items to `[MVP]` (active delivery wave) and assign `Target Milestone` in `00-overview.md`;
    - Replace/expand reserved extension-point stubs with complete EARS `REQ`/`INV`/`NFR` rules and `Given / When / Then` `AC` criteria in each affected `<NN>-<context>.md`, updating `Linked Reqs`;
    - Bump `version` and `updated` on every modified `<NN>-<context>.md` and `00-overview.md` (`version`, `updated`, `Spec Changelog`), and add/order the new `- [ ]` milestones in `paths.roadmap` (`ROADMAP.md`) while keeping completed `[x]` milestones and `## Completed` intact.
 
-## 2. Read-Only Spec Audit (`check`)
+## 1.2 Lifecycle Acceptance (`accept`)
+
+Completeness is not approval. Transition `draft → accepted` only with an explicit human/owner decision:
+
+1. **Resolve the target:** `overview` (`00-overview.md`), a context slug / `<NN>-<slug>.md`, a `SPEC-*` ID (resolve it to its owning file), or `all` (overview + every active context). Ask when omitted.
+2. **Preflight:** the target must be `draft` (report and stop if already `accepted`; refuse `superseded`). Run `ai-factory spec check` (or the Mode U4 manual audit) and list remaining `Open Questions`, blocking `FAIL`s, and `WARN`s for the target.
+3. **Gate:** do not accept with blocking findings or open questions unless the user explicitly overrides with a documented rationale.
+4. **Propose:** show the exact transition(s), files, `version` bump, and `Spec Changelog` row (author/session, date, rationale). Ask for explicit confirmation.
+5. **Apply atomically:** set `status: accepted`, bump `version` and `updated`, append the changelog row, and update the `00-overview.md` Bounded Contexts Map status for accepted contexts. Do not reorder milestones or change scope here.
+6. **Non-interactive:** in `HANDOFF_MODE=1` or subagent runs, return the proposed transition as a blocker; never accept autonomously. `--dry-run` stops after step 4.
+
+## 1.3 Idempotent `ROADMAP.md` Regeneration (`roadmap-sync`)
+
+Re-derive `paths.roadmap` from the specs without losing history:
+
+1. Read `00-overview.md`, all active `<NN>-*.md`, and the current `paths.roadmap`.
+2. Build the desired sequence per [ROADMAP format](ROADMAP-FORMAT.md): `[MVP]` capabilities ordered by `Target Milestone`, cross-context `depends_on`/domino order, extension seams, and early security notes; exclude `[Out of Scope]` and unpromoted `[Backlog]`.
+3. Match current milestones by `(Specs: ...)` IDs first, then normalized title. Preserve every `[x]` milestone and `## Completed` row verbatim; report unmatched completed entries instead of deleting them.
+4. Show the exact diff. If empty, report that the roadmap is in sync and write nothing.
+5. Require explicit confirmation before writing; `--dry-run` or `HANDOFF_MODE=1` stops after the diff.
+
+## 2. Read-Only Spec Audit (`check` / `spec-check` / `audit`)
 
 Run all checks below without modifying any file (use `ai-factory spec check --json` and `ai-factory audit-artifacts --json` when available; if CLI binaries are unavailable in the runtime, perform the markdown checks below and explicitly report which CLI checks were skipped rather than claiming a full pass). Classify findings as `FAIL` (blocking) or `WARN` (advisory):
 

@@ -180,26 +180,9 @@ affects: []
 
 ## 3. Template: `paths.roadmap` (`ROADMAP.md` in Ultra Mode)
 
-```markdown
-# Project Roadmap
-
-> [Concise project vision aligned with 00-overview.md]
-
-## Milestones
-
-- [ ] **[Milestone Name]** — [Deliverable summary] (Specs: `SPEC-<CTX>-CAP-001`, `SPEC-<CTX>-EXT-001`)
-- [ ] **[Next Milestone]** — [Deliverable summary; depends on Milestone 1] (Specs: `SPEC-<OTHER>-CAP-001`)
-- [x] **[Completed Milestone]** — [Already built / verified]
-
-## Completed
-
-| Milestone | Date |
-|---|---|
-| [Completed Milestone] | YYYY-MM-DD |
-```
-
-Rules for ultra `ROADMAP.md`:
-- Read existing `paths.roadmap` before updating; preserve all `[x]` checkboxes and `## Completed` rows.
+Use the canonical template and authoring/preservation rules in [ROADMAP-FORMAT.md](ROADMAP-FORMAT.md). Ultra mode specifics:
+- Append `(Specs: `SPEC-<CTX>-CAP-001`, `SPEC-<CTX>-EXT-001`)` to every milestone.
 - Order `- [ ]` milestones from `[MVP]` capabilities, cross-context domino dependencies, `[Backlog + extension point]` seams, and early `/aif-security-checklist` notes.
+- Read existing `paths.roadmap` first; preserve all `[x]` checkboxes and `## Completed` rows.
 - Never place `[Out of Scope]` or unpromoted `[Backlog]` items into active `- [ ]` milestones.
 

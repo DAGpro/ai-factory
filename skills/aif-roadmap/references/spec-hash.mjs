@@ -12,7 +12,7 @@ const INLINE_SECTION_MARKER_RE = /<!--\s*aif:section:([a-z0-9-]+)\s*-->/gi;
 
 // Section anchors are the language-independent contract; these heading aliases are a best-effort
 // fallback for specs whose human-readable headings were translated and whose anchor was lost.
-// Mirrored byte-for-byte from src/core/spec/shared.ts (see hash parity tests).
+// Mirrored from src/core/spec/hashing.ts; scripts/spec-tests asserts both alias lists stay identical.
 const CHANGELOG_HEADING_ALIASES = [
   'spec changelog',
   'changelog',
