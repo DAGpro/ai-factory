@@ -1,9 +1,11 @@
 import path from 'path';
 import fs from 'fs-extra';
-import type { ParsedPlanSpecRef } from './types.js';
+import type { ParsedPlanSpecRef, SpecPaths } from './types.js';
 import { readTextFile } from '../../utils/fs.js';
 import { logDebug } from './log.js';
 import {
+  compareCodePoints,
+  countMarkerOccurrences,
   extractInlineHeadingSectionTags,
   SECTION_MARKER_RE,
   splitFencedSegments,
@@ -592,4 +594,150 @@ export function formatScopeLeakMessage(
       ? ` (also referenced in ${leakLocation.additionalFiles.join(', ')})`
       : '';
   return `Plan references ${scopeLabel} item ${leak.capId} (${leak.matchedTokens.join(', ')}) without promotion${extra}.`;
+}
+
+export async function collectActivePlanFiles(canonicalRoot: string, paths: SpecPaths): Promise<string[]> {
+  const planFiles = new Set<string>();
+  if (await fs.pathExists(paths.planPath)) {
+    planFiles.add(paths.planPath);
+  }
+  if (await fs.pathExists(paths.fixPlanPath)) {
+    planFiles.add(paths.fixPlanPath);
+  }
+  if (await fs.pathExists(paths.plansDir)) {
+    const entries = await fs.readdir(paths.plansDir, { withFileTypes: true });
+    for (const entry of entries) {
+      if ((entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith('.md')) {
+        const candidatePath = path.join(paths.plansDir, entry.name);
+        let canonicalPlan: string;
+        try {
+          canonicalPlan = await fs.realpath(candidatePath);
+        } catch {
+          continue;
+        }
+        if (!isInsideProject(canonicalRoot, canonicalPlan)) {
+          logDebug('Skipping escaping plan symlink in plansDir', { file: entry.name });
+          continue;
+        }
+        const stat = await fs.stat(canonicalPlan);
+        if (stat.isFile()) {
+          planFiles.add(canonicalPlan);
+        }
+      } else if (entry.isDirectory() || entry.isSymbolicLink()) {
+        const candidateDir = path.join(paths.plansDir, entry.name);
+        let canonicalDir: string;
+        try {
+          canonicalDir = await fs.realpath(candidateDir);
+        } catch {
+          continue;
+        }
+        if (!isInsideProject(canonicalRoot, canonicalDir)) {
+          logDebug('Skipping escaping plan directory symlink in plansDir', { dir: entry.name });
+          continue;
+        }
+        const dirStat = await fs.stat(canonicalDir);
+        if (!dirStat.isDirectory()) continue;
+
+        const indexPath = path.join(canonicalDir, 'index.md');
+        if (await fs.pathExists(indexPath)) {
+          let canonicalIndex: string;
+          try {
+            canonicalIndex = await fs.realpath(indexPath);
+          } catch {
+            continue;
+          }
+          if (!isInsideProject(canonicalRoot, canonicalIndex)) {
+            continue;
+          }
+          const indexContent = await readTextFile(canonicalIndex);
+          if (indexContent && countMarkerOccurrences(indexContent, '<!-- aif:plan-mode:ultra -->') === 1) {
+            planFiles.add(canonicalIndex);
+          }
+        }
+      }
+    }
+  }
+  return [...planFiles].sort(compareCodePoints);
+}
+
+/**
+ * Read multiple files in parallel and return a map of path -> text content for readable files.
+ */
+export async function readTextFilesMap(filePaths: string[]): Promise<Map<string, string>> {
+  const entries = await Promise.all(
+    filePaths.map(async filePath => [filePath, await readTextFile(filePath)] as const),
+  );
+  const result = new Map<string, string>();
+  for (const [filePath, content] of entries) {
+    if (content !== null) {
+      result.set(filePath, content);
+    }
+  }
+  return result;
+}
+
+export interface EvaluatedPlanSpecPin {
+  hasValidPinFormat: boolean;
+  isUnverifiedOrUnpinned: boolean;
+  isMalformedMetadata: boolean;
+  isSuperseded: boolean;
+  isDraft: boolean;
+  isDrifted: boolean;
+  isVersionStale: boolean;
+  state: 'ok' | 'drift' | 'draft' | 'superseded' | 'unpinned' | 'invalid';
+}
+
+/**
+ * Shared pin-metadata and drift state machine used by both `checkSpecs` and `checkPlanSpecPins`.
+ */
+export function evaluatePlanSpecPinRef(
+  ref: ParsedPlanSpecRef,
+  current: { sha256: string; status?: string; version?: string },
+): EvaluatedPlanSpecPin {
+  const currentStatus = current.status?.toLowerCase();
+  const hasValidPinFormat = Boolean(
+    ref.hasMetadataBlock &&
+      ref.pinnedVersion &&
+      ref.pinnedStatus &&
+      ref.pinnedSha256,
+  );
+  const isUnverifiedOrUnpinned =
+    !ref.rawSha256 || ref.rawSha256.toLowerCase() === 'unverified';
+  const isMalformedMetadata =
+    !isUnverifiedOrUnpinned && !hasValidPinFormat;
+  const isSuperseded = currentStatus === 'superseded';
+  const isDraft = currentStatus === 'draft';
+  const isDrifted = Boolean(ref.pinnedSha256 && ref.pinnedSha256 !== current.sha256);
+  const isVersionStale = Boolean(
+    !isSuperseded &&
+      !isUnverifiedOrUnpinned &&
+      !isMalformedMetadata &&
+      !isDrifted &&
+      ref.pinnedVersion &&
+      current.version &&
+      ref.pinnedVersion !== current.version,
+  );
+
+  const state: EvaluatedPlanSpecPin['state'] = isSuperseded
+    ? 'superseded'
+    : isMalformedMetadata
+      ? 'invalid'
+      : isUnverifiedOrUnpinned
+        ? 'unpinned'
+        : isDrifted
+          ? 'drift'
+          : isDraft
+            ? 'draft'
+            : 'ok';
+
+  return {
+    hasValidPinFormat,
+    isUnverifiedOrUnpinned,
+    isMalformedMetadata,
+    isSuperseded,
+    isDraft,
+    isDrifted,
+    isVersionStale,
+    state,
+  };
 }

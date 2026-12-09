@@ -491,3 +491,7 @@ export function stripHtmlCommentsFromLine(
 
   return { outside, inHtmlComment: inComment };
 }
+
+export function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
