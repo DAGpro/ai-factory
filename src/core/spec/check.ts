@@ -1081,6 +1081,99 @@ async function checkSpecsWithContext(
         }
       }
     }
+    if (roadmapText) {
+      type MilestoneEntry = { name: string; order: number; done: boolean; line: number };
+      const roadmapLines = roadmapText.split(/\r?\n/);
+      const milestoneEntries: MilestoneEntry[] = [];
+      let inMilestonesSection = false;
+      for (let i = 0; i < roadmapLines.length; i += 1) {
+        const trimmed = roadmapLines[i].trim();
+        if (/^##\s+Milestones\b/i.test(trimmed)) {
+          inMilestonesSection = true;
+          continue;
+        }
+        if (/^##\s+/.test(trimmed)) {
+          inMilestonesSection = false;
+          continue;
+        }
+        if (!inMilestonesSection) continue;
+        const match = roadmapLines[i].match(/^\s*-\s*\[([ xX])\]\s*\*\*(.+?)\*\*\s*(?:[-–—:]\s*)?(.*)$/);
+        if (!match) continue;
+        milestoneEntries.push({
+          name: match[2].trim(),
+          order: milestoneEntries.length,
+          done: match[1].toLowerCase() === 'x',
+          line: i + 1,
+        });
+      }
+
+      if (milestoneEntries.length > 0) {
+        const roadmapRel = normalizeRelPath(canonicalRoot, paths.roadmapPath);
+        const findMilestone = (text: string): MilestoneEntry | undefined => {
+          const lower = text.trim().toLowerCase();
+          return [...milestoneEntries]
+            .sort((a, b) => b.name.length - a.name.length)
+            .find(entry => lower.startsWith(entry.name.toLowerCase()));
+        };
+
+        // An explicit `depends on <Milestone>` note must not point at a later active milestone.
+        for (const entry of milestoneEntries) {
+          if (entry.done) continue;
+          const depMatch = roadmapLines[entry.line - 1].match(/\bdepends on\s+(.+)$/i);
+          if (!depMatch) continue;
+          const dependency = findMilestone(depMatch[1]);
+          if (!dependency) {
+            findings.push({
+              level: 'warn',
+              file: roadmapRel,
+              line: entry.line,
+              code: 'spec-roadmap-mismatch',
+              message: `Milestone "${entry.name}" depends on an unknown milestone "${depMatch[1].trim().replace(/[;.]+$/, '')}".`,
+            });
+            continue;
+          }
+          if (!dependency.done && dependency.order > entry.order) {
+            findings.push({
+              level: 'warn',
+              file: roadmapRel,
+              line: entry.line,
+              code: 'spec-milestone-dependency-order',
+              message: `Milestone "${entry.name}" depends on "${dependency.name}", but "${dependency.name}" is listed later in ROADMAP.md. Reorder them, or confirm the dependency is intentionally delivered in parallel.`,
+            });
+          }
+        }
+
+        // When milestones carry `(Specs: ...)`, a capability must sit under the milestone its Target Milestone names.
+        const milestoneForCap = new Map<string, string>();
+        for (const entry of milestoneEntries) {
+          const specsMatch = roadmapLines[entry.line - 1].match(/\(Specs:([^)]*)\)/i);
+          if (!specsMatch) continue;
+          for (const token of extractSpecTokens(specsMatch[1])) {
+            milestoneForCap.set(token, entry.name);
+          }
+        }
+        if (milestoneForCap.size > 0) {
+          for (const row of overviewScopeRows) {
+            if (!row.capId) continue;
+            const listedMilestone = milestoneForCap.get(row.capId);
+            const targetMilestone = row.targetMilestone.replace(/`/g, '').trim();
+            if (!listedMilestone || !targetMilestone || /^(TBD|Backlog|Excluded|\[.*\])$/i.test(targetMilestone)) continue;
+            if (listedMilestone.toLowerCase() !== targetMilestone.toLowerCase()) {
+              findings.push({
+                level: 'warn',
+                file: roadmapRel,
+                ...optionalLineProp(findLineNumber(roadmapText, row.capId)),
+                id: row.capId,
+                code: 'spec-roadmap-mismatch',
+                message: `Capability "${row.capId}" is listed under milestone "${listedMilestone}" in ROADMAP.md but its Target Milestone is "${targetMilestone}".`,
+              });
+            }
+          }
+        }
+      } else {
+        logDebug('No milestone entries found for dependency-order check', { roadmap: paths.roadmapPath });
+      }
+    }
   }
 
   // Validate context Layer 3 CAP references against 00-overview.md Master Scope Register.

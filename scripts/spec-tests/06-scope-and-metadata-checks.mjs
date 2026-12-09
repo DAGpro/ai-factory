@@ -1126,5 +1126,65 @@ depends_on: [spec-overview]
     supersededCapTrace.coverage === 'unlinked',
     `trace must not treat superseded-only requirements as declared, got: ${JSON.stringify(supersededCapTrace)}`);
 
+  // (t) Milestone dependency order and CAP placement against `(Specs: ...)` annotations.
+  const milestoneOrderDir = path.join(TEMP_DIR, 'spec-milestone-order');
+  ensureSpecProject(milestoneOrderDir);
+  writeSpecFile(milestoneOrderDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M2 |
+`);
+  writeSpecFile(milestoneOrderDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core |
+
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL log in.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`);
+  writeRoadmap(milestoneOrderDir, `# Project Roadmap
+
+## Milestones
+
+- [ ] **M2** - Auth delivery; depends on M1
+- [ ] **M1** - Core foundation (Specs: \`SPEC-AUTH-CAP-001\`)
+`);
+  const milestoneOrderCheck = await checkSpecs(milestoneOrderDir);
+  assert.ok(milestoneOrderCheck.findings.some(f => f.code === 'spec-milestone-dependency-order'),
+    `A milestone depending on a later milestone must warn spec-milestone-dependency-order, got: ${JSON.stringify(milestoneOrderCheck.findings)}`);
+  assert.ok(milestoneOrderCheck.findings.some(f => f.code === 'spec-roadmap-mismatch' && f.id === 'SPEC-AUTH-CAP-001'),
+    `A CAP listed under a different milestone than its Target Milestone must warn spec-roadmap-mismatch, got: ${JSON.stringify(milestoneOrderCheck.findings)}`);
+
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

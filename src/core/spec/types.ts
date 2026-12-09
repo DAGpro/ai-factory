@@ -72,6 +72,7 @@ export const SPEC_FINDING_CODES = [
   'spec-unknown-cap',
   'spec-cap-status-mismatch',
   'spec-cap-definition-mismatch',
+  'spec-milestone-dependency-order',
   'spec-duplicate-cap-owner',
   'spec-context-missing',
   'spec-ref-missing',
