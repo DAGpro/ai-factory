@@ -73,8 +73,8 @@ affects: []
 <!-- `[MVP]` marks items scheduled in the active delivery wave (initial release or promoted wave); distinguish waves via `Target Milestone`. -->
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract (if `[Backlog + extension point]`) | Target Milestone |
 |---|---|---|---|---|---|---|
-| `SPEC-<CTX>-CAP-001` | `CTX` | [Capability] | `[MVP]` | `SPEC-<CTX>-REQ-001, SPEC-<CTX>-AC-001` | `—` | [Milestone or TBD] |
-| `SPEC-<CTX>-CAP-002` | `CTX` | [Deferred hook] | `[Backlog + extension point]` | `SPEC-<CTX>-EXT-001, SPEC-<CTX>-AC-004` | [Interface / Event / Column] | `Backlog` |
+| `SPEC-<CTX>-CAP-001` | `CTX` | [Capability] | `[MVP]` | `SPEC-<CTX>-REQ-001, SPEC-<CTX>-INV-001, SPEC-<CTX>-AC-001` | `—` | [Milestone or TBD] |
+| `SPEC-<CTX>-CAP-002` | `CTX` | [Deferred hook] | `[Backlog + extension point]` | `SPEC-<CTX>-EXT-001, SPEC-<CTX>-AC-004` | `AuthPort` | `Backlog` |
 | `SPEC-<CTX>-CAP-003` | `CTX` | [Deferred item] | `[Backlog]` | `—` | `—` | `Backlog` |
 | `SPEC-<CTX>-CAP-004` | `CTX` | [Excluded item] | `[Out of Scope]` | `—` | `—` | `Excluded` |
 
@@ -135,7 +135,7 @@ affects: []
 | Cap ID | Capability | Status | Linked Reqs | Extension Point Contract (if applicable) | Rationale |
 |---|---|---|---|---|---|
 | `SPEC-<CTX>-CAP-001` | [Feature] | `[MVP]` | `SPEC-<CTX>-REQ-001, SPEC-<CTX>-INV-001, SPEC-<CTX>-AC-001` | `—` | [Why MVP] |
-| `SPEC-<CTX>-CAP-002` | [Feature] | `[Backlog + extension point]` | `SPEC-<CTX>-EXT-001, SPEC-<CTX>-AC-004` | [Exact port / event / DB column in MVP] | [Why seam reserved] |
+| `SPEC-<CTX>-CAP-002` | [Feature] | `[Backlog + extension point]` | `SPEC-<CTX>-EXT-001, SPEC-<CTX>-AC-004` | `AuthPort` | [Why seam reserved] |
 | `SPEC-<CTX>-CAP-003` | [Feature] | `[Backlog]` | `—` | `—` | [Deferred without seam] |
 | `SPEC-<CTX>-CAP-004` | [Feature] | `[Out of Scope]` | `—` | `—` | [Explicitly excluded] |
 
@@ -154,7 +154,7 @@ affects: []
 - `SPEC-<CTX>-REQ-001` [MVP]: WHEN [trigger], THE SYSTEM SHALL [response].
 - `SPEC-<CTX>-INV-001` [MVP]: THE SYSTEM SHALL [invariant].
 - `SPEC-<CTX>-NFR-001` [MVP]: [Context-specific pagination/limits/security rule].
-- `SPEC-<CTX>-EXT-001` [Backlog + extension point]: THE SYSTEM SHALL expose `[Port/Event/Field]` without active implementation in MVP.
+- `SPEC-<CTX>-EXT-001` [Backlog + extension point]: THE SYSTEM SHALL expose `AuthPort` without active implementation in MVP.
 
 ## 7. Acceptance Criteria (`Given / When / Then`)
 <!-- aif:section:acceptance-criteria -->

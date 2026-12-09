@@ -665,13 +665,15 @@ supersedes: [spec-auth]
   try {
     fs.symlinkSync(path.join(scopedDir, '.ai-factory/specs/01-auth.md'), aliasSpecAbs);
     inProjSymlinkCreated = true;
-  } catch {
+  } catch (err) {
     inProjSymlinkCreated = false;
+    console.warn(`WARN: symlinks unavailable (${err.code ?? err.message}); skipping in-project symlink dedup test`);
   }
   if (inProjSymlinkCreated) {
     const symlinkPin = await pinPlanSpecContext(scopedDir, '.ai-factory/plans/auth-only.md', {
       specs: ['.ai-factory/specs/01-auth.md', '.ai-factory/specs/04-auth-alias.md'],
       dryRun: true,
+      prune: true,
     });
     const authPins = symlinkPin.pinned.filter(p => p.file.includes('01-auth') || p.file.includes('04-auth-alias'));
     assert.equal(authPins.length, 1, 'In-project symlinked spec passed alongside its target must deduplicate to 1 pinned entry');

@@ -52,6 +52,7 @@ import {
   SPEC_MODULAR_MARKER,
   stripBomAndNormalizeLf,
   stripYamlInlineComment,
+  TRACE_REQ_LIKE_SPEC_ID_RE,
   tryResolveExternalSpec,
   VALID_SPEC_STATUSES,
 } from './shared.js';
@@ -74,6 +75,18 @@ const VALID_VERIFICATION_METHODS = new Set([
   'security-audit',
   'static',
 ]);
+
+const PLACEHOLDER_EXTENSION_CONTRACT_RE = /^(?:\[.*\]|[—–-]+|tbd|todo|n\/?a|none|null|unknown|\.{2,}|…|\?+)$/i;
+
+function normalizeExtensionContract(value: string): string {
+  return value.replace(/`/g, '').trim();
+}
+
+/** A reserved seam is only real when it names an interface/port, event, column, enum, or hook. */
+function isPlaceholderExtensionContract(value: string): boolean {
+  const clean = normalizeExtensionContract(value);
+  return clean === '' || PLACEHOLDER_EXTENSION_CONTRACT_RE.test(clean);
+}
 
 /**
  * Run deterministic read-only specification consistency, coverage, and plan-drift checks.
@@ -323,7 +336,10 @@ async function checkSpecsWithContext(
   const idOwners = new Map<string, string[]>();
   const specIdOwners = new Map<string, string[]>();
   const frontmatterGraph = new Map<string, SpecFrontmatter>();
-  const overviewCaps = new Map<string, { statusTag: ScopeRow['statusTag']; file: string }>();
+  const overviewCaps = new Map<
+    string,
+    { statusTag: ScopeRow['statusTag']; contextName: string; linkedReqs: string; extensionContract: string; file: string }
+  >();
   const referencedExtIds = new Set<string>();
   const allAcRows: Array<{ file: string; acId: string; linkedReqIds: string[]; category: string }> = [];
 
@@ -589,7 +605,7 @@ async function checkSpecsWithContext(
         }
         for (const malformedAc of findMalformedAcceptanceCriteriaRows(sections)) {
           findings.push({
-            level: 'warn',
+            level: 'fail',
             file: rel,
             ...optionalLineProp(malformedAc.acId ? findLineNumber(content, malformedAc.acId) : undefined),
             id: fm?.id,
@@ -597,9 +613,11 @@ async function checkSpecsWithContext(
             message:
               malformedAc.reason === 'missing-header'
                 ? 'Acceptance Criteria table is missing the AC ID or Linked Req(s) column; its rows are ignored by traceability checks.'
-                : malformedAc.reason === 'invalid-id'
-                  ? `Acceptance Criteria row has invalid AC ID "${malformedAc.acId}" (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.`
-                  : `Acceptance Criteria row ${malformedAc.acId} is missing its Linked Req(s) column; the row is ignored by traceability checks.`,
+                : malformedAc.reason === 'missing-id'
+                  ? 'Acceptance Criteria row has no AC ID (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.'
+                  : malformedAc.reason === 'invalid-id'
+                    ? `Acceptance Criteria row has invalid AC ID "${malformedAc.acId}" (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.`
+                    : `Acceptance Criteria row ${malformedAc.acId} is missing its Linked Req(s) column; the row is ignored by traceability checks.`,
           });
         }
       } else {
@@ -834,6 +852,17 @@ async function checkSpecsWithContext(
   }
 
   const declaredIds = new Set(specIdOwners.keys());
+  // Active CAP/AC links may only resolve to non-superseded declarations; keep historical IDs
+  // separate so a reference into a superseded context is diagnosed instead of silently accepted.
+  const activeDeclaredIds = new Set<string>();
+  const historicalDeclaredIds = new Set<string>();
+  for (const [specId, owners] of specIdOwners) {
+    if (owners.some(ownerRel => fileHashes.get(ownerRel)?.status?.toLowerCase() !== 'superseded')) {
+      activeDeclaredIds.add(specId);
+    } else {
+      historicalDeclaredIds.add(specId);
+    }
+  }
 
   let overviewScopeRows: ScopeRow[] = [];
 
@@ -905,7 +934,13 @@ async function checkSpecsWithContext(
               });
             }
           } else {
-            overviewCaps.set(row.capId, { statusTag: row.statusTag, file: overviewRel });
+            overviewCaps.set(row.capId, {
+              statusTag: row.statusTag,
+              contextName: row.contextName,
+              linkedReqs: row.linkedReqs,
+              extensionContract: row.extensionContract,
+              file: overviewRel,
+            });
           }
         }
         if (row.malformed) {
@@ -938,24 +973,36 @@ async function checkSpecsWithContext(
         for (const tok of linkedTokens) {
           if (/^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(tok)) referencedExtIds.add(tok);
         }
-        const missingLinks = linkedTokens.filter(token => !declaredIds.has(token));
-        if (missingLinks.length > 0) {
+        const missingLinks = linkedTokens.filter(token => !activeDeclaredIds.has(token));
+        const supersededLinks = missingLinks.filter(token => historicalDeclaredIds.has(token));
+        const unknownLinks = missingLinks.filter(token => !historicalDeclaredIds.has(token));
+        if (unknownLinks.length > 0) {
           findings.push({
             level: 'fail',
             file: overviewRel,
             ...optionalLineProp(row.capId ? findLineNumber(overviewContent, row.capId) : undefined),
             id: row.capId,
             code: 'spec-broken-link',
-            message: `Capability ${row.capId ?? '(unknown)'} references undeclared SPEC ID(s): ${missingLinks.join(', ')}.`,
+            message: `Capability ${row.capId ?? '(unknown)'} references undeclared SPEC ID(s): ${unknownLinks.join(', ')}.`,
+          });
+        }
+        if (supersededLinks.length > 0) {
+          findings.push({
+            level: 'fail',
+            file: overviewRel,
+            ...optionalLineProp(row.capId ? findLineNumber(overviewContent, row.capId) : undefined),
+            id: row.capId,
+            code: 'spec-superseded-link',
+            message: `Capability ${row.capId ?? '(unknown)'} references superseded SPEC ID(s): ${supersededLinks.join(', ')}. Link an active requirement instead.`,
           });
         }
 
         if (row.statusTag === 'mvp') {
           const hasDeclaredReq = linkedTokens.some(
-            token => declaredIds.has(token) && REQ_LIKE_SPEC_ID_RE.test(token),
+            token => activeDeclaredIds.has(token) && REQ_LIKE_SPEC_ID_RE.test(token),
           );
           const hasDeclaredAc = linkedTokens.some(
-            token => declaredIds.has(token) && /^SPEC-[A-Z0-9-]+-AC-\d+$/.test(token),
+            token => activeDeclaredIds.has(token) && /^SPEC-[A-Z0-9-]+-AC-\d+$/.test(token),
           );
           if (!hasDeclaredReq || !hasDeclaredAc) {
             findings.push({
@@ -991,8 +1038,19 @@ async function checkSpecsWithContext(
             }
           }
         } else if (row.statusTag === 'ext') {
+          if (isPlaceholderExtensionContract(row.extensionContract)) {
+            const contract = normalizeExtensionContract(row.extensionContract);
+            findings.push({
+              level: 'fail',
+              file: overviewRel,
+              ...optionalLineProp(row.capId ? findLineNumber(overviewContent, row.capId) : undefined),
+              id: row.capId,
+              code: 'spec-ext-missing-contract',
+              message: `[Backlog + extension point] capability ${row.capId ?? '(unknown)'} must name a concrete Extension Contract (interface/port, event, DB column, enum value, or config hook); found ${contract ? `"${contract}"` : 'an empty value'}.`,
+            });
+          }
           const extTokens = linkedTokens.filter(
-            token => declaredIds.has(token) && /^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(token),
+            token => activeDeclaredIds.has(token) && /^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(token),
           );
           if (extTokens.length === 0) {
             findings.push({
@@ -1040,6 +1098,17 @@ async function checkSpecsWithContext(
       for (const tok of extractSpecTokens(row.linkedReqs)) {
         if (/^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(tok)) referencedExtIds.add(tok);
       }
+      if (row.statusTag === 'ext' && isPlaceholderExtensionContract(row.extensionContract)) {
+        const contract = normalizeExtensionContract(row.extensionContract);
+        findings.push({
+          level: 'fail',
+          file: rel,
+          ...optionalLineProp(row.capId ? findLineNumber(content, row.capId) : undefined),
+          id: row.capId,
+          code: 'spec-ext-missing-contract',
+          message: `Layer 3 [Backlog + extension point] row ${row.capId ?? '(unknown)'} must name a concrete Extension Contract (interface/port, event, DB column, enum value, or config hook); found ${contract ? `"${contract}"` : 'an empty value'}.`,
+        });
+      }
       if (!row.capId || !CAP_ID_RE.test(row.capId)) continue;
       const owners = contextCapOwners.get(row.capId) ?? [];
       if (!owners.includes(rel)) {
@@ -1077,6 +1146,57 @@ async function checkSpecsWithContext(
           code: 'spec-cap-status-mismatch',
           message: `Capability "${row.capId}" status disagrees with 00-overview.md Master Scope Register.`,
         });
+      }
+      // 00-overview.md is the single source of truth; Layer 3 must mirror its definition.
+      if (overviewCap && rowSeenCount === 1) {
+        const rowLineProp = optionalLineProp(findLineNumber(content, row.capId));
+        const overviewLinked = new Set(extractSpecTokens(overviewCap.linkedReqs));
+        const contextLinked = new Set(extractSpecTokens(row.linkedReqs));
+        const onlyOverview = [...overviewLinked].filter(tok => !contextLinked.has(tok)).sort(compareCodePoints);
+        const onlyContext = [...contextLinked].filter(tok => !overviewLinked.has(tok)).sort(compareCodePoints);
+        if (onlyOverview.length > 0 || onlyContext.length > 0) {
+          const details = [
+            onlyOverview.length > 0 ? `missing in Layer 3: ${onlyOverview.join(', ')}` : '',
+            onlyContext.length > 0 ? `extra in Layer 3: ${onlyContext.join(', ')}` : '',
+          ].filter(Boolean).join('; ');
+          findings.push({
+            level: 'fail',
+            file: rel,
+            ...rowLineProp,
+            id: row.capId,
+            code: 'spec-cap-definition-mismatch',
+            message: `Capability "${row.capId}" Linked Reqs disagree with 00-overview.md Master Scope Register (${details}).`,
+          });
+        }
+        if (overviewCap.statusTag === 'ext' || row.statusTag === 'ext') {
+          const overviewContract = normalizeExtensionContract(overviewCap.extensionContract);
+          const contextContract = normalizeExtensionContract(row.extensionContract);
+          if (overviewContract !== contextContract) {
+            findings.push({
+              level: 'fail',
+              file: rel,
+              ...rowLineProp,
+              id: row.capId,
+              code: 'spec-cap-definition-mismatch',
+              message: `Capability "${row.capId}" Extension Contract "${contextContract || '—'}" disagrees with Master Scope Register "${overviewContract || '—'}".`,
+            });
+          }
+        }
+        if (overviewCap.contextName) {
+          const expectedContextNames = new Set<string>();
+          if (meta.id) expectedContextNames.add(meta.id.replace(/^SPEC-/i, '').toLowerCase());
+          expectedContextNames.add(path.basename(rel, '.md').replace(/^\d+-/, '').toLowerCase());
+          if (!expectedContextNames.has(overviewCap.contextName.toLowerCase())) {
+            findings.push({
+              level: 'fail',
+              file: rel,
+              ...rowLineProp,
+              id: row.capId,
+              code: 'spec-cap-definition-mismatch',
+              message: `Capability "${row.capId}" is attributed to context "${overviewCap.contextName}" in 00-overview.md but defined in "${rel}" (expected ${[...expectedContextNames].join(' or ')}).`,
+            });
+          }
+        }
       }
     }
   }
@@ -1133,18 +1253,32 @@ async function checkSpecsWithContext(
     });
   }
 
-  // Validate that every AC links existing REQ/INV/NFR/EXT IDs.
+  // Validate that every AC links at least one active REQ/INV/NFR/EXT ID and that all links resolve.
   for (const ac of allAcRows) {
-    const missingTargets = ac.linkedReqIds.filter(reqId => !declaredIds.has(reqId));
-    if (missingTargets.length > 0) {
-      const acLine = findLineNumber(fileHashes.get(ac.file)?.content ?? '', ac.acId);
+    const acLine = findLineNumber(fileHashes.get(ac.file)?.content ?? '', ac.acId);
+    const lineProp = acLine !== undefined ? { line: acLine } : {};
+    const requirementLinks = ac.linkedReqIds.filter(reqId => TRACE_REQ_LIKE_SPEC_ID_RE.test(reqId));
+    if (requirementLinks.length === 0) {
       findings.push({
         level: 'fail',
         file: ac.file,
-        ...(acLine !== undefined ? { line: acLine } : {}),
+        ...lineProp,
         id: ac.acId,
-        code: 'spec-broken-link',
-        message: `Acceptance criterion ${ac.acId} references undeclared requirement(s): ${missingTargets.join(', ')}.`,
+        code: 'spec-ac-missing-links',
+        message: `Acceptance criterion ${ac.acId} does not link any requirement (REQ/INV/NFR/EXT); every AC must verify at least one requirement.`,
+      });
+    }
+    for (const reqId of ac.linkedReqIds.filter(id => !activeDeclaredIds.has(id))) {
+      const superseded = historicalDeclaredIds.has(reqId);
+      findings.push({
+        level: 'fail',
+        file: ac.file,
+        ...lineProp,
+        id: ac.acId,
+        code: superseded ? 'spec-superseded-link' : 'spec-broken-link',
+        message: superseded
+          ? `Acceptance criterion ${ac.acId} references superseded requirement "${reqId}"; link an active requirement instead.`
+          : `Acceptance criterion ${ac.acId} references undeclared requirement(s): ${reqId}.`,
       });
     }
   }

@@ -299,7 +299,7 @@ export function parseAcceptanceCriteriaRows(sections: MarkdownSection[]): Array<
 
 export interface MalformedAcceptanceCriteriaRow {
   acId: string;
-  reason: 'invalid-id' | 'missing-columns' | 'missing-header';
+  reason: 'invalid-id' | 'missing-columns' | 'missing-header' | 'missing-id';
 }
 
 /**
@@ -331,7 +331,13 @@ export function findMalformedAcceptanceCriteriaRows(
   for (const cells of table.rows) {
     if (cells.length <= acCol) continue;
     const acId = cells[acCol].replace(/`/g, '').trim();
-    if (!acId) continue;
+    if (!acId) {
+      // Ignore truly blank filler rows; a row with content but no AC ID is malformed.
+      if (cells.some(cell => cell.trim() !== '')) {
+        malformed.push({ acId: '', reason: 'missing-id' });
+      }
+      continue;
+    }
     if (!/^SPEC-[A-Z0-9-]+-AC-\d+$/.test(acId)) {
       malformed.push({ acId, reason: 'invalid-id' });
     } else if (cells.length <= linkedCol) {

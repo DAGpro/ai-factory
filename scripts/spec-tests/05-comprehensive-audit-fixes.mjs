@@ -918,7 +918,7 @@ owners: [product]
 ## Custom Ext <!-- aif:section:extensions -->
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract |
 |---|---|---|---|---|---|
-| \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001\` | — |
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — |
 
 ## ACs <!-- aif:section:acceptance-criteria -->
 | AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |

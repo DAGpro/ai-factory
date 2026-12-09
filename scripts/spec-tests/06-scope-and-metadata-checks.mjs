@@ -995,5 +995,136 @@ Specs:
   assert.ok(statusPinCheck.findings.some(f => f.code === 'spec-pin-missing-version'),
     `spec check must surface pinned specs without a version, got: ${JSON.stringify(statusPinCheck.findings)}`);
 
+  // (s) Audit hardening: ACs must link a requirement, extension points need a real contract,
+  //     Layer 3 must mirror the Master Scope Register, and active artifacts must not link
+  //     requirements that only exist in superseded contexts.
+  const contractGuardDir = path.join(TEMP_DIR, 'spec-contract-guards');
+  ensureSpecProject(contractGuardDir);
+  writeSpecFile(contractGuardDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+| \`SPEC-AUTH-CAP-002\` | \`AUTH\` | SSO | \`[Backlog + extension point]\` | \`SPEC-AUTH-EXT-001, SPEC-AUTH-AC-002\` | \`TBD\` | Backlog |
+`);
+  writeSpecFile(contractGuardDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001\` | — | Missing AC link vs overview |
+| \`SPEC-AUTH-CAP-002\` | SSO | \`[Backlog + extension point]\` | \`SPEC-AUTH-EXT-001, SPEC-AUTH-AC-002\` | — | Placeholder contract |
+
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL log in.
+- \`SPEC-AUTH-EXT-001\` [Backlog + extension point]: THE SYSTEM SHALL expose \`SsoPort\`.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` |  | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+| \`SPEC-AUTH-AC-002\` | \`SPEC-AUTH-EXT-001\` | \`Extension-Contract\` | **Given** a **When** b **Then** c | \`unit\` |
+`);
+  const contractGuardCheck = await checkSpecs(contractGuardDir);
+  const guardFinding = code => contractGuardCheck.findings.find(f => f.code === code);
+  assert.ok(guardFinding('spec-ac-missing-links')?.id === 'SPEC-AUTH-AC-001',
+    `AC without Linked Req(s) must fail as spec-ac-missing-links, got: ${JSON.stringify(contractGuardCheck.findings)}`);
+  assert.ok(contractGuardCheck.findings.filter(f => f.code === 'spec-ext-missing-contract').length === 2,
+    `Placeholder Extension Contract must fail in overview and Layer 3, got: ${JSON.stringify(contractGuardCheck.findings)}`);
+  assert.ok(contractGuardCheck.findings.some(f => f.code === 'spec-cap-definition-mismatch' && f.id === 'SPEC-AUTH-CAP-001'),
+    `Layer 3 Linked Reqs diverging from Master Scope Register must fail as spec-cap-definition-mismatch, got: ${JSON.stringify(contractGuardCheck.findings)}`);
+
+  const supersededLinkDir = path.join(TEMP_DIR, 'spec-superseded-links');
+  ensureSpecProject(supersededLinkDir);
+  writeSpecFile(supersededLinkDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`LEGACY\` | [01-legacy.md](01-legacy.md) | Legacy | Standard | \`superseded\` |
+| 02 | \`AUTH\` | [02-auth.md](02-auth.md) | Auth | Standard | \`accepted\` |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-LEGACY-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+`);
+  writeSpecFile(supersededLinkDir, '01-legacy.md', `---
+id: spec-legacy
+type: spec
+status: superseded
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## 6. Behavioral Requirements
+- \`SPEC-LEGACY-REQ-001\` [MVP]: THE SYSTEM SHALL retire this contract.
+`);
+  writeSpecFile(supersededLinkDir, '02-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-LEGACY-REQ-001, SPEC-AUTH-AC-001\` | — | Active row |
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-LEGACY-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`);
+  const supersededLinkCheck = await checkSpecs(supersededLinkDir);
+  const supersededLinkFindings = supersededLinkCheck.findings.filter(f => f.code === 'spec-superseded-link');
+  assert.ok(supersededLinkFindings.some(f => f.id === 'SPEC-AUTH-CAP-001') &&
+    supersededLinkFindings.some(f => f.id === 'SPEC-AUTH-AC-001'),
+    `References into a superseded-only requirement must be diagnosed for CAP and AC, got: ${JSON.stringify(supersededLinkCheck.findings)}`);
+  assert.ok(!supersededLinkCheck.findings.some(f => f.code === 'spec-broken-link'),
+    `Superseded-only links must not be reported as merely undeclared, got: ${JSON.stringify(supersededLinkCheck.findings)}`);
+  const supersededLinkTrace = await traceSpecs(supersededLinkDir);
+  const supersededCapTrace = supersededLinkTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001');
+  assert.ok(supersededCapTrace && !supersededCapTrace.linkedReqs.includes('SPEC-LEGACY-REQ-001') &&
+    supersededCapTrace.coverage === 'unlinked',
+    `trace must not treat superseded-only requirements as declared, got: ${JSON.stringify(supersededCapTrace)}`);
+
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

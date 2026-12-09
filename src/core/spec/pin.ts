@@ -676,7 +676,10 @@ export async function pinPlanSpecContext(
       `.${path.basename(planAbs)}.tmp-${process.pid}-${Date.now()}-${Math.random().toString(16).slice(2)}`,
     );
     try {
+      const existingMode = await fs.stat(planAbs).then(stats => stats.mode & 0o777).catch(() => undefined);
       await fs.writeFile(tempPath, nextContent, 'utf8');
+      // rename() replaces the inode, so carry the original permission bits over explicitly.
+      if (existingMode !== undefined) await fs.chmod(tempPath, existingMode);
       await fs.rename(tempPath, planAbs);
     } catch (err) {
       await fs.remove(tempPath).catch(() => {});

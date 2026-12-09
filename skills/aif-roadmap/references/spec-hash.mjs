@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Zero-dependency deterministic SHA-256 helper for modular Domain-Driven Specifications.
-// Kept byte-for-byte identical in normalization semantics to `src/core/spec/shared.ts` (re-exported via `src/core/spec.ts`).
+// Kept in lockstep with src/core/spec/hashing.ts and src/core/spec/markdown.ts; scripts/spec-tests asserts parity.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
