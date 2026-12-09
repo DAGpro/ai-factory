@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
-import { assertMatchesSchema, createSpecCliRunner } from './spec-test-helpers.mjs';
+import { assertMatchesSchema, assertSkillAuthorizesSpecTooling, createSpecCliRunner, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } from './spec-test-helpers.mjs';
 import { runPart1 } from './spec-tests/01-structure-and-contracts.mjs';
 import { runPart2 } from './spec-tests/02-pin-and-trace.mjs';
 import { runPart3 } from './spec-tests/03-review-regressions.mjs';
@@ -60,6 +60,7 @@ function exitCodeFromError(err) {
 
 const ROADMAP_REFS = [
   'ROADMAP-REGULAR.md',
+  'ROADMAP-FORMAT.md',
   'SPEC-METHODOLOGY.md',
   'SPEC-NFR-AND-LIFECYCLES.md',
   'SPEC-EARS-AND-GWT.md',
@@ -72,7 +73,7 @@ function read(relPath) {
 }
 
 try {
-  const ctx = { Command, DIST_SPEC_PATH, ROADMAP_REFS, ROOT_DIR, SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, WORKFLOW_SKILLS, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, countOpenQuestions, createSpecCliRunner, execFileSync, exitCodeFromError, extractSectionsOutsideFences, fileURLToPath, findLineNumber, findSection, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, getSpecStatus, installSkills, isActiveSpecContent, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseAcceptanceCriteriaRows, parseSpecFrontmatter, path, pinPlanSpecContext, read, registerSpecCommands, resolveSpecInputPath, resolveSpecProjectRoot, spawnSync, traceSpecs };
+  const ctx = { Command, DIST_SPEC_PATH, ROADMAP_REFS, ROOT_DIR, SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, WORKFLOW_SKILLS, analyzeSpecImpact, assert, assertMatchesSchema, assertSkillAuthorizesSpecTooling, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, countOpenQuestions, createSpecCliRunner, ensurePlansDir, ensureSpecProject, ensureSpecsDir, execFileSync, exitCodeFromError, extractSectionsOutsideFences, fileURLToPath, findLineNumber, findSection, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, getSpecStatus, installSkills, isActiveSpecContent, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseAcceptanceCriteriaRows, parseSpecFrontmatter, path, pinPlanSpecContext, read, registerSpecCommands, resolveSpecInputPath, resolveSpecProjectRoot, spawnSync, traceSpecs, writeConfig, writePlanFile, writeRoadmap, writeSpecFile };
   await runPart1(ctx);
   await runPart2(ctx);
   await runPart3(ctx);

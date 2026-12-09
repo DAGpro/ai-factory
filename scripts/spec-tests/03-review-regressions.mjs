@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 2006-2972.
 export async function runPart3(ctx) {
-  const { TEMP_DIR, assert, checkSpecs, cliPath, computeSpecHash, execFileSync, exitCodeFromError, fs, getSpecStatus, identityPlanRel, normalizeRefSpecForHash, normalizeSpecForHash, os, path, pinPlanSpecContext, repinnedExtra, runSpecCliInProcess, scopedDir, traceSpecs } = ctx;
+  const { TEMP_DIR, assert, checkSpecs, cliPath, computeSpecHash, execFileSync, exitCodeFromError, fs, getSpecStatus, identityPlanRel, normalizeRefSpecForHash, normalizeSpecForHash, os, path, pinPlanSpecContext, repinnedExtra, runSpecCliInProcess, scopedDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
   if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
   if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
   if (ctx.checkSpecs === undefined) throw new Error('spec split: missing context value checkSpecs');
@@ -27,9 +27,9 @@ export async function runPart3(ctx) {
 
   //     (b) checklist items under ### Out of Scope, negative parent bullets, or ## Definition of Done must not leak
   const checklistLeakDir = path.join(TEMP_DIR, 'checklist-leak-fixture');
-  fs.mkdirSync(path.join(checklistLeakDir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(checklistLeakDir);
   fs.mkdirSync(path.join(checklistLeakDir, '.ai-factory/plans/ultra-leak'), { recursive: true });
-  fs.writeFileSync(path.join(checklistLeakDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(checklistLeakDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -47,7 +47,7 @@ version: 1.0.0
 ## 6. Cross-Cutting NFRs
 - \`SPEC-NFR-SEC-001\` [MVP]: THE SYSTEM SHALL validate inputs.
 `);
-  fs.writeFileSync(path.join(checklistLeakDir, '.ai-factory/specs/01-core.md'), `---
+  writeSpecFile(checklistLeakDir, '01-core.md', `---
 id: spec-core
 type: spec
 status: accepted
@@ -70,7 +70,7 @@ depends_on: [spec-overview]
 - None
 `);
   // Also add a superseded context unlinked from 00-overview.md to verify checkSpecs skips superseded cross-checks
-  fs.writeFileSync(path.join(checklistLeakDir, '.ai-factory/specs/02-retired.md'), `---
+  writeSpecFile(checklistLeakDir, '02-retired.md', `---
 id: spec-retired
 type: spec
 status: superseded
@@ -86,8 +86,8 @@ supersedes: [spec-core]
 ## 6. Requirements
 - \`SPEC-RETIRED-REQ-001\` [MVP]: THE SYSTEM SHALL stop.
 `);
-  fs.writeFileSync(path.join(checklistLeakDir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n');
-  fs.writeFileSync(path.join(checklistLeakDir, '.ai-factory/plans/ultra-leak/index.md'), `<!-- aif:plan-mode:ultra -->
+  writeRoadmap(checklistLeakDir, '- [ ] **M1** — Core\n');
+  writePlanFile(checklistLeakDir, 'ultra-leak/index.md', `<!-- aif:plan-mode:ultra -->
 # Ultra Leak Guard Plan
 
 ## Phase Index
@@ -104,7 +104,7 @@ supersedes: [spec-core]
 ## Definition of Done
 - [ ] Confirm SPEC-CORE-CAP-003 is absent
 `);
-  fs.writeFileSync(path.join(checklistLeakDir, '.ai-factory/plans/ultra-leak/phase-01.md'), `## Task 1: Core
+  writePlanFile(checklistLeakDir, 'ultra-leak/phase-01.md', `## Task 1: Core
 Implements SPEC-CORE-REQ-001 and SPEC-NFR-SEC-001.
 
 ### Out of Scope
@@ -131,9 +131,8 @@ Implements SPEC-CORE-REQ-001 and SPEC-NFR-SEC-001.
 
   //     (c) Superseded 00-overview.md must not populate ## Spec Context or report getSpecStatus.active=true
   const supOverviewDir = path.join(TEMP_DIR, 'superseded-overview-pin');
-  fs.mkdirSync(path.join(supOverviewDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(supOverviewDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(supOverviewDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(supOverviewDir);
+  writeSpecFile(supOverviewDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: superseded
@@ -148,7 +147,7 @@ supersedes: [spec-v0]
 | \`SPEC-OLD-CAP-001\` | \`OLD\` | Legacy | \`[MVP]\` | \`SPEC-OLD-REQ-001, SPEC-OLD-AC-001\` | — | M1 |
 | \`SPEC-OLD-CAP-002\` | \`OLD\` | LegacyBacklog | \`[Backlog]\` | — | — | Backlog |
 `);
-  fs.writeFileSync(path.join(supOverviewDir, '.ai-factory/specs/01-active.md'), `---
+  writeSpecFile(supOverviewDir, '01-active.md', `---
 id: spec-active
 type: spec
 status: accepted
@@ -157,7 +156,7 @@ version: 1.0.0
 <!-- aif:spec-mode:modular -->
 # Active
 `);
-  fs.writeFileSync(path.join(supOverviewDir, '.ai-factory/plans/p.md'), '# Plan\n\n## Tasks\n- [ ] Task 1\n');
+  writePlanFile(supOverviewDir, 'p.md', '# Plan\n\n## Tasks\n- [ ] Task 1\n');
   const supStatus = await getSpecStatus(supOverviewDir);
   assert.equal(supStatus.active, false, 'getSpecStatus must report active: false when 00-overview.md is superseded');
   const supPin = await pinPlanSpecContext(supOverviewDir, '.ai-factory/plans/p.md', { dryRun: true });
@@ -169,8 +168,8 @@ version: 1.0.0
 
   // Active overview without Master Scope Register must produce a trace gap, not pass
   const noScopeDir = path.join(TEMP_DIR, 'trace-no-scope');
-  fs.mkdirSync(path.join(noScopeDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(noScopeDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(noScopeDir);
+  writeSpecFile(noScopeDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -215,10 +214,9 @@ Specs:
   );
 
   const symlinkPlanDir = path.join(TEMP_DIR, 'symlink-plan-fixture');
-  fs.mkdirSync(path.join(symlinkPlanDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(symlinkPlanDir, '.ai-factory/plans'), { recursive: true });
+  ensureSpecProject(symlinkPlanDir);
   fs.mkdirSync(path.join(symlinkPlanDir, 'shared-plans'), { recursive: true });
-  fs.writeFileSync(path.join(symlinkPlanDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(symlinkPlanDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -315,9 +313,8 @@ Example changelog block
 
   // Shared cross-cutting SPEC-NFR-* across multiple [MVP] CAPs must not cause false-positive coverage
   const sharedNfrDir = path.join(TEMP_DIR, 'shared-nfr-trace');
-  fs.mkdirSync(path.join(sharedNfrDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(sharedNfrDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(sharedNfrDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(sharedNfrDir);
+  writeSpecFile(sharedNfrDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -335,7 +332,7 @@ version: 1.0.0
 ## 6. Cross-Cutting NFRs
 - \`SPEC-NFR-SEC-001\` [MVP]: THE SYSTEM SHALL validate inputs.
 `);
-  fs.writeFileSync(path.join(sharedNfrDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(sharedNfrDir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -351,7 +348,7 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
-  fs.writeFileSync(path.join(sharedNfrDir, '.ai-factory/specs/02-billing.md'), `---
+  writeSpecFile(sharedNfrDir, '02-billing.md', `---
 id: spec-billing
 type: spec
 status: accepted
@@ -369,7 +366,7 @@ depends_on: [spec-overview]
 | \`SPEC-BILLING-AC-001\` | \`SPEC-BILLING-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
   // Superseded context carries Extension-Contract AC for SPEC-BILLING-EXT-001 and an obsolete broken AC link
-  fs.writeFileSync(path.join(sharedNfrDir, '.ai-factory/specs/03-old-billing.md'), `---
+  writeSpecFile(sharedNfrDir, '03-old-billing.md', `---
 id: spec-old-billing
 type: spec
 status: superseded
@@ -384,8 +381,8 @@ supersedes: [spec-billing]
 | \`SPEC-BILLING-AC-002\` | \`SPEC-BILLING-EXT-001\` | \`Extension-Contract\` | **Given** p **When** c **Then** ok | \`unit\` |
 | \`SPEC-OLD-AC-001\` | \`SPEC-DELETED-REQ-999\` | \`Positive\` | **Given** x **When** y **Then** z | \`unit\` |
 `);
-  fs.writeFileSync(path.join(sharedNfrDir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Auth\n- [ ] **M2** — Billing\n');
-  fs.writeFileSync(path.join(sharedNfrDir, '.ai-factory/plans/auth-only.md'), `# Auth Plan
+  writeRoadmap(sharedNfrDir, '- [ ] **M1** — Auth\n- [ ] **M2** — Billing\n');
+  writePlanFile(sharedNfrDir, 'auth-only.md', `# Auth Plan
 
 ## 1. Tasks
 - [ ] Task 1: Implement SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, and SPEC-NFR-SEC-001
@@ -408,8 +405,8 @@ supersedes: [spec-billing]
 
   // Superseded 00-overview.md must not produce spec-unindexed-context or spec-unknown-cap in checkSpecs
   const supOvCheckDir = path.join(TEMP_DIR, 'sup-overview-check');
-  fs.mkdirSync(path.join(supOvCheckDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(supOvCheckDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(supOvCheckDir);
+  writeSpecFile(supOvCheckDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: superseded
@@ -423,7 +420,7 @@ supersedes: [spec-v0]
 |---|---|---|---|---|---|---|
 | \`SPEC-OLD-CAP-001\` | \`OLD\` | Old | \`[MVP]\` | \`SPEC-OLD-REQ-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(supOvCheckDir, '.ai-factory/specs/01-new.md'), `---
+  writeSpecFile(supOvCheckDir, '01-new.md', `---
 id: spec-new
 type: spec
 status: accepted
@@ -451,9 +448,9 @@ version: 1.0.0
 
   // All-superseded spec suite under workflow.spec_policy: required must emit spec-inactive-dir in checkSpecs
   const allSupDir = path.join(TEMP_DIR, 'all-superseded-required');
-  fs.mkdirSync(path.join(allSupDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(allSupDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
-  fs.writeFileSync(path.join(allSupDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(allSupDir);
+  writeConfig(allSupDir, 'workflow:\n  spec_policy: required\n');
+  writeSpecFile(allSupDir, '00-overview.md', `---
 id: spec-overview-old
 type: spec
 status: superseded
@@ -478,8 +475,8 @@ supersedes: [spec-v0]
 
   // Pre-heading prose clears pending section tag, and empty section tag does not leak to following section
   const tagLeakDir = path.join(TEMP_DIR, 'section-tag-leak');
-  fs.mkdirSync(path.join(tagLeakDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(tagLeakDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(tagLeakDir);
+  writeSpecFile(tagLeakDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -507,7 +504,7 @@ Introductory prose resets any earlier stray section marker.
 |---|---|---|---|---|---|---|
 | \`SPEC-TAG-CAP-001\` | \`TAG\` | Feature | \`[MVP]\` | \`SPEC-TAG-REQ-001, SPEC-TAG-AC-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(tagLeakDir, '.ai-factory/specs/01-tag.md'), `---
+  writeSpecFile(tagLeakDir, '01-tag.md', `---
 id: spec-tag
 type: spec
 status: accepted
@@ -532,7 +529,7 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-TAG-AC-001\` | \`SPEC-TAG-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
-  fs.writeFileSync(path.join(tagLeakDir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Tag\n');
+  writeRoadmap(tagLeakDir, '- [ ] **M1** — Tag\n');
   const tagLeakCheck = await checkSpecs(tagLeakDir);
   assert.equal(tagLeakCheck.status, 'pass', `Section tag non-leakage fixture must pass checkSpecs: ${JSON.stringify(tagLeakCheck.findings)}`);
   assert.equal(tagLeakCheck.contexts[0].mvpCount, 0, 'Empty section with <!-- aif:section:extensions --> must not count rows from following section');
@@ -549,7 +546,7 @@ depends_on: [spec-overview]
 
   // In-project symlinked ultra bundle directory in plansDir is checked and traced
   const sharedUltraTarget = path.join(tagLeakDir, 'shared-ultra-bundle');
-  fs.mkdirSync(path.join(tagLeakDir, '.ai-factory/plans'), { recursive: true });
+  ensurePlansDir(tagLeakDir);
   fs.mkdirSync(sharedUltraTarget, { recursive: true });
   fs.writeFileSync(path.join(sharedUltraTarget, 'index.md'), `<!-- aif:plan-mode:ultra -->
 # Shared Ultra
@@ -597,9 +594,9 @@ version: 1.0.0
   // Task H2 heading with SPEC-* token (without body repetition) must trace MVP coverage,
   // while negative Task H2 heading must not flag leaked
   const headingTraceDir = path.join(TEMP_DIR, 'task-heading-trace');
-  fs.mkdirSync(path.join(headingTraceDir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(headingTraceDir);
   fs.mkdirSync(path.join(headingTraceDir, '.ai-factory/plans/u1'), { recursive: true });
-  fs.writeFileSync(path.join(headingTraceDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(headingTraceDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -613,7 +610,7 @@ version: 1.0.0
 | \`SPEC-H-CAP-001\` | \`H\` | Covered | \`[MVP]\` | \`SPEC-H-REQ-001, SPEC-H-AC-001\` | — | M1 |
 | \`SPEC-H-CAP-002\` | \`H\` | Deferred | \`[Backlog]\` | — | — | Backlog |
 `);
-  fs.writeFileSync(path.join(headingTraceDir, '.ai-factory/specs/01-h.md'), `---
+  writeSpecFile(headingTraceDir, '01-h.md', `---
 id: spec-h
 type: spec
 status: accepted
@@ -629,12 +626,12 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-H-AC-001\` | \`SPEC-H-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
-  fs.writeFileSync(path.join(headingTraceDir, '.ai-factory/plans/u1/index.md'), `<!-- aif:plan-mode:ultra -->
+  writePlanFile(headingTraceDir, 'u1/index.md', `<!-- aif:plan-mode:ultra -->
 # Ultra Heading Trace
 ## Phase Index
 1. [Phase 1](phase-01.md) — Tasks 1-2
 `);
-  fs.writeFileSync(path.join(headingTraceDir, '.ai-factory/plans/u1/phase-01.md'), `## Task 1: Implement SPEC-H-REQ-001 and SPEC-H-AC-001
+  writePlanFile(headingTraceDir, 'u1/phase-01.md', `## Task 1: Implement SPEC-H-REQ-001 and SPEC-H-AC-001
 ### Intent
 Details without repeating IDs.
 
@@ -660,7 +657,7 @@ Guardrail only.
     brokenSymlinkCreated = false;
   }
   if (brokenSymlinkCreated) {
-    fs.writeFileSync(path.join(headingTraceDir, '.ai-factory/plans/broken-ref.md'), `# Broken Ref
+    writePlanFile(headingTraceDir, 'broken-ref.md', `# Broken Ref
 ## Spec Context
 Specs:
 - \`broken-escape.md\` (Version: 1.0.0, Status: accepted, SHA256: ${'a'.repeat(64)})
@@ -683,7 +680,7 @@ Specs:
   }
 
   // Refresh-mode pinPlanSpecContext must also reject explicit .. path-escape in ## Spec Context
-  fs.writeFileSync(path.join(headingTraceDir, '.ai-factory/plans/escape-ref.md'), `# Escape Ref
+  writePlanFile(headingTraceDir, 'escape-ref.md', `# Escape Ref
 ## Spec Context
 Specs:
 - \`../outside.md\` (Version: 1.0.0, Status: accepted, SHA256: ${'a'.repeat(64)})
@@ -696,9 +693,9 @@ Specs:
 
   // 20. Numbered phase task heading (## 1. Task: ...) and shared context-prefixed NFR (SPEC-BILLING-NFR-*)
   const ctxNfrDir = path.join(TEMP_DIR, 'ctx-nfr-heading-trace');
-  fs.mkdirSync(path.join(ctxNfrDir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(ctxNfrDir);
   fs.mkdirSync(path.join(ctxNfrDir, '.ai-factory/plans/u1'), { recursive: true });
-  fs.writeFileSync(path.join(ctxNfrDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(ctxNfrDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -712,7 +709,7 @@ version: 1.0.0
 | \`SPEC-BILLING-CAP-001\` | \`BILLING\` | Charge | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001, SPEC-BILLING-NFR-001\` | — | M1 |
 | \`SPEC-BILLING-CAP-002\` | \`BILLING\` | Refund | \`[MVP]\` | \`SPEC-BILLING-REQ-002, SPEC-BILLING-AC-002, SPEC-BILLING-NFR-001\` | — | M2 |
 `);
-  fs.writeFileSync(path.join(ctxNfrDir, '.ai-factory/specs/01-billing.md'), `---
+  writeSpecFile(ctxNfrDir, '01-billing.md', `---
 id: spec-billing
 type: spec
 status: accepted
@@ -731,12 +728,12 @@ depends_on: [spec-overview]
 | \`SPEC-BILLING-AC-001\` | \`SPEC-BILLING-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 | \`SPEC-BILLING-AC-002\` | \`SPEC-BILLING-REQ-002\` | \`Positive\` | **Given** x **When** y **Then** z | \`unit\` |
 `);
-  fs.writeFileSync(path.join(ctxNfrDir, '.ai-factory/plans/u1/index.md'), `<!-- aif:plan-mode:ultra -->
+  writePlanFile(ctxNfrDir, 'u1/index.md', `<!-- aif:plan-mode:ultra -->
 # Ultra Numbered Phase Heading
 ## Phase Index
 1. [Phase 1](phase-01.md) — Task 1
 `);
-  fs.writeFileSync(path.join(ctxNfrDir, '.ai-factory/plans/u1/phase-01.md'), `## 1. Task: Implement charge
+  writePlanFile(ctxNfrDir, 'u1/phase-01.md', `## 1. Task: Implement charge
 Covers SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001, and SPEC-BILLING-NFR-001 without checkboxes.
 `);
   const ctxNfrTrace = await traceSpecs(ctxNfrDir);
@@ -752,8 +749,8 @@ Covers SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001, and SPEC-BILLING-NFR-001 witho
   );
 
   // Numbered skipped checklist headings (## 5. Out of Scope, ## 6. Definition of Done) and numbered ## 1. Phase Index
-  fs.writeFileSync(path.join(ctxNfrDir, '.ai-factory/specs/00-overview.md'), `${fs.readFileSync(path.join(ctxNfrDir, '.ai-factory/specs/00-overview.md'), 'utf8')}| \`SPEC-BILLING-CAP-003\` | \`BILLING\` | Crypto | \`[Backlog]\` | — | — | Backlog |\n`);
-  fs.writeFileSync(path.join(ctxNfrDir, '.ai-factory/plans/u1/index.md'), `<!-- aif:plan-mode:ultra -->
+  writeSpecFile(ctxNfrDir, '00-overview.md', `${fs.readFileSync(path.join(ctxNfrDir, '.ai-factory/specs/00-overview.md'), 'utf8')}| \`SPEC-BILLING-CAP-003\` | \`BILLING\` | Crypto | \`[Backlog]\` | — | — | Backlog |\n`);
+  writePlanFile(ctxNfrDir, 'u1/index.md', `<!-- aif:plan-mode:ultra -->
 # Ultra Numbered Phase Heading
 ## 1. Phase Index
 1. [Phase 1](phase-01.md) — Task 1
@@ -764,7 +761,7 @@ Covers SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001, and SPEC-BILLING-NFR-001 witho
 ## 6. Definition of Done
 - [ ] Verify SPEC-BILLING-CAP-003 stays excluded
 `);
-  fs.writeFileSync(path.join(ctxNfrDir, '.ai-factory/plans/u1/phase-01.md'), `## 1. Task: Implement charge
+  writePlanFile(ctxNfrDir, 'u1/phase-01.md', `## 1. Task: Implement charge
 Covers SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001, and SPEC-BILLING-NFR-001 without checkboxes.
 
 ## 2. Definition of Done
@@ -802,8 +799,8 @@ Specs:
   );
 
   const strictGhDir = path.join(TEMP_DIR, 'strict-github-warnings');
-  fs.mkdirSync(path.join(strictGhDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(strictGhDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(strictGhDir);
+  writeSpecFile(strictGhDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -815,7 +812,7 @@ version: 1.0.0
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
 `);
-  fs.writeFileSync(path.join(strictGhDir, '.ai-factory/specs/notes.md'), '# Unmarked legacy file\n');
+  writeSpecFile(strictGhDir, 'notes.md', '# Unmarked legacy file\n');
   const strictGhRes = await runSpecCliInProcess(strictGhDir, ['check', '--format', 'github', '--strict']);
   assert.equal(strictGhRes.status, 1, 'spec check --format github --strict must exit 1 on warning findings');
   assert.ok(
@@ -836,7 +833,7 @@ version: 1.0.0
 
   // Flagless refresh when paths.specs has no 00-overview.md but plan already pins an external spec
   const extOnlyDir = path.join(TEMP_DIR, 'external-refresh-no-overview');
-  fs.mkdirSync(path.join(extOnlyDir, '.ai-factory/plans'), { recursive: true });
+  ensurePlansDir(extOnlyDir);
   fs.mkdirSync(path.join(extOnlyDir, 'docs/specs'), { recursive: true });
   const extOnlySpecRel = 'docs/specs/standalone.md';
   fs.writeFileSync(path.join(extOnlyDir, extOnlySpecRel), `---
@@ -871,8 +868,8 @@ version: 1.0.0
   assert.equal(emptyDirRes.status, 1, 'spec check --dir "" must fail explicitly instead of scanning project root');
 
   const preHeadingDir = path.join(TEMP_DIR, 'pre-heading-section-tag');
-  fs.mkdirSync(path.join(preHeadingDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(preHeadingDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(preHeadingDir);
+  writeSpecFile(preHeadingDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -896,7 +893,7 @@ owners: [product]
 |---|---|---|---|---|---|---|
 | \`SPEC-PRE-CAP-001\` | \`PRE\` | Item | \`[MVP]\` | \`SPEC-PRE-REQ-001, SPEC-PRE-AC-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(preHeadingDir, '.ai-factory/specs/01-pre.md'), `---
+  writeSpecFile(preHeadingDir, '01-pre.md', `---
 id: spec-pre
 type: spec
 status: accepted
@@ -924,7 +921,7 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-PRE-AC-001\` | \`SPEC-PRE-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
-  fs.writeFileSync(path.join(preHeadingDir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Pre\n');
+  writeRoadmap(preHeadingDir, '- [ ] **M1** — Pre\n');
   const preHeadingCheck = await checkSpecs(preHeadingDir);
   assert.equal(preHeadingCheck.status, 'pass', `Pre-heading section markers on localized headings must pass checkSpecs: ${JSON.stringify(preHeadingCheck.findings)}`);
   assert.equal(preHeadingCheck.contexts[0]?.mvpCount, 1, 'Pre-heading <!-- aif:section:extensions --> must attach to the following ## heading, not the preceding untagged section');

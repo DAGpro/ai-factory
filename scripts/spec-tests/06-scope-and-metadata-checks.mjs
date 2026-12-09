@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 4904-5884.
 export async function runPart6(ctx) {
-  const { ROOT_DIR, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, execFileSync, extractSectionsOutsideFences, findLineNumber, fs, lineDiagDir, parseAcceptanceCriteriaRows, path, pinPlanSpecContext, read, reportSchema, runSpecCliInProcess, traceSpecs } = ctx;
+  const { ROOT_DIR, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, execFileSync, extractSectionsOutsideFences, findLineNumber, fs, lineDiagDir, parseAcceptanceCriteriaRows, path, pinPlanSpecContext, read, reportSchema, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
   if (ctx.ROOT_DIR === undefined) throw new Error('spec split: missing context value ROOT_DIR');
   if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
   if (ctx.analyzeSpecImpact === undefined) throw new Error('spec split: missing context value analyzeSpecImpact');
@@ -22,7 +22,7 @@ export async function runPart6(ctx) {
   if (ctx.reportSchema === undefined) throw new Error('spec split: missing context value reportSchema');
   if (ctx.runSpecCliInProcess === undefined) throw new Error('spec split: missing context value runSpecCliInProcess');
   if (ctx.traceSpecs === undefined) throw new Error('spec split: missing context value traceSpecs');
-  fs.writeFileSync(path.join(lineDiagDir, '.ai-factory/specs/01-core.md'), `---
+  writeSpecFile(lineDiagDir, '01-core.md', `---
 id: spec-core
 type: spec
 status: accepted
@@ -80,9 +80,8 @@ version: 1.0.0
   // (r) parsePlanSpecContext ignores HTML-commented spec bullets inside ## Spec Context,
   //     and frontmatter graph findings report file & line
   const fmLineDir = path.join(TEMP_DIR, 'fm-graph-lines');
-  fs.mkdirSync(path.join(fmLineDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(fmLineDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(fmLineDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(fmLineDir);
+  writeSpecFile(fmLineDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -102,7 +101,7 @@ owners: [product]
 |---|---|---|---|---|---|---|
 | \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | TBD |
 `);
-  fs.writeFileSync(path.join(fmLineDir, '.ai-factory/specs/01-core.md'), `---
+  writeSpecFile(fmLineDir, '01-core.md', `---
 id: spec-core
 type: spec
 status: accepted
@@ -123,7 +122,7 @@ affects:
 |---|---|---|---|---|
 | \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
-  fs.writeFileSync(path.join(fmLineDir, '.ai-factory/specs/02-old.md'), `---
+  writeSpecFile(fmLineDir, '02-old.md', `---
 id: spec-old
 type: spec
 status: superseded
@@ -132,7 +131,7 @@ supersedes: [spec-old]
 ---
 <!-- aif:spec-mode:modular -->
 `);
-  fs.writeFileSync(path.join(fmLineDir, '.ai-factory/plans/commented-ref.md'), `# Plan
+  writePlanFile(fmLineDir, 'commented-ref.md', `# Plan
 
 ## Spec Context
 Specs:
@@ -162,8 +161,8 @@ Specs:
 
   // (s) spec-duplicate-artifact-id, spec-duplicate-id, spec-dependency-cycle file/line anchors & YAML comment skipping in findFrontmatterFieldLine
   const dupCycleDir = path.join(TEMP_DIR, 'dup-cycle-lines');
-  fs.mkdirSync(path.join(dupCycleDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(dupCycleDir);
+  writeSpecFile(dupCycleDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -175,7 +174,7 @@ version: 1.0.0
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
 `);
-  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/01-a.md'), `---
+  writeSpecFile(dupCycleDir, '01-a.md', `---
 id: spec-a
 type: spec
 status: accepted
@@ -187,7 +186,7 @@ depends_on: # spec-b
 <!-- aif:spec-mode:modular -->
 - \`SPEC-A-REQ-001\` [MVP]: Rule A.
 `);
-  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/02-b.md'), `---
+  writeSpecFile(dupCycleDir, '02-b.md', `---
 id: spec-b
 type: spec
 status: accepted
@@ -197,7 +196,7 @@ depends_on: [spec-a]
 <!-- aif:spec-mode:modular -->
 - \`SPEC-A-REQ-001\` [MVP]: Duplicate REQ.
 `);
-  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/03-c.md'), `---
+  writeSpecFile(dupCycleDir, '03-c.md', `---
 id: spec-dup
 type: spec
 status: accepted
@@ -205,7 +204,7 @@ version: 1.0.0
 ---
 <!-- aif:spec-mode:modular -->
 `);
-  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/04-d.md'), `---
+  writeSpecFile(dupCycleDir, '04-d.md', `---
 id: spec-dup
 type: spec
 status: accepted
@@ -289,8 +288,8 @@ version: 1.0.1
 
   // (u) findLineNumber strips BOM and prefers declaration lines (| `SPEC-...` / - `SPEC-...`) over earlier prose mentions
   const declLineDir = path.join(TEMP_DIR, 'decl-line-preference');
-  fs.mkdirSync(path.join(declLineDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(declLineDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(declLineDir);
+  writeSpecFile(declLineDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -310,7 +309,7 @@ owners: [product]
 |---|---|---|---|---|---|---|
 | \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | TBD |
 `);
-  fs.writeFileSync(path.join(declLineDir, '.ai-factory/specs/01-core.md'), `\uFEFF---
+  writeSpecFile(declLineDir, '01-core.md', `\uFEFF---
 id: spec-core
 type: spec
 status: accepted
@@ -353,9 +352,8 @@ See \`SPEC-CORE-AC-001\` in the acceptance criteria table below for verification
 
   // (v) traceSpecs summary.byMilestone merges mixed-case milestone names (e.g. m1 and M1) case-insensitively
   const mixedCaseMsDir = path.join(TEMP_DIR, 'mixed-case-milestone');
-  fs.mkdirSync(path.join(mixedCaseMsDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(mixedCaseMsDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(mixedCaseMsDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(mixedCaseMsDir);
+  writeSpecFile(mixedCaseMsDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -376,7 +374,7 @@ owners: [product]
 | \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | M1 |
 | \`SPEC-CORE-CAP-002\` | \`CORE\` | Logout | \`[MVP]\` | \`SPEC-CORE-REQ-002, SPEC-CORE-AC-002\` | — | m1 |
 `);
-  fs.writeFileSync(path.join(mixedCaseMsDir, '.ai-factory/specs/01-core.md'), `---
+  writeSpecFile(mixedCaseMsDir, '01-core.md', `---
 id: spec-core
 type: spec
 status: accepted
@@ -414,8 +412,8 @@ owners: [product]
 
   // 33. Scope-register parsing and duplicate ## Spec Context guards
   const parseGuardDir = path.join(TEMP_DIR, 'scope-parse-guard');
-  fs.mkdirSync(path.join(parseGuardDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(parseGuardDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(parseGuardDir);
+  writeSpecFile(parseGuardDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -440,7 +438,7 @@ version: 1.0.0
     `GFM single-dash table separators must be parsed, got: ${JSON.stringify(singleDashCheck.findings)}`,
   );
 
-  fs.writeFileSync(path.join(parseGuardDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(parseGuardDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -465,7 +463,7 @@ No table here yet.
   );
   assert.equal(noTableTrace.hasGaps, true, 'trace must treat an unparseable scope register as a coverage gap');
 
-  fs.writeFileSync(path.join(parseGuardDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(parseGuardDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -492,7 +490,7 @@ version: 1.0.0
   assert.ok(malformedScopeMermaid.stdout.includes('%% WARN [spec-trace-scope-unparseable]'),
     `mermaid trace must embed warnings as comments, got: ${malformedScopeMermaid.stdout}`);
 
-  fs.writeFileSync(path.join(parseGuardDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(parseGuardDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -524,9 +522,8 @@ status: active
   );
 
   const dupCtxDir = path.join(TEMP_DIR, 'duplicate-spec-context');
-  fs.mkdirSync(path.join(dupCtxDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(dupCtxDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(dupCtxDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(dupCtxDir);
+  writeSpecFile(dupCtxDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -640,8 +637,8 @@ Specs:
 
   // An existing but empty Bounded Contexts Map must not fall back to the whole overview.
   const ctxMapDir = path.join(TEMP_DIR, 'empty-contexts-map');
-  fs.mkdirSync(path.join(ctxMapDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(ctxMapDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(ctxMapDir);
+  writeSpecFile(ctxMapDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -663,7 +660,7 @@ version: 1.0.0
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
 `);
-  fs.writeFileSync(path.join(ctxMapDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(ctxMapDir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -679,8 +676,8 @@ version: 1.0.0
   );
 
   const affectsDir = path.join(TEMP_DIR, 'affects-superseded');
-  fs.mkdirSync(path.join(affectsDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(affectsDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(affectsDir);
+  writeSpecFile(affectsDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -695,7 +692,7 @@ affects: [spec-legacy]
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
 `);
-  fs.writeFileSync(path.join(affectsDir, '.ai-factory/specs/01-legacy.md'), `---
+  writeSpecFile(affectsDir, '01-legacy.md', `---
 id: spec-legacy
 type: spec
 status: superseded
@@ -722,10 +719,9 @@ supersedes: [spec-overview]
     'superseded artifacts must not propagate into active plans');
 
   const draftPolicyDir = path.join(TEMP_DIR, 'draft-required-policy');
-  fs.mkdirSync(path.join(draftPolicyDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(draftPolicyDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(draftPolicyDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
-  fs.writeFileSync(path.join(draftPolicyDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(draftPolicyDir);
+  writeConfig(draftPolicyDir, 'workflow:\n  spec_policy: required\n');
+  writeSpecFile(draftPolicyDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -739,7 +735,7 @@ version: 1.0.0
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
 `);
-  fs.writeFileSync(path.join(draftPolicyDir, '.ai-factory/specs/01-draft.md'), `---
+  writeSpecFile(draftPolicyDir, '01-draft.md', `---
 id: spec-draft
 type: spec
 status: draft
@@ -760,8 +756,8 @@ version: 0.1.0
   //     plan guardrails, pinned-token existence, nested spec directories, duplicate CAP rows.
   const metadataGuardDir = path.join(TEMP_DIR, 'metadata-guard');
   fs.mkdirSync(path.join(metadataGuardDir, '.ai-factory/specs/nested'), { recursive: true });
-  fs.mkdirSync(path.join(metadataGuardDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(metadataGuardDir, '.ai-factory/specs/00-overview.md'), `---
+  ensurePlansDir(metadataGuardDir);
+  writeSpecFile(metadataGuardDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -786,7 +782,7 @@ version: 1.0.0
 | \`SPEC-AUTH-CAP-003\` | \`GHOSTY\` | Typo context | \`[Backlog]\` | — | — | Backlog |
 | \`SPEC-AUTH-CAP-004\` | \`AUTH\` | No milestone | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — |  |
 `);
-  fs.writeFileSync(path.join(metadataGuardDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(metadataGuardDir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -825,7 +821,7 @@ depends_on: [spec-overview]
     path.join(metadataGuardDir, '.ai-factory/ROADMAP.md'),
     '- [ ] **M1** — Login (Specs: `SPEC-GHOST-REQ-001`)\n',
   );
-  fs.writeFileSync(path.join(metadataGuardDir, '.ai-factory/specs/nested/10-nested.md'), `---
+  writeSpecFile(metadataGuardDir, 'nested/10-nested.md', `---
 id: spec-nested
 type: spec
 status: accepted
@@ -834,7 +830,7 @@ version: 1.0.0
 <!-- aif:spec-mode:modular -->
 # Nested
 `);
-  fs.writeFileSync(path.join(metadataGuardDir, '.ai-factory/plans/guard-plan.md'), `# Guard Plan
+  writePlanFile(metadataGuardDir, 'guard-plan.md', `# Guard Plan
 
 ## Spec Context
 Specs:
@@ -926,7 +922,7 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
 
   const badPathDir = path.join(TEMP_DIR, 'bad-config-path');
   fs.mkdirSync(path.join(badPathDir, '.ai-factory'), { recursive: true });
-  fs.writeFileSync(path.join(badPathDir, '.ai-factory/config.yaml'), 'paths:\n  specs: .ai-factory/config.yaml\n');
+  writeConfig(badPathDir, 'paths:\n  specs: .ai-factory/config.yaml\n');
   await assert.rejects(
     checkSpecs(badPathDir),
     /Configured paths\.specs path ".+" must be a directory/,
@@ -958,10 +954,7 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
     `text trace must show per-milestone aggregates, got: ${metadataGuardMilestone.stdout}`);
 
   const implementSkill = read('skills/aif-implement/SKILL.md');
-  assert.ok(
-    implementSkill.includes('Bash(ai-factory spec *)') && implementSkill.includes('Bash(node *spec-hash.mjs*)'),
-    'aif-implement must authorize spec hashing (ai-factory spec / spec-hash.mjs)',
-  );
+  assertSkillAuthorizesSpecTooling('aif-implement', implementSkill);
 
   if (process.platform === 'win32') {
     const specHashCliLower = path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs').toLowerCase();
@@ -973,8 +966,8 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
   }
 
   const statusPlainDir = path.join(TEMP_DIR, 'status-no-version');
-  fs.mkdirSync(path.join(statusPlainDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(statusPlainDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(statusPlainDir);
+  writeSpecFile(statusPlainDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -991,8 +984,8 @@ status: accepted
   assert.ok(statusNoVersion.stdout.includes('Overview: accepted') && !statusNoVersion.stdout.includes('vn/a'),
     `spec status must not print "vn/a" without a version, got: ${statusNoVersion.stdout}`);
 
-  fs.mkdirSync(path.join(statusPlainDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(statusPlainDir, '.ai-factory/plans/pin-plan.md'), `# Pin Plan
+  ensurePlansDir(statusPlainDir);
+  writePlanFile(statusPlainDir, 'pin-plan.md', `# Pin Plan
 
 ## Spec Context
 Specs:

@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 2973-3946.
 export async function runPart4(ctx) {
-  const { TEMP_DIR, analyzeSpecImpact, assert, checkPlanSpecPins, checkSpecs, cliPath, computeRefSpecHash, computeSpecHash, execFileSync, exitCodeFromError, extDepsPlanRel, extOnlyDir, fs, isActiveSpecContent, os, parseSpecFrontmatter, partialRefreshOut, path, pinPlanSpecContext, read, roadmapEntrypoint, runSpecCliInProcess, scopedDir, traceSpecs } = ctx;
+  const { TEMP_DIR, analyzeSpecImpact, assert, checkPlanSpecPins, checkSpecs, cliPath, computeRefSpecHash, computeSpecHash, execFileSync, exitCodeFromError, extDepsPlanRel, extOnlyDir, fs, isActiveSpecContent, os, parseSpecFrontmatter, partialRefreshOut, path, pinPlanSpecContext, read, roadmapEntrypoint, runSpecCliInProcess, scopedDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
   if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
   if (ctx.analyzeSpecImpact === undefined) throw new Error('spec split: missing context value analyzeSpecImpact');
   if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
@@ -38,9 +38,8 @@ export async function runPart4(ctx) {
   assert.match(JSON.parse(pruneCheckRes.stdout).error, /cannot be combined with --check/);
 
   const singularPlanDir = path.join(TEMP_DIR, 'singular-task-plan-trace');
-  fs.mkdirSync(path.join(singularPlanDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(singularPlanDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(singularPlanDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(singularPlanDir);
+  writeSpecFile(singularPlanDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -53,7 +52,7 @@ version: 1.0.0
 |---|---|---|---|---|---|---|
 | \`SPEC-SING-CAP-001\` | \`SING\` | Singular | \`[MVP]\` | \`SPEC-SING-REQ-001, SPEC-SING-AC-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(singularPlanDir, '.ai-factory/specs/01-sing.md'), `---
+  writeSpecFile(singularPlanDir, '01-sing.md', `---
 id: spec-sing
 type: spec
 status: accepted
@@ -69,7 +68,7 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-SING-AC-001\` | \`SPEC-SING-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
-  fs.writeFileSync(path.join(singularPlanDir, '.ai-factory/plans/single-task.md'), `# Singular Plan
+  writePlanFile(singularPlanDir, 'single-task.md', `# Singular Plan
 
 ## Task 1: Implement SPEC-SING-REQ-001
 - Prose bullet mentioning SPEC-SING-AC-001.
@@ -134,7 +133,7 @@ depends_on: [spec-secret]
     path.join(singularPlanDir, '.ai-factory/specs/00-overview.md'),
     `${fs.readFileSync(path.join(singularPlanDir, '.ai-factory/specs/00-overview.md'), 'utf8')}| \`SPEC-SING-CAP-002\` | \`SING\` | Deferred | \`[Backlog]\` | — | — | Backlog |\n`,
   );
-  fs.writeFileSync(path.join(singularPlanDir, '.ai-factory/plans/single-task.md'), `# H3 Heading Plan
+  writePlanFile(singularPlanDir, 'single-task.md', `# H3 Heading Plan
 
 ## Tasks
 ### Task 1: Implement SPEC-SING-REQ-001 and SPEC-SING-AC-001
@@ -231,11 +230,11 @@ version: 1.0.0
   // Invalid workflow.spec_policy falls back to optional with a WARN; malformed YAML still fails closed
   const badPolicyDir = path.join(TEMP_DIR, 'bad-spec-policy');
   fs.mkdirSync(path.join(badPolicyDir, '.ai-factory'), { recursive: true });
-  fs.writeFileSync(path.join(badPolicyDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: requierd\n');
+  writeConfig(badPolicyDir, 'workflow:\n  spec_policy: requierd\n');
   const badPolicyReport = await checkSpecs(badPolicyDir);
   assert.notEqual(badPolicyReport.status, 'fail',
     'Invalid workflow.spec_policy typo must fall back to optional instead of failing');
-  fs.writeFileSync(path.join(badPolicyDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: [unclosed\n');
+  writeConfig(badPolicyDir, 'workflow:\n  spec_policy: [unclosed\n');
   await assert.rejects(
     checkSpecs(badPolicyDir),
     /Failed to parse "\.ai-factory\/config\.yaml"/,
@@ -244,10 +243,9 @@ version: 1.0.0
 
   // Multi-REQ / multi-AC partial coverage, missing CAP ID detection, changelog trailing-content check, and pin depends_on failure
   const completenessDir = path.join(TEMP_DIR, 'trace-completeness-audit');
-  fs.mkdirSync(path.join(completenessDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(completenessDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(completenessDir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n');
-  fs.writeFileSync(path.join(completenessDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(completenessDir);
+  writeRoadmap(completenessDir, '- [ ] **M1** — Core\n');
+  writeSpecFile(completenessDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -262,7 +260,7 @@ version: 1.0.0
 | \`SPEC-AUD-CAP-001\` | \`AUD\` | Full CRUD | \`[MVP]\` | \`SPEC-AUD-REQ-001, SPEC-AUD-REQ-002, SPEC-AUD-REQ-003, SPEC-AUD-REQ-004, SPEC-AUD-AC-001, SPEC-AUD-AC-002, SPEC-AUD-AC-003\` | — | M1 |
 |  | \`AUD\` | Missing Cap | \`[MVP]\` | \`SPEC-AUD-REQ-001, SPEC-AUD-AC-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(completenessDir, '.ai-factory/specs/01-aud.md'), `---
+  writeSpecFile(completenessDir, '01-aud.md', `---
 id: spec-aud
 type: spec
 status: accepted
@@ -285,7 +283,7 @@ depends_on: [spec-overview]
 | \`SPEC-AUD-AC-002\` | \`SPEC-AUD-REQ-002\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 | \`SPEC-AUD-AC-003\` | \`SPEC-AUD-REQ-003\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
-  fs.writeFileSync(path.join(completenessDir, '.ai-factory/plans/crud-plan.md'), `# CRUD Plan
+  writePlanFile(completenessDir, 'crud-plan.md', `# CRUD Plan
 
 ## Tasks
 - [ ] Task 1: Implement SPEC-AUD-REQ-001, SPEC-AUD-REQ-002, SPEC-AUD-REQ-003, SPEC-AUD-REQ-004 and verify SPEC-AUD-AC-001
@@ -310,7 +308,7 @@ depends_on: [spec-overview]
   );
 
   // Fix missing Cap ID row and add trailing non-changelog content after Spec Changelog to verify detection
-  fs.writeFileSync(path.join(completenessDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(completenessDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -339,7 +337,7 @@ Unexpected normative prose after changelog table.
   );
 
   // Covering only 1 of 4 REQs without the rest must stay partial with missingReqs populated
-  fs.writeFileSync(path.join(completenessDir, '.ai-factory/plans/crud-plan.md'), `# CRUD Plan
+  writePlanFile(completenessDir, 'crud-plan.md', `# CRUD Plan
 
 ## Tasks
 - [ ] Task 1: Implement SPEC-AUD-REQ-001
@@ -350,7 +348,7 @@ Unexpected normative prose after changelog table.
   assert.deepEqual(audCapReqPartial?.missingReqs, ['SPEC-AUD-REQ-002', 'SPEC-AUD-REQ-003', 'SPEC-AUD-REQ-004']);
 
   // Covering all 4 REQs and all 3 ACs transitions capability to covered
-  fs.writeFileSync(path.join(completenessDir, '.ai-factory/plans/crud-plan.md'), `# CRUD Plan
+  writePlanFile(completenessDir, 'crud-plan.md', `# CRUD Plan
 
 ## Tasks
 - [ ] Task 1: Implement SPEC-AUD-REQ-001, SPEC-AUD-REQ-002, SPEC-AUD-REQ-003, SPEC-AUD-REQ-004
@@ -367,7 +365,7 @@ Unexpected normative prose after changelog table.
     `Atomic spec pin must not leave temp files behind: ${planDirEntries.join(', ')}`,
   );
 
-  fs.writeFileSync(path.join(completenessDir, '.ai-factory/specs/02-broken-dep.md'), `---
+  writeSpecFile(completenessDir, '02-broken-dep.md', `---
 id: spec-broken-dep
 type: spec
 status: accepted
@@ -414,10 +412,9 @@ depends_on: [spec-nonexistent]
   // Substring false-positive prevention (M1 vs M10, 01-auth.md vs 101-auth.md), pipe-in-code table cells,
   // en-dash Layer 3 heading, duplicate CAP owner, and version-stale check.
   const p2Dir = path.join(TEMP_DIR, 'p2-boundary-and-table');
-  fs.mkdirSync(path.join(p2Dir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(p2Dir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(p2Dir, '.ai-factory/ROADMAP.md'), '- [ ] **M10** — Later\n');
-  fs.writeFileSync(path.join(p2Dir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(p2Dir);
+  writeRoadmap(p2Dir, '- [ ] **M10** — Later\n');
+  writeSpecFile(p2Dir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -438,7 +435,7 @@ owners: [product]
 |---|---|---|---|---|---|---|
 | \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(p2Dir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(p2Dir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -462,7 +459,7 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** \`A | B\` or \\| **When** run **Then** ok | \`unit\` |
 `);
-  fs.writeFileSync(path.join(p2Dir, '.ai-factory/specs/02-dup.md'), `---
+  writeSpecFile(p2Dir, '02-dup.md', `---
 id: spec-dup
 type: spec
 status: accepted
@@ -496,7 +493,7 @@ depends_on: [spec-overview]
 
   // Remove duplicate context & fix roadmap/index so plan pin/check/trace/impact can be tested cleanly
   fs.rmSync(path.join(p2Dir, '.ai-factory/specs/02-dup.md'));
-  fs.writeFileSync(path.join(p2Dir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n');
+  writeRoadmap(p2Dir, '- [ ] **M1** — Core\n');
   fs.writeFileSync(
     path.join(p2Dir, '.ai-factory/specs/00-overview.md'),
     fs.readFileSync(path.join(p2Dir, '.ai-factory/specs/00-overview.md'), 'utf8')
@@ -546,7 +543,7 @@ depends_on: [spec-overview]
     `--format github must include line= annotation, got: ${failOnRes.stdout}`,
   );
   // Restore normative text before trace/impact assertions
-  fs.writeFileSync(path.join(p2Dir, '.ai-factory/specs/01-auth.md'), authSpecText);
+  writeSpecFile(p2Dir, '01-auth.md', authSpecText);
 
   // Combining positional specsDir with --dir must fail explicitly
   const comboDirRes = await runSpecCliInProcess(p2Dir, ['check', '.ai-factory/specs', '--dir', '.ai-factory/specs']);
@@ -581,10 +578,9 @@ depends_on: [spec-overview]
   //     traceSpecs implementationState with ### subheadings above [x] checkboxes, and
   //     findLineNumber ignoring fenced code blocks and token prefix collisions.
   const multiImpactDir = path.join(TEMP_DIR, 'multi-impact-regression');
-  fs.mkdirSync(path.join(multiImpactDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(multiImpactDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(multiImpactDir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n');
-  fs.writeFileSync(path.join(multiImpactDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(multiImpactDir);
+  writeRoadmap(multiImpactDir, '- [ ] **M1** — Core\n');
+  writeSpecFile(multiImpactDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -611,7 +607,7 @@ SPEC-AUTH-CAP-001
 | \`SPEC-AUTH-CAP-001\` | \`IDENTITY\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M99 |
 | \`SPEC-BILLING-CAP-001\` | \`BILLING\` | Invoicing | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(multiImpactDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(multiImpactDir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -637,7 +633,7 @@ depends_on: [spec-overview]
 | \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 | \`SPEC-AUTH-AC-002\` | \`SPEC-AUTH-REQ-002\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
-  fs.writeFileSync(path.join(multiImpactDir, '.ai-factory/specs/02-billing.md'), `---
+  writeSpecFile(multiImpactDir, '02-billing.md', `---
 id: spec-billing
 type: spec
 status: accepted
@@ -660,14 +656,14 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-BILLING-AC-001\` | \`SPEC-BILLING-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
-  fs.writeFileSync(path.join(multiImpactDir, '.ai-factory/plans/auth-plan.md'), `# Auth Plan
+  writePlanFile(multiImpactDir, 'auth-plan.md', `# Auth Plan
 
 ## Tasks
 ### Login (SPEC-AUTH-REQ-001)
 - [x] Task 1: Implement SPEC-AUTH-REQ-001 and SPEC-AUTH-AC-001
 - [x] Task 2: Implement SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-002
 `);
-  fs.writeFileSync(path.join(multiImpactDir, '.ai-factory/plans/billing-plan.md'), `# Billing Plan
+  writePlanFile(multiImpactDir, 'billing-plan.md', `# Billing Plan
 
 ## Tasks
 - [ ] Task 1: Implement SPEC-BILLING-REQ-001 and SPEC-BILLING-AC-001
@@ -708,7 +704,7 @@ depends_on: [spec-overview]
   );
 
   // Additional edge-case coverage: context-to-context depends_on chain, direct spec-overview query, and Mermaid quote escaping
-  fs.writeFileSync(path.join(multiImpactDir, '.ai-factory/specs/03-checkout.md'), `---
+  writeSpecFile(multiImpactDir, '03-checkout.md', `---
 id: spec-checkout
 type: spec
 status: accepted
@@ -720,7 +716,7 @@ depends_on: [spec-auth]
 ## 6. Requirements
 - \`SPEC-CHK-REQ-001\` [MVP]: Require auth session.
 `);
-  fs.writeFileSync(path.join(multiImpactDir, '.ai-factory/plans/checkout-plan.md'), `# Checkout Plan
+  writePlanFile(multiImpactDir, 'checkout-plan.md', `# Checkout Plan
 
 ## Tasks
 - [ ] Task 1: Implement SPEC-CHK-REQ-001
@@ -752,8 +748,8 @@ depends_on: [spec-auth]
   );
 
   const mermaidEscapeDir = path.join(TEMP_DIR, 'mermaid-escape');
-  fs.mkdirSync(path.join(mermaidEscapeDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(mermaidEscapeDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(mermaidEscapeDir);
+  writeSpecFile(mermaidEscapeDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -780,10 +776,9 @@ version: 1.0.0
   //     checkSpecs allows wrapped changelog bullets & sets line on duplicate CAP owner,
   //     and spec check --fail-on text output labels promoted findings as FAIL.
   const reviewSugDir = path.join(TEMP_DIR, 'review-suggestions');
-  fs.mkdirSync(path.join(reviewSugDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(reviewSugDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(reviewSugDir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n');
-  fs.writeFileSync(path.join(reviewSugDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(reviewSugDir);
+  writeRoadmap(reviewSugDir, '- [ ] **M1** — Core\n');
+  writeSpecFile(reviewSugDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -806,7 +801,7 @@ owners: [product]
 | \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
 | \`SPEC-BILLING-CAP-001\` | \`BILLING\` | Billing | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(reviewSugDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(reviewSugDir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -836,7 +831,7 @@ depends_on: [spec-overview]
 - 1.0.0: Initial auth spec
   with wrapped continuation line.
 `);
-  fs.writeFileSync(path.join(reviewSugDir, '.ai-factory/specs/02-billing.md'), `---
+  writeSpecFile(reviewSugDir, '02-billing.md', `---
 id: spec-billing
 type: spec
 status: accepted
@@ -866,8 +861,8 @@ depends_on: [spec-overview]
 |---|---|---|
 | 1.0.0 | 2026-12-07 | Moved SPEC-AUTH-REQ-001 out of billing |
 `);
-  fs.writeFileSync(path.join(reviewSugDir, '.ai-factory/plans/auth-plan.md'), '# Auth Plan\n\n## Tasks\n- [ ] Task 1\n');
-  fs.writeFileSync(path.join(reviewSugDir, '.ai-factory/plans/billing-plan.md'), '# Billing Plan\n\n## Tasks\n- [ ] Task 1\n');
+  writePlanFile(reviewSugDir, 'auth-plan.md', '# Auth Plan\n\n## Tasks\n- [ ] Task 1\n');
+  writePlanFile(reviewSugDir, 'billing-plan.md', '# Billing Plan\n\n## Tasks\n- [ ] Task 1\n');
   await pinPlanSpecContext(reviewSugDir, '.ai-factory/plans/auth-plan.md', { contexts: ['auth'] });
   await pinPlanSpecContext(reviewSugDir, '.ai-factory/plans/billing-plan.md', { contexts: ['billing'] });
 
@@ -932,10 +927,10 @@ depends_on: [spec-overview]
   //     traceSpecs resets checkbox state on indent-0 prose, Mermaid renders leakedInPlans & distinct missing nodes,
   //     spec pin --check rejects incompatible flags, and checkSpecs resolves localized changelog lines without false versionStale.
   const review2Dir = path.join(TEMP_DIR, 'review2-regressions');
-  fs.mkdirSync(path.join(review2Dir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(review2Dir);
   fs.mkdirSync(path.join(review2Dir, '.ai-factory/plans/ultra-auth'), { recursive: true });
-  fs.writeFileSync(path.join(review2Dir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n');
-  fs.writeFileSync(path.join(review2Dir, '.ai-factory/specs/00-overview.md'), `---
+  writeRoadmap(review2Dir, '- [ ] **M1** — Core\n');
+  writeSpecFile(review2Dir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -961,7 +956,7 @@ owners: [product]
 | \`SPEC-AUTH-CAP-004\` | \`AUTH\` | Biometric | \`[Out of Scope]\` | — | — | Excluded |
 | \`SPEC-BILLING-CAP-001\` | \`BILLING\` | Invoice | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(review2Dir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(review2Dir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -981,7 +976,7 @@ depends_on: [spec-overview]
 | \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 | \`SPEC-AUTH-AC-002\` | \`SPEC-AUTH-REQ-002\` | \`Positive\` | **Given** r **When** s **Then** t | \`unit\` |
 `);
-  fs.writeFileSync(path.join(review2Dir, '.ai-factory/specs/02-billing.md'), `---
+  writeSpecFile(review2Dir, '02-billing.md', `---
 id: spec-billing
 type: spec
 status: accepted

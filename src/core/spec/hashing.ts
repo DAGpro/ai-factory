@@ -12,6 +12,7 @@ import {
   stripHtmlCommentsOutsideInlineCode,
 } from './markdown.js';
 
+// Keep these alias lists identical to skills/aif-roadmap/references/spec-hash.mjs (asserted by scripts/spec-tests).
 const CHANGELOG_HEADING_ALIASES = [
   'spec changelog',
   'changelog',

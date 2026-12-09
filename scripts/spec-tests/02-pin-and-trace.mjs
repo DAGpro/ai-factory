@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 1044-2005.
 export async function runPart2(ctx) {
-  const { TEMP_DIR, assert, checkSpecs, cliPath, execFileSync, exitCodeFromError, fs, path, pinPlanSpecContext, tracePinDir, traceSpecs } = ctx;
+  const { TEMP_DIR, assert, checkSpecs, cliPath, execFileSync, exitCodeFromError, fs, path, pinPlanSpecContext, tracePinDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
   if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
   if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
   if (ctx.checkSpecs === undefined) throw new Error('spec split: missing context value checkSpecs');
@@ -12,7 +12,7 @@ export async function runPart2(ctx) {
   if (ctx.pinPlanSpecContext === undefined) throw new Error('spec split: missing context value pinPlanSpecContext');
   if (ctx.tracePinDir === undefined) throw new Error('spec split: missing context value tracePinDir');
   if (ctx.traceSpecs === undefined) throw new Error('spec split: missing context value traceSpecs');
-  fs.writeFileSync(path.join(tracePinDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(tracePinDir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -47,7 +47,7 @@ depends_on: [spec-overview]
   // Standalone fast plan without ## Spec Context is exempt under spec_policy: required,
   // while a full/ultra plan without ## Spec Context MUST fail with spec-context-missing.
   fs.writeFileSync(path.join(tracePinDir, '.ai-factory/PLAN.md'), '# Fast Plan\n\n## Tasks\n- [ ] Quick fix\n');
-  fs.writeFileSync(path.join(tracePinDir, '.ai-factory/plans/ultra-auth/index.md'), `<!-- aif:plan-mode:ultra -->
+  writePlanFile(tracePinDir, 'ultra-auth/index.md', `<!-- aif:plan-mode:ultra -->
 # Ultra Auth Plan
 
 ## Settings
@@ -59,7 +59,7 @@ depends_on: [spec-overview]
 ## Tasks
 - [ ] Task 1: Implement SPEC-AUTH-CAP-001 and SPEC-AUTH-REQ-001
 `);
-  fs.writeFileSync(path.join(tracePinDir, '.ai-factory/plans/ultra-auth/phase-01.md'), `## Task 1: Implement login
+  writePlanFile(tracePinDir, 'ultra-auth/phase-01.md', `## Task 1: Implement login
 Covers SPEC-AUTH-AC-001 and SPEC-AUTH-AC-099.
 `);
 
@@ -119,7 +119,7 @@ Covers SPEC-AUTH-AC-001 and SPEC-AUTH-AC-099.
   );
   // Non-ultra directory without <!-- aif:plan-mode:ultra --> must be ignored by checkSpecs
   fs.mkdirSync(path.join(tracePinDir, '.ai-factory/plans/scratch-notes'), { recursive: true });
-  fs.writeFileSync(path.join(tracePinDir, '.ai-factory/plans/scratch-notes/index.md'), '# Scratch notes\n');
+  writePlanFile(tracePinDir, 'scratch-notes/index.md', '# Scratch notes\n');
   const checkWithSpecLinks = await checkSpecs(tracePinDir);
   assert.ok(!checkWithSpecLinks.findings.some(f => f.file?.includes('scratch-notes/index.md')),
     'Non-ultra directory index.md without marker must be ignored by checkSpecs');
@@ -184,13 +184,13 @@ Covers SPEC-AUTH-AC-001 and SPEC-AUTH-AC-099.
   // Missing specs under workflow.spec_policy: required fails spec check
   const reqMissingDir = path.join(TEMP_DIR, 'required-missing-specs');
   fs.mkdirSync(path.join(reqMissingDir, '.ai-factory'), { recursive: true });
-  fs.writeFileSync(path.join(reqMissingDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
+  writeConfig(reqMissingDir, 'workflow:\n  spec_policy: required\n');
   const reqMissingReport = await checkSpecs(reqMissingDir);
   assert.equal(reqMissingReport.status, 'fail');
   assert.ok(reqMissingReport.findings.some(f => f.code === 'spec-missing' && f.level === 'fail'));
 
   // 14. Fence-aware pinPlanSpecContext, comma-separated --context, scope refresh on re-pin, and unknown statusTag in traceSpecs
-  fs.writeFileSync(path.join(tracePinDir, '.ai-factory/specs/02-billing.md'), `---
+  writeSpecFile(tracePinDir, '02-billing.md', `---
 id: spec-billing
 type: spec
 status: accepted
@@ -265,9 +265,8 @@ Fake block inside fence
 
   // All-superseded specs directory must reject pinning instead of writing an empty Specs: block
   const supersededDir = path.join(TEMP_DIR, 'all-superseded-specs');
-  fs.mkdirSync(path.join(supersededDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(supersededDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(supersededDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(supersededDir);
+  writeSpecFile(supersededDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: superseded
@@ -278,7 +277,7 @@ supersedes: [spec-v0]
 
 # Old Overview
 `);
-  fs.writeFileSync(path.join(supersededDir, '.ai-factory/plans/plan.md'), '# Plan\n\n## Tasks\n- [ ] Task 1\n');
+  writePlanFile(supersededDir, 'plan.md', '# Plan\n\n## Tasks\n- [ ] Task 1\n');
   await assert.rejects(
     pinPlanSpecContext(supersededDir, '.ai-factory/plans/plan.md'),
     /No active non-superseded specification files were selected to pin/,
@@ -296,9 +295,8 @@ supersedes: [spec-v0]
 
   // 15. Review improvements: top-level checklist negative mention, --context In-Scope scoping, combined selector rejection, and superseded --context skip
   const scopedDir = path.join(TEMP_DIR, 'scoped-pin-fixture');
-  fs.mkdirSync(path.join(scopedDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(scopedDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(scopedDir);
+  writeSpecFile(scopedDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -329,7 +327,7 @@ updated: 2026-12-06
 | \`SPEC-BILLING-CAP-003\` | \`BILLING\` | Dunning | \`[Backlog]\` | — | — | Backlog |
 | \`SPEC-NOTIFY-CAP-001\` | \`NOTIFY\` | Alerts | \`[MVP]\` | \`SPEC-NOTIFY-REQ-001, SPEC-NOTIFY-AC-001\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(scopedDir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -351,7 +349,7 @@ depends_on: [spec-overview]
 | \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** u **When** l **Then** ok | \`unit\` |
 | \`SPEC-AUTH-AC-002\` | \`SPEC-AUTH-EXT-001\` | \`Extension-Contract\` | **Given** p **When** c **Then** ok | \`unit\` |
 `);
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/specs/02-billing.md'), `---
+  writeSpecFile(scopedDir, '02-billing.md', `---
 id: spec-billing
 type: spec
 status: accepted
@@ -373,7 +371,7 @@ depends_on: [spec-overview]
 | \`SPEC-BILLING-AC-001\` | \`SPEC-BILLING-REQ-001\` | \`Positive\` | **Given** i **When** c **Then** ok | \`unit\` |
 | \`SPEC-BILLING-AC-002\` | \`SPEC-BILLING-EXT-001\` | \`Extension-Contract\` | **Given** p **When** c **Then** ok | \`unit\` |
 `);
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/specs/03-legacy.md'), `---
+  writeSpecFile(scopedDir, '03-legacy.md', `---
 id: spec-legacy
 type: spec
 status: superseded
@@ -384,7 +382,7 @@ supersedes: [spec-auth]
 
 # Legacy
 `);
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/specs/05-notify.md'), `---
+  writeSpecFile(scopedDir, '05-notify.md', `---
 id: spec-notify
 type: spec
 status: accepted
@@ -488,7 +486,7 @@ depends_on: [spec-overview]
     /Spec path is not a file/,
     '--specs must reject directories',
   );
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/specs/notes.md'), '# Just notes\n');
+  writeSpecFile(scopedDir, 'notes.md', '# Just notes\n');
   await assert.rejects(
     pinPlanSpecContext(scopedDir, '.ai-factory/plans/auth-only.md', {
       specs: ['.ai-factory/specs/notes.md'],
@@ -508,9 +506,9 @@ depends_on: [spec-overview]
   // Fresh fixture for task-only MVP trace, shared NFR non-leak, superseded orphanAcs exclusion,
   // non-checkbox task sub-bullets, localized phase headings, and trace --strict under required policy
   const traceFixDir = path.join(TEMP_DIR, 'trace-fix-fixture');
-  fs.mkdirSync(path.join(traceFixDir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(traceFixDir);
   fs.mkdirSync(path.join(traceFixDir, '.ai-factory/plans/ultra-ru'), { recursive: true });
-  fs.writeFileSync(path.join(traceFixDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(traceFixDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -528,7 +526,7 @@ version: 1.0.0
 | \`SPEC-AUTH-CAP-002\` | \`AUTH\` | MFA | \`[MVP]\` | \`SPEC-AUTH-REQ-002, SPEC-AUTH-AC-002\` | — | M1 |
 | \`SPEC-AUTH-CAP-003\` | \`AUTH\` | Audit | \`[Backlog]\` | \`SPEC-NFR-SEC-001\` | — | Backlog |
 `);
-  fs.writeFileSync(path.join(traceFixDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(traceFixDir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -551,7 +549,7 @@ depends_on: [spec-overview]
 | \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** u **When** l **Then** ok | \`unit\` |
 | \`SPEC-AUTH-AC-002\` | \`SPEC-AUTH-REQ-002\` | \`Positive\` | **Given** m **When** v **Then** ok | \`unit\` |
 `);
-  fs.writeFileSync(path.join(traceFixDir, '.ai-factory/specs/02-old.md'), `---
+  writeSpecFile(traceFixDir, '02-old.md', `---
 id: spec-old
 type: spec
 status: superseded
@@ -571,7 +569,7 @@ supersedes: [spec-auth]
 |---|---|---|---|---|
 | \`SPEC-OLD-AC-001\` | \`SPEC-OLD-REQ-001\` | \`Positive\` | **Given** o **When** r **Then** ok | \`unit\` |
 `);
-  fs.writeFileSync(path.join(traceFixDir, '.ai-factory/plans/empty-pinned.md'), `# Empty Pinned Plan
+  writePlanFile(traceFixDir, 'empty-pinned.md', `# Empty Pinned Plan
 
 ## Tasks
 - [ ] Setup project scaffolding
@@ -587,7 +585,7 @@ supersedes: [spec-auth]
 
   // Non-checkbox bullet inside ## Tasks + REQ/AC/NFR covers CAP-001 without leaking CAP-003,
   // while touching only SPEC-NFR-SEC-001 keeps CAP-001 partial with missingReqs/missingAcs.
-  fs.writeFileSync(path.join(traceFixDir, '.ai-factory/plans/empty-pinned.md'), `# Full Plan
+  writePlanFile(traceFixDir, 'empty-pinned.md', `# Full Plan
 
 ## Tasks
 - [ ] Task 1: Enforce security logging
@@ -598,7 +596,7 @@ supersedes: [spec-auth]
   assert.equal(partialNfrOnlyTrace.summary.mvpCovered, 0, 'Touching only shared/single NFR without REQ and AC must remain partial');
   assert.equal(partialNfrOnlyTrace.summary.mvpPartial, 2);
 
-  fs.writeFileSync(path.join(traceFixDir, '.ai-factory/plans/empty-pinned.md'), `# Full Plan
+  writePlanFile(traceFixDir, 'empty-pinned.md', `# Full Plan
 
 ## Tasks
 - [ ] Task 1: Enforce security logging
@@ -609,7 +607,7 @@ supersedes: [spec-auth]
   assert.equal(fullSubBulletTrace.summary.mvpCovered, 1, 'Task sub-bullet inside ## Tasks must count toward MVP coverage');
   assert.equal(fullSubBulletTrace.summary.leaked, 0, 'Shared SPEC-NFR-SEC-001 linked by MVP must not trigger Backlog leak');
 
-  fs.writeFileSync(path.join(traceFixDir, '.ai-factory/plans/ultra-ru/index.md'), `<!-- aif:plan-mode:ultra -->
+  writePlanFile(traceFixDir, 'ultra-ru/index.md', `<!-- aif:plan-mode:ultra -->
 # Ultra RU
 
 ## Phase Index
@@ -618,7 +616,7 @@ supersedes: [spec-auth]
 ## Задачи
 - [ ] Задача 1: MFA
 `);
-  fs.writeFileSync(path.join(traceFixDir, '.ai-factory/plans/ultra-ru/phase-01.md'), `## Задача 1: MFA
+  writePlanFile(traceFixDir, 'ultra-ru/phase-01.md', `## Задача 1: MFA
 Покрывает SPEC-AUTH-REQ-002 и SPEC-AUTH-AC-002.
 `);
   const ruTrace = await traceSpecs(traceFixDir);
@@ -656,7 +654,7 @@ supersedes: [spec-auth]
     'FIX_PLAN.md carrying ## Spec Context must still be checked for unpinned/drifted specs');
 
   // All-superseded specs under workflow.spec_policy: required must not trigger spec-context-missing on plans
-  fs.writeFileSync(path.join(supersededDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
+  writeConfig(supersededDir, 'workflow:\n  spec_policy: required\n');
   const supersededCheck = await checkSpecs(supersededDir);
   assert.ok(!supersededCheck.findings.some(f => f.code === 'spec-context-missing'),
     'All-superseded specs directory must not trigger spec-context-missing under spec_policy: required');
@@ -735,7 +733,7 @@ supersedes: [spec-auth]
         '| `SPEC-NOTIFY-CAP-001` | `NOTIFY` | Alerts | `[MVP]` | `SPEC-NOTIFY-REQ-001, SPEC-NOTIFY-AC-001, SPEC-NFR-RATE-LIMIT-001` | — | M1 |\n| `SPEC-IDENTITY-CAP-001` | `IDENTITY` | SSO ID | `[MVP]` | `SPEC-IDENTITY-REQ-001, SPEC-IDENTITY-AC-001` | — | M1 |',
       ) + '\n## 6. Cross-Cutting NFRs\n- `SPEC-NFR-RATE-LIMIT-001` [MVP]: THE SYSTEM SHALL rate-limit endpoints.\n',
   );
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/specs/06-user-identity.md'), `---
+  writeSpecFile(scopedDir, '06-user-identity.md', `---
 id: spec-user-identity
 type: spec
 status: accepted
@@ -755,7 +753,7 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-IDENTITY-AC-001\` | \`SPEC-IDENTITY-REQ-001\` | \`Positive\` | **Given** id **When** auth **Then** ok | \`unit\` |
 `);
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n- [ ] **M2** — Billing\n');
+  writeRoadmap(scopedDir, '- [ ] **M1** — Core\n- [ ] **M2** — Billing\n');
 
   const identityPlanRel = '.ai-factory/plans/identity-plan.md';
   fs.writeFileSync(path.join(scopedDir, identityPlanRel), '# Identity Plan\n\n## Tasks\n- [ ] Task 1\n');
@@ -800,9 +798,8 @@ Specs:
 
   // Explicit --specs selection without 00-overview.md must not wipe curated scope lines
   const noOverviewDir = path.join(TEMP_DIR, 'explicit-no-overview');
-  fs.mkdirSync(path.join(noOverviewDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(noOverviewDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(noOverviewDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(noOverviewDir);
+  writeSpecFile(noOverviewDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -817,7 +814,7 @@ version: 1.0.0
 |---|---|---|---|---|---|---|
 | \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Auth | \`[MVP]\` | \`SPEC-AUTH-REQ-001\` | - | M1 |
 `);
-  fs.writeFileSync(path.join(noOverviewDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(noOverviewDir, '01-auth.md', `---
 id: spec-auth
 type: spec
 status: accepted
@@ -870,7 +867,7 @@ Extension Points Reserved: SPEC-KEPT-EXT-001 (KeptPort)
   assert.ok(bomEolContent.includes('## Spec Context'), 'BOM plan must keep its Spec Context');
 
   // Multiline frontmatter version must not inject a heading into ## Spec Context
-  fs.writeFileSync(path.join(noOverviewDir, '.ai-factory/specs/02-weird.md'), `---
+  writeSpecFile(noOverviewDir, '02-weird.md', `---
 id: spec-weird
 type: spec
 status: accepted
@@ -892,13 +889,13 @@ version: "1.0\\n## Evil"
 
   // Ultra phase file using plural ## Tasks heading with ### Task 1: must trace SPEC-IDENTITY-CAP-001
   fs.mkdirSync(path.join(scopedDir, '.ai-factory/plans/ultra-identity'), { recursive: true });
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/plans/ultra-identity/index.md'), `<!-- aif:plan-mode:ultra -->
+  writePlanFile(scopedDir, 'ultra-identity/index.md', `<!-- aif:plan-mode:ultra -->
 # Ultra Identity
 
 ## Phase Index
 1. [Phase 1](phase-01.md) — Task 1
 `);
-  fs.writeFileSync(path.join(scopedDir, '.ai-factory/plans/ultra-identity/phase-01.md'), `## Tasks
+  writePlanFile(scopedDir, 'ultra-identity/phase-01.md', `## Tasks
 ### Task 1: Identity
 Implements SPEC-IDENTITY-REQ-001 and SPEC-IDENTITY-AC-001.
 `);

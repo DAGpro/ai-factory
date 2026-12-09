@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 3947-4903.
 export async function runPart5(ctx) {
-  const { SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, cliPath, computeRefSpecHash, computeSpecHash, countOpenQuestions, execFileSync, extractSectionsOutsideFences, findSection, fs, normalizeRefSpecForHash, normalizeSpecForHash, path, pinPlanSpecContext, read, resolveSpecInputPath, resolveSpecProjectRoot, review2Dir, runSpecCliInProcess, supOverviewDir, traceSpecs } = ctx;
+  const { SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, cliPath, computeRefSpecHash, computeSpecHash, countOpenQuestions, execFileSync, extractSectionsOutsideFences, findSection, fs, normalizeRefSpecForHash, normalizeSpecForHash, path, pinPlanSpecContext, read, resolveSpecInputPath, resolveSpecProjectRoot, review2Dir, runSpecCliInProcess, supOverviewDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
   if (ctx.SPEC_FINDING_CODES === undefined) throw new Error('spec split: missing context value SPEC_FINDING_CODES');
   if (ctx.SPEC_PIN_WARNING_CODES === undefined) throw new Error('spec split: missing context value SPEC_PIN_WARNING_CODES');
   if (ctx.SPEC_TRACE_WARNING_CODES === undefined) throw new Error('spec split: missing context value SPEC_TRACE_WARNING_CODES');
@@ -29,25 +29,25 @@ export async function runPart5(ctx) {
   if (ctx.runSpecCliInProcess === undefined) throw new Error('spec split: missing context value runSpecCliInProcess');
   if (ctx.supOverviewDir === undefined) throw new Error('spec split: missing context value supOverviewDir');
   if (ctx.traceSpecs === undefined) throw new Error('spec split: missing context value traceSpecs');
-  fs.writeFileSync(path.join(review2Dir, '.ai-factory/plans/auth-plan.md'), `# Auth Plan
+  writePlanFile(review2Dir, 'auth-plan.md', `# Auth Plan
 
 ## Tasks
 - [x] Task 1: Implement SPEC-AUTH-REQ-001 and SPEC-AUTH-AC-001
 Plain prose paragraph at indent 0 mentioning SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-002.
 `);
-  fs.writeFileSync(path.join(review2Dir, '.ai-factory/plans/billing-plan.md'), `# Billing Plan
+  writePlanFile(review2Dir, 'billing-plan.md', `# Billing Plan
 
 ## Tasks
 - [ ] Task 1: Implement SPEC-BILLING-REQ-001 and SPEC-BILLING-AC-001
   - Do not implement SPEC-AUTH-REQ-001
 `);
-  fs.writeFileSync(path.join(review2Dir, '.ai-factory/plans/ultra-auth/index.md'), `<!-- aif:plan-mode:ultra -->
+  writePlanFile(review2Dir, 'ultra-auth/index.md', `<!-- aif:plan-mode:ultra -->
 # Ultra Auth
 
 ## Phase Index
 1. [Phase 1](phase-01.md) — Reset
 `);
-  fs.writeFileSync(path.join(review2Dir, '.ai-factory/plans/ultra-auth/phase-01.md'), `## Tasks
+  writePlanFile(review2Dir, 'ultra-auth/phase-01.md', `## Tasks
 - [ ] Task 1: Implement SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-002
 `);
   await pinPlanSpecContext(review2Dir, '.ai-factory/plans/auth-plan.md', { contexts: ['auth'] });
@@ -137,10 +137,9 @@ Plain prose paragraph at indent 0 mentioning SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-
   //     (f) pinPlanSpecContext missing status rejection & missing version warning
   //     (g) subdirectory CLI root resolution, Mermaid collision disambiguation, and schema/JSON validation
   const auditFixDir = path.join(TEMP_DIR, 'audit-p1-p2');
-  fs.mkdirSync(path.join(auditFixDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(auditFixDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/ROADMAP.md'), '# Roadmap\n\n- [ ] **M1** — Core\n- [ ] **M2** — Next\n');
-  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(auditFixDir);
+  writeRoadmap(auditFixDir, '# Roadmap\n\n- [ ] **M1** — Core\n- [ ] **M2** — Next\n');
+  writeSpecFile(auditFixDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -165,7 +164,7 @@ tags: ["alpha,beta", "gamma"]
 | \`SPEC-CORE-CAP-002\` | \`CORE\` | Next Wave | \`[MVP]\` | \`SPEC-CORE-REQ-002, SPEC-CORE-AC-002\` | — | M2 |
 | \`SPEC-CORE-CAP-003\` | \`CORE\` | Deferred | \`[Backlog]\` | \`SPEC-CORE-REQ-003\` | — | Backlog |
 `);
-  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/specs/01-core.md'), `---
+  writeSpecFile(auditFixDir, '01-core.md', `---
 id: spec-core
 type: spec
 status: accepted
@@ -190,7 +189,7 @@ depends_on: [spec-overview]
 `);
   fs.writeFileSync(path.join(auditFixDir, '.ai-factory/PLAN.md'), '# Fast Plan\n\n## Tasks\n- [ ] Quick chore\n');
   fs.writeFileSync(path.join(auditFixDir, '.ai-factory/FIX_PLAN.md'), '# Fix Plan\n\n## Fix Checklist\n- [ ] Hotfix\n');
-  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/plans/m1-plan.md'), `# M1 Plan
+  writePlanFile(auditFixDir, 'm1-plan.md', `# M1 Plan
 
 ## Tasks
 - [ ] Implement SPEC-CORE-CAP-001, SPEC-CORE-REQ-001, and SPEC-CORE-AC-001
@@ -211,12 +210,12 @@ depends_on: [spec-overview]
   }
 
   // Under recommended policy, a missing ## Spec Context stays a spec check warning, so pin --check does not fail
-  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: recommended\n');
+  writeConfig(auditFixDir, 'workflow:\n  spec_policy: recommended\n');
   const recMissingM1 = await checkPlanSpecPins(auditFixDir, '.ai-factory/plans/m1-plan.md');
   assert.equal(recMissingM1.status, 'pass', 'Non-standalone plan without Spec Context must not fail pin --check under recommended');
 
   // Under required policy, single-plan pin --check on PLAN.md & FIX_PLAN.md still passes, while m1-plan.md fails until pinned
-  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
+  writeConfig(auditFixDir, 'workflow:\n  spec_policy: required\n');
   for (const standaloneRel of ['.ai-factory/PLAN.md', '.ai-factory/FIX_PLAN.md']) {
     const reqStandalone = await checkPlanSpecPins(auditFixDir, standaloneRel);
     assert.equal(reqStandalone.status, 'pass', `Single-plan pin --check on ${standaloneRel} must stay exempt under required`);
@@ -344,7 +343,7 @@ depends_on: [spec-overview]
 
   // A plan pinning a spec still gets spec-ref-missing when paths.specs is absent.
   const planWithoutSpecsDir = path.join(TEMP_DIR, 'plan-ref-without-specs-dir');
-  fs.mkdirSync(path.join(planWithoutSpecsDir, '.ai-factory/plans'), { recursive: true });
+  ensurePlansDir(planWithoutSpecsDir);
   fs.writeFileSync(
     path.join(planWithoutSpecsDir, '.ai-factory/plans/p.md'),
     '# Plan\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n',
@@ -362,16 +361,15 @@ depends_on: [spec-overview]
 
   // (f) pinPlanSpecContext rejects missing status and warns on missing version
   const badMetaDir = path.join(TEMP_DIR, 'pin-missing-meta');
-  fs.mkdirSync(path.join(badMetaDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(badMetaDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(badMetaDir, '.ai-factory/plans/p.md'), '# Plan\n\n## Tasks\n- [ ] T1\n');
-  fs.writeFileSync(path.join(badMetaDir, '.ai-factory/specs/00-overview.md'), '---\nid: ov\ntype: spec\n---\n<!-- aif:spec-mode:modular -->\n# Ov\n');
+  ensureSpecProject(badMetaDir);
+  writePlanFile(badMetaDir, 'p.md', '# Plan\n\n## Tasks\n- [ ] T1\n');
+  writeSpecFile(badMetaDir, '00-overview.md', '---\nid: ov\ntype: spec\n---\n<!-- aif:spec-mode:modular -->\n# Ov\n');
   await assert.rejects(
     pinPlanSpecContext(badMetaDir, '.ai-factory/plans/p.md'),
     /missing a valid frontmatter status/,
     'pinPlanSpecContext must reject specs missing frontmatter status',
   );
-  fs.writeFileSync(path.join(badMetaDir, '.ai-factory/specs/00-overview.md'), '---\nid: ov\ntype: spec\nstatus: accepted\n---\n<!-- aif:spec-mode:modular -->\n# Ov\n');
+  writeSpecFile(badMetaDir, '00-overview.md', '---\nid: ov\ntype: spec\nstatus: accepted\n---\n<!-- aif:spec-mode:modular -->\n# Ov\n');
   const noVersionPin = await pinPlanSpecContext(badMetaDir, '.ai-factory/plans/p.md');
   assert.ok(
     noVersionPin.warnings?.some(w => w.code === 'spec-pin-missing-version'),
@@ -384,7 +382,7 @@ depends_on: [spec-overview]
     supCheckOpt.findings.some(f => f.code === 'spec-inactive-dir' && f.level === 'warn'),
     `checkSpecs must warn spec-inactive-dir when 00-overview.md is superseded under optional: ${JSON.stringify(supCheckOpt.findings)}`,
   );
-  fs.writeFileSync(path.join(supOverviewDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
+  writeConfig(supOverviewDir, 'workflow:\n  spec_policy: required\n');
   const supCheckReq = await checkSpecs(supOverviewDir);
   assert.ok(
     supCheckReq.findings.some(f => f.code === 'spec-inactive-dir' && f.level === 'fail'),
@@ -425,8 +423,8 @@ depends_on: [spec-overview]
   );
 
   // (g) Mermaid collision disambiguation (a-b.md vs a_b.md) & schema parity/output validation
-  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/plans/a-b.md'), '# AB\n\n## Tasks\n- [ ] Implement SPEC-CORE-REQ-001, SPEC-CORE-AC-001\n');
-  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/plans/a_b.md'), '# AB2\n\n## Tasks\n- [ ] Implement SPEC-CORE-REQ-001, SPEC-CORE-AC-001\n');
+  writePlanFile(auditFixDir, 'a-b.md', '# AB\n\n## Tasks\n- [ ] Implement SPEC-CORE-REQ-001, SPEC-CORE-AC-001\n');
+  writePlanFile(auditFixDir, 'a_b.md', '# AB2\n\n## Tasks\n- [ ] Implement SPEC-CORE-REQ-001, SPEC-CORE-AC-001\n');
   const collisionMermaidRes = await runSpecCliInProcess(auditFixDir, ['trace', '--format', 'mermaid']);
   assert.equal(collisionMermaidRes.status, 0);
   const collisionMermaid = collisionMermaidRes.stdout;
@@ -511,10 +509,10 @@ depends_on: [spec-overview]
   //     (c) checkSpecs resolves spec-scope-leak file & line inside ultra phase files
   //     (d) pre-first-H2 <!-- aif:section:tasks --> marker in scanPositivePlanContent
   const review3Dir = path.join(TEMP_DIR, 'review3-regressions');
-  fs.mkdirSync(path.join(review3Dir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(review3Dir);
   fs.mkdirSync(path.join(review3Dir, '.ai-factory/plans/ultra-leak'), { recursive: true });
-  fs.writeFileSync(path.join(review3Dir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n');
-  fs.writeFileSync(path.join(review3Dir, '.ai-factory/specs/00-overview.md'), `---
+  writeRoadmap(review3Dir, '- [ ] **M1** — Core\n');
+  writeSpecFile(review3Dir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -535,7 +533,7 @@ owners: [product]
 | \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | M1 |
 | \`SPEC-CORE-CAP-002\` | \`CORE\` | Deferred | \`[Backlog]\` | \`SPEC-CORE-REQ-002\` | — | Backlog |
 `);
-  fs.writeFileSync(path.join(review3Dir, '.ai-factory/specs/01-core.md'), `---
+  writeSpecFile(review3Dir, '01-core.md', `---
 id: spec-core
 type: spec
 status: accepted
@@ -882,9 +880,8 @@ version: 1.0.0
 
   // (n) spec pin --check reports line numbers in JSON and text output
   const pinLineDir = path.join(TEMP_DIR, 'pin-check-line');
-  fs.mkdirSync(path.join(pinLineDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(pinLineDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(pinLineDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(pinLineDir);
+  writeSpecFile(pinLineDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -907,7 +904,7 @@ comment before scope-register
 |---|---|---|---|---|---|---|
 | \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | TBD |
 `);
-  fs.writeFileSync(path.join(pinLineDir, '.ai-factory/specs/01-core.md'), `---
+  writeSpecFile(pinLineDir, '01-core.md', `---
 id: spec-core
 type: spec
 status: accepted
@@ -962,10 +959,9 @@ owners: [product]
   // (p) checkSpecs populates line numbers on open-questions, unindexed-context, AC broken-link, context-missing, malformed-table header,
   //     and findLineNumber skips HTML comments containing SPEC-* tokens above the real declaration
   const lineDiagDir = path.join(TEMP_DIR, 'line-diagnostics');
-  fs.mkdirSync(path.join(lineDiagDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(lineDiagDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(lineDiagDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
-  fs.writeFileSync(path.join(lineDiagDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(lineDiagDir);
+  writeConfig(lineDiagDir, 'workflow:\n  spec_policy: required\n');
+  writeSpecFile(lineDiagDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
