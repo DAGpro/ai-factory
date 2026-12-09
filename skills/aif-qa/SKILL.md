@@ -111,7 +111,7 @@ If `git_enabled = false` or the current directory is not a git work tree, do not
 - Folder structure conventions
 - Layer/module boundaries and dependency rules
 
-**Read** active specs under `paths.specs` (read-only, when `00-overview.md` has `<!-- aif:spec-mode:modular -->` once and `type: spec` frontmatter), if present, to derive test-plan coverage from `SPEC-<CTX>-AC-*` rows (`qa-agent` / `qa-manual`), NFR bounds, and forbidden transitions without pulling `[Out of Scope]` or unpromoted `[Backlog]` items into scope.
+**Read** active specs under `paths.specs` (read-only, when `00-overview.md` has `<!-- aif:spec-mode:modular -->` once and `type: spec` frontmatter), if present, to derive test-plan coverage from `SPEC-<CTX>-AC-*` rows (`qa-agent` / `qa-manual`), NFR bounds, and forbidden transitions without pulling `[Out of Scope]` or unpromoted `[Backlog]` items into scope. Treat `status: superseded` specs as historical-only and `status: draft` as provisional (`WARN [spec-draft]`; blocking under `workflow.spec_policy: required`).
 
 Use this context when generating summaries, test plans, and test cases.
 

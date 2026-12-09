@@ -54,7 +54,8 @@ enhanced plan with better tasks, correct dependencies, more detail
 - **Paths:** `paths.plan`, `paths.plans`, `paths.fix_plan`, `paths.research`, `paths.description`, `paths.architecture`, `paths.roadmap`, `paths.rules_file`, `paths.rules`, `paths.specs`, `paths.patches`, and `paths.archive`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
 - **Language:** `language.ui` for prompts and summaries, `language.artifacts` for plan artifact updates, and `language.technical_terms` for human-readable technical terminology in plan artifacts
 - **Git:** `git.enabled`, `git.base_branch`, `git.create_branches`
-- **Workflow:** `workflow.plan_id_format` (default: `slug`) — used by branch-based plan discovery.
+- **Spec policy:** `workflow.spec_policy` (default: `optional`) - controls Spec Gate enforcement (`optional` | `recommended` | `required`; unknown/invalid values fall back to `optional`).
+- **Workflow:** `workflow.plan_id_format` (default: `slug`) - used by branch-based plan discovery.
   Active values: `slug` and `sequential`. A root `*.md` is a named full plan
   unless it is the resolved fast/fix path; a direct child `*/index.md` is an
   ultra bundle entrypoint only when it contains exactly one
@@ -210,7 +211,7 @@ general ones. Treat roadmap text as scope unless the project explicitly declares
 it authoritative for detailed behavior; treat `accepted` `paths.specs` entries as authoritative
 behavioral contracts, `superseded` specs as historical-only, `[Backlog]` items as deferred (forbidden without `/aif-roadmap promote`), and `[Out of Scope]` items as hard exclusions. If any pinned or relevant spec context still has `status: draft`, emit `WARN [spec-draft]` (and block under `workflow.spec_policy: required` unless explicitly confirmed or resolved via `/aif-roadmap ultra`).
 
-If the plan contains `## Spec Context`, verify each referenced spec file's current normalized `SHA256` against the pinned digest via `ai-factory spec hash` (or `ai-factory spec pin` when refreshing explicitly requested spec pins; fallback `node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs"`). Do not normalize specs in memory; if a pinned digest is missing or `unverified` (or no hash command can run), emit `WARN [spec-unpinned]`. If any spec file changed or is missing, emit `WARN [spec-drift]` and report affected `SPEC-*` IDs without silently rewriting `## Spec Context` unless the user explicitly asks to rebase the plan.
+If the plan contains `## Spec Context`, verify each referenced spec file's current normalized `SHA256` against the pinned digest via `ai-factory spec hash` (or `ai-factory spec pin` when refreshing explicitly requested spec pins, adding `--prune` only to intentionally drop removed, superseded, or explicitly unselected references; fallback `node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs"`). Do not normalize specs in memory; if a pinned digest is missing or `unverified` (or no hash command can run), emit `WARN [spec-unpinned]`. If any spec file changed or is missing, emit `WARN [spec-drift]` and report affected `SPEC-*` IDs without silently rewriting `## Spec Context` unless the user explicitly asks to rebase the plan.
 
 If the plan contains `## Research Context`, treat its embedded copy as the committed requirements snapshot. Parse the first `Source:` / `Reference:` line with canonical `^(?:Source|Reference):\s+\x60([^\x60]+)\x60\s+\(` syntax; for older bare-path lines, fall back to `^(?:Source|Reference):\s+(.+?)\s+\(`. Fall back to configured `paths.research` only when neither form identifies a usable path.
 

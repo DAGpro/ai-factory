@@ -116,7 +116,7 @@ Read the resolved description path if it exists.
 
 Read the resolved architecture path if it exists.
 
-Read active specs under `paths.specs` read-only (when `00-overview.md` has `<!-- aif:spec-mode:modular -->` once and `type: spec` frontmatter), if present, to verify `SPEC-<CTX>-AC-*` (`qa-agent` / `qa-manual`) and NFR assertions while keeping `[Out of Scope]` excluded.
+Read active specs under `paths.specs` read-only (when `00-overview.md` has `<!-- aif:spec-mode:modular -->` once and `type: spec` frontmatter), if present, to verify `SPEC-<CTX>-AC-*` (`qa-agent` / `qa-manual`) and NFR assertions while keeping `[Out of Scope]` excluded. Treat `status: superseded` specs as historical-only and `status: draft` as provisional (`WARN [spec-draft]`; blocking under `workflow.spec_policy: required`).
 
 Read `.ai-factory/skill-context/aif-qa-check/SKILL.md` — MANDATORY if the file exists. Treat it as project-level overrides for this skill.
 

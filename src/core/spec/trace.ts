@@ -4,17 +4,17 @@ import type {
   SpecTraceCapabilityEntry,
   SpecTraceMilestoneSummary,
   SpecTraceReport,
+  SpecTraceWarning,
   TraceCoverageState,
   TraceImplementationState,
 } from './types.js';
 import {
-  CAP_ID_RE,
   collectActivePlanFiles,
+  collectScopeTokenBuckets,
   compareCodePoints,
   discoverSpecFiles,
   extractDeclaredSpecIds,
   extractSectionsOutsideFences,
-  extractSpecTokens,
   findSection,
   logDebug,
   NFR_SPEC_ID_RE,
@@ -23,8 +23,8 @@ import {
   parseScopeTableRows,
   parseSpecFrontmatter,
   readPlanAndPhaseTokens,
+  resolveScopeRowLinks,
   resolveSpecPaths,
-  TRACE_REQ_LIKE_SPEC_ID_RE,
 } from './shared.js';
 
 /**
@@ -33,7 +33,7 @@ import {
 export async function traceSpecs(
   projectDir: string,
   specsDirOverride?: string,
-  options: { strict?: boolean } = {},
+  options: { strict?: boolean; milestones?: string[]; plannedOnly?: boolean } = {},
 ): Promise<SpecTraceReport> {
   const canonicalRoot = await fs.realpath(projectDir);
   const paths = await resolveSpecPaths(canonicalRoot, specsDirOverride);
@@ -45,9 +45,16 @@ export async function traceSpecs(
     throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
   }
 
-  const overviewRaw = discovered.overviewPath ? await readTextFile(discovered.overviewPath) : null;
+  const overviewRaw = discovered.overviewPath
+    ? (discovered.contentsByPath.get(discovered.overviewPath) ?? await readTextFile(discovered.overviewPath))
+    : null;
   const overviewFm = overviewRaw ? parseSpecFrontmatter(overviewRaw) : null;
   if (!discovered.overviewPath || overviewFm?.status?.toLowerCase() === 'superseded') {
+    logDebug('Spec traceability matrix inactive', {
+      specsDir: specsDirRel,
+      reason: !discovered.overviewPath ? 'overview-missing' : 'overview-superseded',
+      contextCount: discovered.contextPaths.length,
+    });
     const hasGaps = paths.specPolicy === 'required';
     return {
       status: hasGaps ? (options.strict ? 'fail' : 'warn') : 'pass',
@@ -61,6 +68,7 @@ export async function traceSpecs(
         total: 0,
         mvpCovered: 0,
         mvpPartial: 0,
+        mvpUnplanned: 0,
         mvpUnlinked: 0,
         extCovered: 0,
         extReserved: 0,
@@ -75,7 +83,7 @@ export async function traceSpecs(
   const allAcRows: Array<{ acId: string; linkedReqIds: string[]; category: string }> = [];
 
   for (const absPath of [discovered.overviewPath, ...discovered.contextPaths]) {
-    const content = await readTextFile(absPath);
+    const content = discovered.contentsByPath.get(absPath) ?? await readTextFile(absPath);
     if (!content) continue;
     const isOverview = absPath === discovered.overviewPath;
     const fm = parseSpecFrontmatter(content);
@@ -103,42 +111,23 @@ export async function traceSpecs(
   const overviewContent = overviewRaw ?? '';
   const overviewSections = extractSectionsOutsideFences(overviewContent);
   const scopeSection = findSection(overviewSections, 'scope-register', /Master Scope Register/i);
-  const scopeRows = parseScopeTableRows(scopeSection, true).rows;
+  const parsedOverviewScope = parseScopeTableRows(scopeSection, true);
+  const scopeRows = parsedOverviewScope.rows;
+  const scopeTableUnparseable =
+    Boolean(scopeSection) && (!parsedOverviewScope.hasTable || parsedOverviewScope.malformedHeader);
 
   const parsedScopeEntries = scopeRows.map(row => {
-    const capId = row.capId?.trim() ?? '';
-    const hasValidCapId = CAP_ID_RE.test(capId);
-    const tokens = extractSpecTokens(row.linkedReqs);
-    const linkedReqs = tokens.filter(
-      t => declaredReqIds.has(t) && TRACE_REQ_LIKE_SPEC_ID_RE.test(t),
-    );
-    const linkedAcSet = new Set<string>(
-      tokens.filter(t => declaredAcIds.has(t) && /^SPEC-[A-Z0-9-]+-AC-\d+$/.test(t)),
-    );
-    for (const ac of allAcRows) {
-      if (ac.linkedReqIds.some(reqId => linkedReqs.includes(reqId))) {
-        linkedAcSet.add(ac.acId);
-      }
-    }
-    const linkedAcs = [...linkedAcSet].sort(compareCodePoints);
+    const resolved = resolveScopeRowLinks(row, allAcRows, { declaredReqIds, declaredAcIds });
     return {
-      row,
-      capId: capId || '(missing)',
-      hasValidCapId,
-      linkedReqs,
-      linkedAcs,
+      ...resolved,
+      capId: resolved.capId || '(missing)',
     };
   });
 
-  const activeMvpOrExtTokens = new Set<string>();
+  const { active: activeMvpOrExtTokens } = collectScopeTokenBuckets(scopeRows, allAcRows);
   const mvpNfrCapCount = new Map<string, number>();
   for (const entry of parsedScopeEntries) {
     if (!entry.hasValidCapId) continue;
-    if (entry.row.statusTag === 'mvp' || entry.row.statusTag === 'ext') {
-      activeMvpOrExtTokens.add(entry.capId);
-      for (const id of entry.linkedReqs) activeMvpOrExtTokens.add(id);
-      for (const id of entry.linkedAcs) activeMvpOrExtTokens.add(id);
-    }
     if (entry.row.statusTag === 'mvp') {
       for (const id of new Set(entry.linkedReqs)) {
         if (NFR_SPEC_ID_RE.test(id)) {
@@ -163,12 +152,20 @@ export async function traceSpecs(
     }
   }
 
+  const rawMilestoneFilters = options.milestones
+    ?.map(m => m.trim())
+    .filter(Boolean) ?? [];
+  const milestoneFilters = rawMilestoneFilters.map(m => m.toLowerCase());
+  const milestoneFilterSet = milestoneFilters.length > 0 ? new Set(milestoneFilters) : null;
+  const matchedMilestoneKeys = new Set<string>();
+
   const referencedAcIds = new Set<string>();
   const capabilities: SpecTraceCapabilityEntry[] = [];
   const summary = {
     total: 0,
     mvpCovered: 0,
     mvpPartial: 0,
+    mvpUnplanned: 0,
     mvpUnlinked: 0,
     extCovered: 0,
     extReserved: 0,
@@ -179,14 +176,23 @@ export async function traceSpecs(
   for (const { row, capId, hasValidCapId, linkedReqs, linkedAcs } of parsedScopeEntries) {
     for (const acId of linkedAcs) referencedAcIds.add(acId);
 
+    const normalizedMilestone = row.targetMilestone.replace(/`/g, '').trim();
+    const milestoneKeyLower = normalizedMilestone.toLowerCase();
+    const matchesMilestoneFilter =
+      !milestoneFilterSet || milestoneFilterSet.has(milestoneKeyLower);
+    if (milestoneFilterSet && matchesMilestoneFilter) {
+      matchedMilestoneKeys.add(milestoneKeyLower);
+    }
+
     if (!hasValidCapId) {
+      if (!matchesMilestoneFilter) continue;
       summary.total += 1;
       capabilities.push({
         capId,
         context: row.contextName,
         item: row.itemName,
         statusTag: row.statusTag,
-        targetMilestone: row.targetMilestone.replace(/`/g, '').trim(),
+        targetMilestone: normalizedMilestone,
         linkedReqs,
         linkedAcs,
         missingReqs: [],
@@ -224,9 +230,8 @@ export async function traceSpecs(
 
     for (const planRec of planTokenRecords) {
       const touchesTask = [...activeSpecTokens].some(tok => planRec.taskAndPhaseTokens.has(tok));
-      const touchesExt = [...extOnlyTokens].some(
-        tok => planRec.reservedExtTokens.has(tok) || planRec.taskAndPhaseTokens.has(tok),
-      );
+      // Only actual plan/phase tasks mark an extension point as covered; ## Spec Context reservation alone stays 'reserved'.
+      const touchesExt = [...extOnlyTokens].some(tok => planRec.taskAndPhaseTokens.has(tok));
       const touchesLeak = [...leakCheckTokens].some(
         tok => planRec.inScopeTokens.has(tok) || planRec.taskAndPhaseTokens.has(tok),
       );
@@ -238,6 +243,11 @@ export async function traceSpecs(
       } else if ((row.statusTag === 'backlog' || row.statusTag === 'out_of_scope') && touchesLeak) {
         leakedInPlans.push(planRec.planRel);
       }
+    }
+
+    // Always include leaked items regardless of --milestone filter so scope leaks are never hidden.
+    if (!matchesMilestoneFilter && leakedInPlans.length === 0) {
+      continue;
     }
 
     let missingReqs: string[] = [];
@@ -264,6 +274,9 @@ export async function traceSpecs(
         } else {
           coverage = 'partial';
           summary.mvpPartial += 1;
+          if (plans.length === 0) {
+            summary.mvpUnplanned += 1;
+          }
           const anyDone = [...requiredReqs, ...linkedAcs].some(id => allDoneTokens.has(id));
           implementationState = anyDone ? 'in-progress' : plans.length > 0 ? 'planned' : 'unplanned';
         }
@@ -312,7 +325,7 @@ export async function traceSpecs(
       context: row.contextName,
       item: row.itemName,
       statusTag: row.statusTag,
-      targetMilestone: row.targetMilestone.replace(/`/g, '').trim(),
+      targetMilestone: normalizedMilestone,
       linkedReqs,
       linkedAcs,
       missingReqs,
@@ -330,11 +343,12 @@ export async function traceSpecs(
 
   const milestoneBuckets = new Map<string, SpecTraceMilestoneSummary>();
   for (const cap of capabilities) {
-    const milestoneKey = cap.targetMilestone || 'Unspecified';
-    let bucket = milestoneBuckets.get(milestoneKey);
+    const milestoneDisplay = cap.targetMilestone || 'Unspecified';
+    const milestoneBucketKey = milestoneDisplay.toLowerCase();
+    let bucket = milestoneBuckets.get(milestoneBucketKey);
     if (!bucket) {
       bucket = {
-        milestone: milestoneKey,
+        milestone: milestoneDisplay,
         total: 0,
         covered: 0,
         partial: 0,
@@ -344,7 +358,7 @@ export async function traceSpecs(
         excluded: 0,
         leaked: 0,
       };
-      milestoneBuckets.set(milestoneKey, bucket);
+      milestoneBuckets.set(milestoneBucketKey, bucket);
     }
     bucket.total += 1;
     if (cap.coverage === 'covered') bucket.covered += 1;
@@ -357,15 +371,55 @@ export async function traceSpecs(
   }
   const byMilestone = [...milestoneBuckets.values()].sort((a, b) => compareCodePoints(a.milestone, b.milestone));
 
+  const unmatchedMilestones = rawMilestoneFilters.filter(
+    m => !matchedMilestoneKeys.has(m.toLowerCase()),
+  );
+  const warnings: SpecTraceWarning[] = [];
+  if (overviewRaw && !scopeSection) {
+    warnings.push({
+      code: 'spec-trace-scope-missing',
+      message: '00-overview.md has no Master Scope Register section; capability coverage cannot be traced.',
+    });
+    logDebug('Master Scope Register missing in active overview during traceSpecs', {
+      specsDir: specsDirRel,
+    });
+  } else if (scopeTableUnparseable) {
+    warnings.push({
+      code: 'spec-trace-scope-unparseable',
+      message: '00-overview.md Master Scope Register has no parseable table; capability coverage cannot be traced.',
+    });
+    logDebug('Master Scope Register unparseable in active overview during traceSpecs', {
+      specsDir: specsDirRel,
+    });
+  }
+  if (unmatchedMilestones.length > 0 && parsedScopeEntries.length > 0) {
+    warnings.push({
+      code: 'spec-trace-milestone-empty',
+      message: `Milestone filter(s) matched no capabilities in Master Scope Register: ${unmatchedMilestones.join(', ')}.`,
+    });
+    logDebug('Milestone filter matched no capabilities in traceSpecs', {
+      unmatchedMilestones,
+      totalScopeRows: parsedScopeEntries.length,
+    });
+  }
+
   const unknownCoverageCount = capabilities.filter(c => c.coverage === 'unknown').length;
+  const relevantPartialCount = options.plannedOnly
+    ? summary.mvpPartial - summary.mvpUnplanned
+    : summary.mvpPartial;
   const hasGaps =
+    (Boolean(overviewRaw) && !scopeSection) ||
+    scopeTableUnparseable ||
     summary.mvpUnlinked > 0 ||
-    summary.mvpPartial > 0 ||
+    relevantPartialCount > 0 ||
     summary.extUnlinked > 0 ||
     summary.leaked > 0 ||
     orphanAcs.length > 0 ||
     unknownCoverageCount > 0;
-  const status: SpecTraceReport['status'] = hasGaps ? (options.strict ? 'fail' : 'warn') : 'pass';
+  const status: SpecTraceReport['status'] =
+    hasGaps || warnings.length > 0
+      ? (options.strict ? 'fail' : 'warn')
+      : 'pass';
 
   logDebug('Built spec traceability matrix', {
     specsDir: specsDirRel,
@@ -376,6 +430,7 @@ export async function traceSpecs(
     mvpPartial: summary.mvpPartial,
     mvpUnlinked: summary.mvpUnlinked,
     leaked: summary.leaked,
+    warningCount: warnings.length,
   });
 
   return {
@@ -386,6 +441,7 @@ export async function traceSpecs(
     specPolicy: paths.specPolicy,
     capabilities,
     orphanAcs,
+    ...(warnings.length > 0 ? { warnings } : {}),
     summary: {
       ...summary,
       byMilestone,

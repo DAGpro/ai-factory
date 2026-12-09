@@ -2,6 +2,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import { readTextFile } from '../../utils/fs.js';
 import type {
+  MarkdownSection,
   ScopeRow,
   SpecFrontmatter,
   SpecPinCheckIssue,
@@ -9,6 +10,7 @@ import type {
   SpecPinEntry,
   SpecPinReport,
   SpecPinSkippedEntry,
+  SpecPinWarning,
 } from './types.js';
 import {
   assertBoundedPath,
@@ -17,22 +19,33 @@ import {
   computeSpecHash,
   detectDependencyCycles,
   discoverSpecFiles,
+  evaluatePlanSpecPinRef,
   extractDeclaredSpecIds,
   extractSectionsOutsideFences,
   extractSpecTokens,
+  findLineNumber,
+  findPlanLeakLocation,
+  findPlanScopeLeaks,
   findSection,
+  findSpecContextSectionLines,
+  formatScopeLeakMessage,
   isInsideProject,
   logDebug,
   normalizeRelPath,
+  parseAcceptanceCriteriaRows,
   parseContextFileToIdMap,
   parsePlanSpecContext,
   parseScopeTableRows,
   parseSpecFrontmatter,
+  readPlanAndPhaseTokens,
+  readTextFilesMap,
   REQ_LIKE_SPEC_ID_RE,
   resolveExternalSpecFile,
   resolveSpecPaths,
   splitFencedSegments,
+  TASK_HEADING_RE,
   tryResolveExternalSpec,
+  VALID_SPEC_STATUSES,
 } from './shared.js';
 
 function isPlaceholderScopeValue(line: string | undefined): boolean {
@@ -90,22 +103,25 @@ function buildPlanSpecContextBlock(
   const backlogIds = [...new Set(overviewScopeRows.filter(r => r.statusTag === 'backlog' && r.capId).map(r => r.capId!))];
   const excludedIds = [...new Set(overviewScopeRows.filter(r => r.statusTag === 'out_of_scope' && r.capId).map(r => r.capId!))];
 
+  const sanitizeInline = (value: string): string => value.replace(/[\r\n]+/g, ' ').trim();
   const specsList = pinned
-    .map(p => `- \`${p.file}\` (Version: ${p.version}, Status: ${p.status}, SHA256: ${p.sha256})`)
+    .map(p => `- \`${p.file.replace(/`/g, '')}\` (Version: ${sanitizeInline(p.version)}, Status: ${sanitizeInline(p.status)}, SHA256: ${p.sha256})`)
     .join('\n');
 
   const existingInScope = existingLines.get('in-scope requirements');
   const existingExt = existingLines.get('extension points reserved');
   const hasCuratedInScope = Boolean(existingInScope && !isPlaceholderScopeValue(existingInScope));
+  const hasOverviewRows = overviewScopeRows.length > 0;
+  // Without 00-overview.md there is nothing to recompute scope from: keep curated lines.
+  const keepExistingScope = preserveExistingScope || !hasOverviewRows;
   const inScopeLine =
-    preserveExistingScope && hasCuratedInScope
+    keepExistingScope && hasCuratedInScope
       ? existingInScope!
       : `In-Scope Requirements: ${mvpInScopeIds.length > 0 ? mvpInScopeIds.join(', ') : '—'}`;
   const extLine =
-    preserveExistingScope && existingExt && (!isPlaceholderScopeValue(existingExt) || hasCuratedInScope)
+    keepExistingScope && existingExt && (!isPlaceholderScopeValue(existingExt) || hasCuratedInScope)
       ? existingExt
       : `Extension Points Reserved: ${extItems.length > 0 ? extItems.join(', ') : '—'}`;
-  const hasOverviewRows = overviewScopeRows.length > 0;
   const deferredLine = hasOverviewRows
     ? `Deferred (Backlog): ${backlogIds.length > 0 ? backlogIds.join(', ') : '—'}`
     : existingLines.get('deferred (backlog)') ?? 'Deferred (Backlog): —';
@@ -124,23 +140,11 @@ function buildPlanSpecContextBlock(
   ].join('\n');
 }
 
-/**
- * Deterministically generate or update a plan's `## Spec Context` block with current versions,
- * statuses, and normalized SHA-256 digests (following transitive `depends_on`).
- */
-export async function pinPlanSpecContext(
-  projectDir: string,
+async function resolvePlanEntrypoint(
+  canonicalRoot: string,
   planTarget: string,
-  options: {
-    specs?: string[];
-    contexts?: string[];
-    specsDirOverride?: string;
-    dryRun?: boolean;
-  } = {},
-): Promise<SpecPinReport> {
-  const canonicalRoot = await fs.realpath(projectDir);
-  const paths = await resolveSpecPaths(canonicalRoot, options.specsDirOverride);
-
+  specsDir: string,
+): Promise<string> {
   let planAbs = await assertBoundedPath(canonicalRoot, planTarget, 'plan');
   if (!await fs.pathExists(planAbs)) {
     throw new Error(`Plan file not found: ${planTarget}`);
@@ -156,6 +160,34 @@ export async function pinPlanSpecContext(
       throw new Error(`Plan entrypoint "${planTarget}" escapes project directory.`);
     }
   }
+  // Specs are read-only contracts for pinning: never write ## Spec Context into them.
+  if (isInsideProject(specsDir, planAbs)) {
+    throw new Error(
+      `Refusing to pin into the specification directory: "${normalizeRelPath(canonicalRoot, planAbs)}" is a spec path. Target a plan file instead.`,
+    );
+  }
+  return planAbs;
+}
+
+/**
+ * Deterministically generate or update a plan's `## Spec Context` block with current versions,
+ * statuses, and normalized SHA-256 digests (following transitive `depends_on`).
+ */
+export async function pinPlanSpecContext(
+  projectDir: string,
+  planTarget: string,
+  options: {
+    specs?: string[];
+    contexts?: string[];
+    specsDirOverride?: string;
+    dryRun?: boolean;
+    prune?: boolean;
+  } = {},
+): Promise<SpecPinReport> {
+  const canonicalRoot = await fs.realpath(projectDir);
+  const paths = await resolveSpecPaths(canonicalRoot, options.specsDirOverride);
+
+  const planAbs = await resolvePlanEntrypoint(canonicalRoot, planTarget, paths.specsDir);
 
   const planContent = await readTextFile(planAbs);
   if (planContent === null) {
@@ -167,6 +199,12 @@ export async function pinPlanSpecContext(
     const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
     logDebug('Escaping spec symlink rejected in pinPlanSpecContext', { file: escapedRel });
     throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
+  }
+  const specContextSectionLines = findSpecContextSectionLines(planContent);
+  if (specContextSectionLines.length > 1) {
+    throw new Error(
+      `Plan "${planTarget}" contains ${specContextSectionLines.length} ## Spec Context sections (lines ${specContextSectionLines.join(', ')}); merge them into one before pinning.`,
+    );
   }
   const existingRefs = parsePlanSpecContext(planContent);
   const hasExplicitSpecs = Boolean(options.specs && options.specs.length > 0);
@@ -203,7 +241,7 @@ export async function pinPlanSpecContext(
   for (const abs of allKnownSpecs) {
     const rel = normalizeRelPath(canonicalRoot, abs);
     const canonicalAbs = await fs.realpath(abs);
-    const content = await readTextFile(canonicalAbs);
+    const content = discovered.contentsByPath.get(abs) ?? await readTextFile(canonicalAbs);
     if (content === null) continue;
     registerSpecEntry(rel, abs, canonicalAbs, content, parseSpecFrontmatter(content));
   }
@@ -395,11 +433,40 @@ export async function pinPlanSpecContext(
           'All specification references in ## Spec Context are missing, inactive, or superseded; pass --specs or --context to re-select.',
         );
       }
+      if (skipped.length > 0 && !options.prune) {
+        throw new Error(
+          `Refusing to drop ${skipped.length} spec reference(s) from ## Spec Context (${skipped.map(s => `${s.file}: ${s.reason}`).join(', ')}). Re-run with --prune to remove them, or restore the referenced specs.`,
+        );
+      }
       hasScopedSelection = true;
     } else {
       for (const [rel, entry] of specByRel) {
         if (entry.fm?.status?.toLowerCase() !== 'superseded') {
           addWithDeps(rel);
+        }
+      }
+    }
+  }
+
+  // An explicit --specs/--context selector replaces the existing reference list. Guard it like the
+  // flagless refresh path: never drop previously pinned references without --prune.
+  if (hasExplicitSelector && existingRefs.length > 0) {
+    const existingRels = new Set<string>();
+    for (const ref of existingRefs) {
+      const norm = ref.specFile.replace(/^\.\//, '');
+      const entry = specByRel.get(norm);
+      existingRels.add(entry ? (specRelByCanonical.get(entry.canonicalAbs) ?? norm) : norm);
+    }
+    const dropped = [...existingRels].filter(rel => !selectedRels.has(rel));
+    if (dropped.length > 0) {
+      if (!options.prune) {
+        throw new Error(
+          `Refusing to drop ${dropped.length} spec reference(s) from ## Spec Context (${dropped.join(', ')}). Re-run with --prune to remove them, or include them in the selection.`,
+        );
+      }
+      for (const rel of dropped) {
+        if (!skipped.some(s => s.file === rel)) {
+          skipped.push({ file: rel, reason: 'unselected' });
         }
       }
     }
@@ -423,13 +490,37 @@ export async function pinPlanSpecContext(
     return compareCodePoints(a, b);
   });
 
+  const warnings: SpecPinWarning[] = [];
+  const draftRels = orderedRels.filter(
+    rel => specByRel.get(rel)?.fm?.status?.toLowerCase() === 'draft',
+  );
+  if (paths.specPolicy === 'required' && draftRels.length > 0) {
+    throw new Error(
+      `Refusing to pin draft spec(s) under workflow.spec_policy: required: ${draftRels.join(', ')}. Accept them via /aif-roadmap ultra or change workflow.spec_policy.`,
+    );
+  }
   const pinned: SpecPinEntry[] = orderedRels.map(rel => {
     const entry = specByRel.get(rel)!;
+    const rawStatus = entry.fm?.status?.trim();
+    if (!rawStatus || !VALID_SPEC_STATUSES.has(rawStatus.toLowerCase())) {
+      throw new Error(
+        `Spec "${rel}" is missing a valid frontmatter status (expected: draft, accepted, or superseded). Run "ai-factory spec check" first.`,
+      );
+    }
+    const rawVersion = entry.fm?.version?.trim();
+    if (!rawVersion) {
+      logDebug('Spec missing frontmatter version during pin', { file: rel });
+      warnings.push({
+        code: 'spec-pin-missing-version',
+        file: rel,
+        message: `Spec "${rel}" is missing frontmatter version; pinned fallback "1.0.0".`,
+      });
+    }
     return {
       file: rel,
       id: entry.fm?.id,
-      version: entry.fm?.version ?? '1.0.0',
-      status: entry.fm?.status ?? 'draft',
+      version: rawVersion || '1.0.0',
+      status: rawStatus.toLowerCase(),
       sha256: computeSpecHash(entry.content),
     };
   });
@@ -438,12 +529,23 @@ export async function pinPlanSpecContext(
   }
 
   const includeOverviewScope = Boolean(overviewEntry && overviewRel && selectedRels.has(overviewRel));
-  const overviewScopeRows = includeOverviewScope
+  const allOverviewScopeRows = overviewEntry
     ? parseScopeTableRows(
         findSection(overviewSections, 'scope-register', /Master Scope Register/i),
         true,
       ).rows
     : [];
+  const overviewScopeRows = includeOverviewScope ? allOverviewScopeRows : [];
+
+  const parsedSectionsByRel = new Map<string, MarkdownSection[]>();
+  const getParsedSections = (rel: string, content: string): MarkdownSection[] => {
+    let sections = parsedSectionsByRel.get(rel);
+    if (!sections) {
+      sections = extractSectionsOutsideFences(content);
+      parsedSectionsByRel.set(rel, sections);
+    }
+    return sections;
+  };
 
   let inScopeOverviewRows = overviewScopeRows;
   const pinnedContextEntries = pinned.filter(p => path.basename(p.file) !== '00-overview.md');
@@ -463,7 +565,7 @@ export async function pinPlanSpecContext(
       for (const id of extractDeclaredSpecIds(content, false)) {
         allowedSpecTokens.add(id);
       }
-      const extSection = findSection(extractSectionsOutsideFences(content), 'extensions', /Layer 3\s*[—–-]\s*Extensions/i);
+      const extSection = findSection(getParsedSections(pinnedEntry.file, content), 'extensions', /Layer 3\s*[—–-]\s*Extensions/i);
       for (const row of parseScopeTableRows(extSection, false).rows) {
         if (row.capId) allowedSpecTokens.add(row.capId);
       }
@@ -477,7 +579,9 @@ export async function pinPlanSpecContext(
     });
   }
 
-  const lineEnding = planContent.includes('\r\n') ? '\r\n' : '\n';
+  const crlfCount = planContent.split('\r\n').length - 1;
+  const lfCount = planContent.split('\n').length - 1 - crlfCount;
+  const lineEnding = crlfCount > lfCount ? '\r\n' : '\n';
   const lfPlan = planContent.replace(/\r\n/g, '\n');
   const lines = lfPlan.split('\n');
   const segments = splitFencedSegments(lfPlan);
@@ -499,6 +603,25 @@ export async function pinPlanSpecContext(
     );
     if (specCtxEndLine < 0) specCtxEndLine = lines.length;
     existingSpecBody = lines.slice(specCtxStartLine + 1, specCtxEndLine).join('\n');
+
+    const isCanonicalSpecContextLine = (line: string): boolean => {
+      const trimmed = line.trim();
+      if (trimmed === '') return true;
+      if (/^Specs:\s*$/i.test(trimmed)) return true;
+      if (/^-\s+`[^`]+\.md`(?:\s*\([^)]*\))?\s*$/.test(trimmed)) return true;
+      return /^(In-Scope Requirements|Extension Points Reserved|Deferred \(Backlog\)|Excluded \(Out of Scope\)):/i.test(trimmed);
+    };
+    const droppedLines = existingSpecBody
+      .split('\n')
+      .map(line => line.trim())
+      .filter(line => !isCanonicalSpecContextLine(line));
+    if (droppedLines.length > 0) {
+      warnings.push({
+        code: 'spec-context-rewritten',
+        file: planTarget,
+        message: `Existing ## Spec Context content will be rewritten; ${droppedLines.length} non-canonical line(s) will be dropped: ${droppedLines.slice(0, 3).join(' | ')}${droppedLines.length > 3 ? ' …' : ''}`,
+      });
+    }
   }
 
   const specContextBlock = buildPlanSpecContextBlock(
@@ -512,6 +635,7 @@ export async function pinPlanSpecContext(
     hasExplicitSelector,
     hasScopedSelection,
     preserveExistingScope: !hasExplicitSelector,
+    hasOverviewRows: overviewScopeRows.length > 0,
     pinnedCount: pinned.length,
   });
 
@@ -527,9 +651,10 @@ export async function pinPlanSpecContext(
     const anchorLine = lines.findIndex(
       (line, idx) =>
         nonFenceLineMask[idx] &&
-        /^##\s+(?:\d+\.\s*)?(?:Research Context|Requirements Reconciliation|Architecture and Decisions|Phase Index|Tasks?|Задач[аи]?)(?=\s|$|:)/i.test(
+        (/^##\s+(?:\d+\.\s*)?(?:Research Context|Requirements Reconciliation|Architecture and Decisions|Phase Index)(?=\s|$|:)/i.test(
           line,
-        ),
+        ) ||
+          TASK_HEADING_RE.test(line)),
     );
     if (anchorLine >= 0) {
       const beforeText = lines.slice(0, anchorLine).join('\n').replace(/\n+$/, '');
@@ -560,11 +685,34 @@ export async function pinPlanSpecContext(
   }
 
   const planFileRel = normalizeRelPath(canonicalRoot, planAbs);
+  if (allOverviewScopeRows.length > 0) {
+    const allAcRows = [...specByRel.entries()]
+      .filter(([rel, entry]) => path.basename(rel) !== '00-overview.md' && entry.fm?.status?.toLowerCase() !== 'superseded')
+      .flatMap(([rel, entry]) => parseAcceptanceCriteriaRows(getParsedSections(rel, entry.content)));
+    const planTokens = await readPlanAndPhaseTokens(canonicalRoot, planAbs, nextContent);
+    for (const leak of findPlanScopeLeaks(allOverviewScopeRows, allAcRows, planTokens)) {
+      const leakLocation = findPlanLeakLocation(planFileRel, nextContent, leak.matchedTokens, planTokens.phaseFiles);
+      if (!includeOverviewScope) {
+        logDebug('Detected spec-scope-leak during pin using overview Master Scope Register without pinned overview', {
+          planFile: planFileRel,
+          leakFile: leakLocation.file,
+          capId: leak.capId,
+        });
+      }
+      warnings.push({
+        code: 'spec-scope-leak',
+        file: leakLocation.file,
+        ...(leakLocation.line !== undefined ? { line: leakLocation.line } : {}),
+        message: formatScopeLeakMessage(leak, leakLocation),
+      });
+    }
+  }
   logDebug('Pinned ## Spec Context in plan', {
     planFile: planFileRel,
     dryRun: Boolean(options.dryRun),
     updated,
     pinnedCount: pinned.length,
+    warningCount: warnings.length,
   });
 
   return {
@@ -573,6 +721,7 @@ export async function pinPlanSpecContext(
     updated,
     pinned,
     skipped,
+    ...(warnings.length > 0 ? { warnings } : {}),
     specContextBlock,
   };
 }
@@ -605,31 +754,20 @@ export async function checkPlanSpecPins(
   if (options.allPlans) {
     targetPlans.push(...await collectActivePlanFiles(canonicalRoot, paths));
   } else if (planTarget) {
-    let planAbs = await assertBoundedPath(canonicalRoot, planTarget, 'plan');
-    if (!await fs.pathExists(planAbs)) {
-      throw new Error(`Plan file not found: ${planTarget}`);
-    }
-    const planStat = await fs.stat(planAbs);
-    if (planStat.isDirectory()) {
-      planAbs = path.join(planAbs, 'index.md');
-      if (!await fs.pathExists(planAbs)) {
-        throw new Error(`Ultra plan entrypoint index.md not found in "${planTarget}".`);
-      }
-      planAbs = await fs.realpath(planAbs);
-      if (!isInsideProject(canonicalRoot, planAbs)) {
-        throw new Error(`Plan entrypoint "${planTarget}" escapes project directory.`);
-      }
-    }
-    targetPlans.push(planAbs);
+    targetPlans.push(await resolvePlanEntrypoint(canonicalRoot, planTarget, paths.specsDir));
   } else {
     throw new Error('Specify a <planPath> or pass --all-plans with --check.');
   }
 
   const currentSpecs = new Map<string, { sha256: string; status?: string; version?: string }>();
+  let overviewStatus: string | undefined;
   for (const abs of [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths]) {
-    const content = await readTextFile(abs);
+    const content = discovered.contentsByPath.get(abs) ?? await readTextFile(abs);
     if (content === null) continue;
     const fm = parseSpecFrontmatter(content);
+    if (abs === discovered.overviewPath) {
+      overviewStatus = fm?.status;
+    }
     currentSpecs.set(normalizeRelPath(canonicalRoot, abs), {
       sha256: computeSpecHash(content),
       status: fm?.status,
@@ -639,30 +777,68 @@ export async function checkPlanSpecPins(
   const hasActiveNonSupersededSpecs = [...currentSpecs.values()].some(
     v => v.status?.toLowerCase() !== 'superseded',
   );
+  const hasActiveSpecSuite =
+    Boolean(discovered.overviewPath) &&
+    overviewStatus?.toLowerCase() !== 'superseded' &&
+    hasActiveNonSupersededSpecs;
+  const requiresSpecContext =
+    paths.specPolicy === 'required' ||
+    Boolean(options.strict);
 
   const checkedPlans: string[] = [];
   const issues: SpecPinCheckIssue[] = [];
+  const planContents = await readTextFilesMap(targetPlans);
 
   for (const planAbs of targetPlans) {
     const planRel = normalizeRelPath(canonicalRoot, planAbs);
     checkedPlans.push(planRel);
-    const planContent = await readTextFile(planAbs);
-    if (planContent === null) continue;
+    const planContent = planContents.get(planAbs);
+    if (planContent === undefined) {
+      issues.push({
+        planFile: planRel,
+        state: 'invalid',
+        message: `Plan file "${planRel}" could not be read; its ## Spec Context pins cannot be verified.`,
+      });
+      continue;
+    }
     const refs = parsePlanSpecContext(planContent);
     const isStandaloneFastOrFix = planAbs === paths.planPath || planAbs === paths.fixPlanPath;
 
+    const specContextSectionLines = findSpecContextSectionLines(planContent);
+    const specContextSectionCount = specContextSectionLines.length;
+    if (specContextSectionCount > 1) {
+      issues.push({
+        planFile: planRel,
+        line: specContextSectionLines[1],
+        state: 'invalid',
+        message: `Plan contains ${specContextSectionCount} ## Spec Context sections; only the first is checked. Merge them into one.`,
+      });
+    }
+
     if (refs.length === 0) {
-      if ((!options.allPlans || !isStandaloneFastOrFix) && hasActiveNonSupersededSpecs) {
-        issues.push({
-          planFile: planRel,
-          state: 'missing-context',
-          message: `Plan "${planRel}" does not contain a ## Spec Context block.`,
-        });
+      if (!isStandaloneFastOrFix && requiresSpecContext && hasActiveSpecSuite) {
+        if (specContextSectionCount === 1) {
+          issues.push({
+            planFile: planRel,
+            state: 'invalid',
+            message: `Plan "${planRel}" has a ## Spec Context section but no parseable pinned spec entries (expected \`- \`<path>.md\` (Version: ..., Status: ..., SHA256: ...)\`).`,
+          });
+        } else if (specContextSectionCount === 0) {
+          issues.push({
+            planFile: planRel,
+            state: 'missing-context',
+            message: `Plan "${planRel}" does not contain a ## Spec Context block.`,
+          });
+        }
       }
       continue;
     }
 
     for (const ref of refs) {
+      const refLine =
+        findLineNumber(planContent, ref.specFile, { startAfterHeading: /^##\s+Spec Context\b/i, isFilename: true }) ??
+        findLineNumber(planContent, /^##\s+Spec Context\b/i);
+      const lineProp = refLine !== undefined ? { line: refLine } : {};
       const normalizedRef = ref.specFile.replace(/^\.\//, '');
       let current = currentSpecs.get(normalizedRef);
       if (!current) {
@@ -673,6 +849,7 @@ export async function checkPlanSpecPins(
         } else {
           issues.push({
             planFile: planRel,
+            ...lineProp,
             specFile: normalizedRef,
             state: 'missing',
             message: extResolved.escaped
@@ -683,19 +860,19 @@ export async function checkPlanSpecPins(
         }
       }
 
-      const currentStatus = current.status?.toLowerCase();
-      const hasValidPinFormat = Boolean(
-        ref.hasMetadataBlock &&
-          ref.pinnedVersion &&
-          ref.pinnedStatus &&
-          ref.pinnedSha256,
-      );
-      const isUnverifiedOrUnpinned = !ref.rawSha256 || ref.rawSha256.toLowerCase() === 'unverified';
-      const isMalformed = !isUnverifiedOrUnpinned && !hasValidPinFormat;
+      const {
+        isSuperseded,
+        isUnverifiedOrUnpinned,
+        isMalformedMetadata,
+        isDrifted,
+        isVersionStale,
+        isDraft,
+      } = evaluatePlanSpecPinRef(ref, current);
 
-      if (currentStatus === 'superseded') {
+      if (isSuperseded) {
         issues.push({
           planFile: planRel,
+          ...lineProp,
           specFile: normalizedRef,
           state: 'superseded',
           message: `Plan references superseded spec "${normalizedRef}".`,
@@ -703,34 +880,39 @@ export async function checkPlanSpecPins(
       } else if (isUnverifiedOrUnpinned) {
         issues.push({
           planFile: planRel,
+          ...lineProp,
           specFile: normalizedRef,
           state: 'unpinned',
           message: `Plan reference "${normalizedRef}" lacks a verified SHA256 pin.`,
         });
-      } else if (isMalformed) {
+      } else if (isMalformedMetadata) {
         issues.push({
           planFile: planRel,
+          ...lineProp,
           specFile: normalizedRef,
           state: 'invalid',
           message: `Plan Spec Context entry for "${normalizedRef}" has malformed Version/Status/SHA256 metadata.`,
         });
-      } else if (ref.pinnedSha256 !== current.sha256) {
+      } else if (isDrifted) {
         issues.push({
           planFile: planRel,
+          ...lineProp,
           specFile: normalizedRef,
           state: 'drift',
           message: `"${normalizedRef}" changed since plan pinned SHA256 ${ref.pinnedSha256!.slice(0, 12)}...`,
         });
-      } else if (options.strict && ref.pinnedVersion && current.version && ref.pinnedVersion !== current.version) {
+      } else if (options.strict && isVersionStale) {
         issues.push({
           planFile: planRel,
+          ...lineProp,
           specFile: normalizedRef,
           state: 'version-stale',
           message: `"${normalizedRef}" version changed (${ref.pinnedVersion} -> ${current.version}) since pin.`,
         });
-      } else if (currentStatus === 'draft' && paths.specPolicy === 'required') {
+      } else if (isDraft && paths.specPolicy === 'required') {
         issues.push({
           planFile: planRel,
+          ...lineProp,
           specFile: normalizedRef,
           state: 'draft',
           message: `Plan pins draft spec "${normalizedRef}" under workflow.spec_policy: required.`,

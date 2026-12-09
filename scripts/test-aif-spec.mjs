@@ -2,17 +2,27 @@
 // Regression coverage for /aif-roadmap ultra spec lifecycle, rendering, reference uniqueness,
 // config schema, downstream contracts, subagent parity, and audit-artifacts compatibility.
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { installSkills } from '../dist/core/installer.js';
-import { getAgentConfig } from '../dist/core/agents.js';
-import { WORKFLOW_SKILLS } from '../dist/core/transformer.js';
-import { getConventionsRuleContent, getGuardrailsRuleContent } from '../dist/core/transformers/antigravity.js';
-import { getSkillHint } from '../dist/cli/wizard/skill-hints.js';
-import {
+import { Command } from 'commander';
+import { assertMatchesSchema, createSpecCliRunner } from './spec-test-helpers.mjs';
+const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const DIST_SPEC_PATH = path.join(ROOT_DIR, 'dist', 'core', 'spec.js');
+if (!fs.existsSync(DIST_SPEC_PATH)) {
+  console.error('Compiled CLI modules not found in dist/. Run "npm install && npm run build" before running scripts/test-aif-spec.mjs.');
+  process.exit(1);
+}
+
+const { installSkills } = await import('../dist/core/installer.js');
+const { getAgentConfig } = await import('../dist/core/agents.js');
+const { WORKFLOW_SKILLS } = await import('../dist/core/transformer.js');
+const { getConventionsRuleContent, getGuardrailsRuleContent } = await import('../dist/core/transformers/antigravity.js');
+const { getSkillHint } = await import('../dist/cli/wizard/skill-hints.js');
+const { registerSpecCommands } = await import('../dist/cli/commands/spec.js');
+const {
   analyzeSpecImpact,
   checkPlanSpecPins,
   checkSpecs,
@@ -23,12 +33,24 @@ import {
   normalizeSpecForHash,
   parseSpecFrontmatter,
   pinPlanSpecContext,
+  resolveSpecInputPath,
+  resolveSpecProjectRoot,
+  SPEC_FINDING_CODES,
+  SPEC_PIN_WARNING_CODES,
+  SPEC_TRACE_WARNING_CODES,
   traceSpecs,
-} from '../dist/core/spec.js';
+} = await import('../dist/core/spec.js');
+const { findLineNumber, extractSectionsOutsideFences, findSection, parseAcceptanceCriteriaRows, countOpenQuestions } = await import('../dist/core/spec/shared.js');
 import { computeSpecHash as computeRefSpecHash, normalizeSpecForHash as normalizeRefSpecForHash } from '../skills/aif-roadmap/references/spec-hash.mjs';
 
-const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-spec-test-'));
+
+function exitCodeFromError(err) {
+  if (!err || typeof err !== 'object') throw err;
+  if (err.signal) assert.fail(`Command was terminated by signal ${err.signal}`);
+  if (typeof err.status !== 'number') throw err;
+  return err.status;
+}
 
 const ROADMAP_REFS = [
   'ROADMAP-REGULAR.md',
@@ -336,6 +358,7 @@ implements: [spec-overview, spec-ctx-auth]
 `);
 
   const cliPath = path.join(ROOT_DIR, 'dist/cli/index.js');
+  const runSpecCliInProcess = createSpecCliRunner({ Command, registerSpecCommands });
   const auditOut = execFileSync(process.execPath, [cliPath, 'audit-artifacts', '--json'], {
     cwd: auditDir,
     encoding: 'utf8',
@@ -435,8 +458,12 @@ affects: []
   }));
   assert.equal(hashJson.status, 'ok');
   assert.equal(hashJson.files.length, 2);
-  const overviewHash = hashJson.files.find(f => f.file.endsWith('00-overview.md')).sha256;
-  const authHash = hashJson.files.find(f => f.file.endsWith('01-auth.md')).sha256;
+  const overviewFileEntry = hashJson.files.find(f => f.file.endsWith('00-overview.md'));
+  const authFileEntry = hashJson.files.find(f => f.file.endsWith('01-auth.md'));
+  assert.ok(overviewFileEntry?.sha256, '00-overview.md hash entry must exist');
+  assert.ok(authFileEntry?.sha256, '01-auth.md hash entry must exist');
+  const overviewHash = overviewFileEntry.sha256;
+  const authHash = authFileEntry.sha256;
 
   // Standard AI Factory plan WITHOUT YAML frontmatter, using ## Spec Context
   fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/plans/feature-auth.md'), `# Implementation Plan: Auth
@@ -457,6 +484,34 @@ Excluded (Out of Scope): —
   }));
   assert.equal(strictAuditOut.status, 'pass',
     `audit-artifacts --strict must pass when a standard plan links specs via ## Spec Context: ${JSON.stringify(strictAuditOut)}`);
+
+  // Documentation examples of ## Spec Context must not count as real spec references.
+  const docsExampleDir = path.join(TEMP_DIR, 'audit-docs-example');
+  fs.mkdirSync(path.join(docsExampleDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(docsExampleDir, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(docsExampleDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-docs-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+`);
+  fs.writeFileSync(path.join(docsExampleDir, 'docs/example.md'), `# Docs
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+`);
+  const docsExampleAudit = JSON.parse(execFileSync(process.execPath, [cliPath, 'audit-artifacts', '--json'], {
+    cwd: docsExampleDir,
+    encoding: 'utf8',
+  }));
+  assert.ok(
+    docsExampleAudit.findings.some(f => f.message.includes('Spec is not referenced by code/tests/docs metadata')),
+    `Documentation examples of ## Spec Context must not suppress orphan-spec warnings: ${JSON.stringify(docsExampleAudit.findings)}`,
+  );
 
   const checkPass = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'check', '--strict', '--json'], {
     cwd: cliSpecDir,
@@ -494,7 +549,7 @@ Excluded (Out of Scope): —
       encoding: 'utf8',
     });
   } catch (err) {
-    checkFailedCode = err.status ?? 1;
+    checkFailedCode = exitCodeFromError(err);
     checkFailOut = err.stdout ?? '';
   }
   assert.equal(checkFailedCode, 1, 'spec check must exit 1 on accepted spec with open questions');
@@ -530,7 +585,7 @@ depends_on:
     .replace('version: 1.0', 'version: 2.0')
     .replace('- spec-third', '- spec-fourth')
     .replace('First', 'Second changelog entry')
-    .replace('\n', '\r\n');
+    .replace(/\n/g, '\r\n');
   const edgeSpecMutatedCodeComment = edgeSpec.replace('code-comment-preserved', 'code-comment-changed');
   const eofFrontmatter = `---\nid: spec-eof\ntype: spec\nstatus: draft\nversion: 1.0.0\n---`;
 
@@ -551,6 +606,12 @@ depends_on:
     'spec-hash.mjs and src/core/spec.ts must produce identical normalized output');
   assert.equal(computeSpecHash(edgeSpec), computeRefSpecHash(edgeSpec),
     'spec-hash.mjs and src/core/spec.ts must produce identical SHA-256');
+  const blockScalarSpec = `---\nid: spec-block\ntype: spec\nstatus: draft\ndescription: |\n  line one\n  # kept as block scalar content\n  line two\n---\nBody\n`;
+  const blockScalarMutated = blockScalarSpec.replace('# kept as block scalar content', '# changed block scalar content');
+  assert.notEqual(computeSpecHash(blockScalarSpec), computeSpecHash(blockScalarMutated),
+    'Frontmatter block scalar content starting with # must affect the hash');
+  assert.equal(computeSpecHash(blockScalarSpec), computeRefSpecHash(blockScalarSpec),
+    'spec-hash.mjs and src/core/spec.ts must stay identical on block scalars');
   const overviewWithContextStatusBump = baseOverview.replace('| `accepted` |', '| `draft` |');
   assert.equal(computeSpecHash(baseOverview), computeSpecHash(overviewWithContextStatusBump),
     'Bounded Contexts Map Status column changes must not cause false overview drift');
@@ -562,9 +623,51 @@ depends_on:
     assert.equal(twice, once, 'normalizeSpecForHash must be idempotent');
   }
 
+  // Deterministic differential fuzz: bundled spec-hash.mjs must stay a faithful mirror of shared.ts.
+  let parityFuzzSeed = 0x2f6e2b1;
+  const parityFuzzRand = () => {
+    parityFuzzSeed = (parityFuzzSeed * 1103515245 + 12345) & 0x7fffffff;
+    return parityFuzzSeed / 0x7fffffff;
+  };
+  const parityFuzzFragments = [
+    '---', '---\n', 'id: SPEC-AUTH-CAP-001', 'type: spec', 'status: accepted', 'version: 1.0.0',
+    'updated: 2026-12-08', 'owners:', '  - alice', 'owner: [alice, "bob # x"]',
+    'depends_on: [SPEC-A-REQ-001, SPEC-B-REQ-002]', 'affects:\n  - SPEC-X-CAP-001',
+    'description: >\n  line one\n\n  line two', 'note: "a: b, c" # comment', 'plain: value # comment',
+    'block: |\n  code: x\n  ---\n  y',
+    '# Heading', '## Section', '## Spec Changelog', '## Bounded Contexts Map',
+    '<!-- aif:section:changelog -->', '<!-- aif:section:contexts-map -->', '<!-- aif:spec-mode:modular -->',
+    '<!-- comment -->', 'text <!-- inline --> more',
+    '```', '```js', '~~~',
+    '| Cap ID | Status | Linked Reqs |', '|---|---|---|',
+    '| `SPEC-A-CAP-001` | [MVP] | `SPEC-A-REQ-001` |', '| `SPEC-A-CAP-002` | draft | x |',
+    '- bullet `code` here', '`unclosed code', '`` double `tick` ``', 'plain line',
+    '', '', 'trailing   ', '\ttabbed', 'CRLF\r\nline', '\uFEFFbom',
+  ];
+  for (let caseIdx = 0; caseIdx < 2000; caseIdx += 1) {
+    const parts = [];
+    const partCount = 1 + Math.floor(parityFuzzRand() * 12);
+    for (let i = 0; i < partCount; i += 1) {
+      parts.push(parityFuzzFragments[Math.floor(parityFuzzRand() * parityFuzzFragments.length)]);
+    }
+    const fuzzed = parts.join(parityFuzzRand() < 0.2 ? '\r\n' : '\n');
+    assert.equal(normalizeSpecForHash(fuzzed), normalizeRefSpecForHash(fuzzed),
+      `spec-hash.mjs and src/core/spec.ts must agree on fuzz case ${caseIdx}`);
+    assert.equal(computeSpecHash(fuzzed), computeRefSpecHash(fuzzed),
+      `spec-hash.mjs and src/core/spec.ts must produce identical SHA-256 on fuzz case ${caseIdx}`);
+  }
+
   // 9. Golden template instantiation test: SPEC-TEMPLATES.md templates must pass spec check --strict
-  const templateBlocks = [...specTemplates.matchAll(/```markdown\r?\n([\s\S]*?)```/g)].map(m => m[1]);
-  assert.ok(templateBlocks.length >= 3, 'SPEC-TEMPLATES.md must contain overview, context, and roadmap templates');
+  const templateSections = specTemplates.split(/^## \d+\. Template: /m).slice(1);
+  const findTemplate = (needle) => {
+    const section = templateSections.find(s => s.split('\n')[0].includes(needle));
+    assert.ok(section, `SPEC-TEMPLATES.md must contain a template section for ${needle}`);
+    const block = section.match(/```markdown\r?\n([\s\S]*?)```/);
+    assert.ok(block, `SPEC-TEMPLATES.md section for ${needle} must contain a markdown block`);
+    return block[1];
+  };
+  const overviewTemplate = findTemplate('00-overview.md');
+  const contextTemplate = findTemplate('<NN>-<context-slug>.md');
   const instantiateTemplate = (raw) => raw
     .replaceAll('<CTX>', 'CORE')
     .replaceAll('<context-slug>', 'core')
@@ -573,16 +676,19 @@ depends_on:
     .replaceAll('YYYY-MM-DD', '2026-12-05')
     .replaceAll('status: draft', 'status: accepted')
     .replaceAll('`draft`', '`accepted`')
-    .replaceAll('affects: []', 'affects: [spec-core]')
     .replaceAll('[Milestone or TBD]', 'Core Milestone')
     .replace('- [None, or explicit unresolved items blocking `status: accepted`]', '- None');
 
   const goldenDir = path.join(TEMP_DIR, 'golden-template-fixture');
   fs.mkdirSync(path.join(goldenDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(goldenDir, '.ai-factory/specs/00-overview.md'), instantiateTemplate(templateBlocks[0]));
+  // Only the overview links to the context; a context affecting itself is invalid.
+  fs.writeFileSync(
+    path.join(goldenDir, '.ai-factory/specs/00-overview.md'),
+    instantiateTemplate(overviewTemplate).replaceAll('affects: []', 'affects: [spec-core]'),
+  );
   fs.writeFileSync(
     path.join(goldenDir, '.ai-factory/specs/01-core.md'),
-    `${instantiateTemplate(templateBlocks[1])}\n`,
+    `${instantiateTemplate(contextTemplate)}\n`,
   );
   fs.writeFileSync(
     path.join(goldenDir, '.ai-factory/ROADMAP.md'),
@@ -606,6 +712,38 @@ depends_on:
   assert.equal(legacyCheck.status, 'warn', 'Legacy unmarked files in paths.specs must warn, not fail');
   assert.ok(legacyCheck.findings.some(f => f.code === 'spec-inactive-dir'),
     'Legacy paths.specs must emit spec-inactive-dir');
+
+  // 10b. A context file carrying the modular marker with broken frontmatter is a broken spec, not a legacy file.
+  const brokenHeaderDir = path.join(TEMP_DIR, 'broken-header-spec');
+  fs.mkdirSync(path.join(brokenHeaderDir, '.ai-factory/specs'), { recursive: true });
+  fs.writeFileSync(path.join(brokenHeaderDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+`);
+  fs.writeFileSync(path.join(brokenHeaderDir, '.ai-factory/specs/01-broken.md'), `---
+id: spec-broken
+type: spec
+status: "accepted
+owners: [alice
+---
+<!-- aif:spec-mode:modular -->
+# Broken Context
+`);
+  const brokenHeaderRun = spawnSync(process.execPath, [cliPath, 'spec', 'check', '--json'], {
+    cwd: brokenHeaderDir,
+    encoding: 'utf8',
+  });
+  assert.equal(brokenHeaderRun.status, 1, 'Broken spec frontmatter must fail instead of being treated as a legacy file');
+  const brokenHeaderCheck = JSON.parse(brokenHeaderRun.stdout);
+  assert.ok(
+    brokenHeaderCheck.findings.some(f => f.code === 'spec-invalid-frontmatter' && f.level === 'fail'),
+    'Broken spec frontmatter must emit spec-invalid-frontmatter as a failure',
+  );
 
   // 11. Localized Russian specs with section anchors, table column counting, and checkbox/HR open-question filtering
   const ruDir = path.join(TEMP_DIR, 'ru-spec-fixture');
@@ -811,6 +949,27 @@ Body v2
     fs.rmSync(outsideDir, { recursive: true, force: true });
   }
 
+  // Broken symlink inside specs must warn (not be reported as path escape)
+  const brokenLinkDir = path.join(TEMP_DIR, 'broken-symlink-project');
+  fs.mkdirSync(path.join(brokenLinkDir, '.ai-factory/specs'), { recursive: true });
+  const brokenTarget = path.join(brokenLinkDir, 'missing-target.md');
+  fs.writeFileSync(brokenTarget, '# Temporary target\n');
+  let brokenLinkCreated = false;
+  try {
+    fs.symlinkSync(brokenTarget, path.join(brokenLinkDir, '.ai-factory/specs/01-broken.md'));
+    brokenLinkCreated = true;
+  } catch {
+    brokenLinkCreated = false;
+  }
+  fs.rmSync(brokenTarget, { force: true });
+  if (brokenLinkCreated) {
+    const brokenReport = await checkSpecs(brokenLinkDir);
+    assert.ok(brokenReport.findings.some(f => f.code === 'spec-broken-symlink' && f.level === 'warn'),
+      'Broken spec symlink must warn with spec-broken-symlink');
+    assert.ok(!brokenReport.findings.some(f => f.code === 'spec-path-escape'),
+      'Broken spec symlink must not be reported as path escape');
+  }
+
   // 13. spec pin, spec trace, workflow.spec_policy: required, and --format github
   const tracePinDir = path.join(TEMP_DIR, 'trace-pin-fixture');
   fs.mkdirSync(path.join(tracePinDir, '.ai-factory/specs'), { recursive: true });
@@ -957,20 +1116,26 @@ Covers SPEC-AUTH-AC-001 and SPEC-AUTH-AC-099.
   assert.ok(!checkWithSpecLinks.findings.some(f => f.file?.includes('scratch-notes/index.md')),
     'Non-ultra directory index.md without marker must be ignored by checkSpecs');
 
-  // spec trace detects covered (CAP-001), partial (CAP-002), extCovered (CAP-003), deferred (CAP-004)
+  // spec trace detects covered (CAP-001), partial (CAP-002), extReserved (CAP-003 without EXT task), deferred (CAP-004).
+  // Pinning Extension Points Reserved alone must NOT mark CAP-003 as covered without an actual task.
   const traceReport = await traceSpecs(tracePinDir);
   assert.equal(traceReport.summary.mvpCovered, 1);
   assert.equal(traceReport.summary.mvpPartial, 1);
-  assert.equal(traceReport.summary.extCovered, 1);
-  assert.equal(traceReport.summary.extReserved, 0);
+  assert.equal(traceReport.summary.extCovered, 0, 'Pinning Extension Points Reserved without a task must keep EXT as reserved');
+  assert.equal(traceReport.summary.extReserved, 1);
   assert.equal(traceReport.summary.leaked, 0);
 
-  // Removing EXT from Extension Points Reserved shifts CAP-003 to extReserved
+  // Adding an actual task referencing SPEC-AUTH-EXT-001 moves CAP-003 to extCovered; removing it restores extReserved.
+  const phase01Path = path.join(tracePinDir, '.ai-factory/plans/ultra-auth/phase-01.md');
+  const originalPhase01 = fs.readFileSync(phase01Path, 'utf8');
   fs.writeFileSync(
-    indexPath,
-    fs.readFileSync(indexPath, 'utf8')
-      .replace(/Extension Points Reserved:[^\n]+/, 'Extension Points Reserved: —'),
+    phase01Path,
+    `${originalPhase01}\n- [ ] Reserve seam SPEC-AUTH-EXT-001 and verify SPEC-AUTH-AC-003\n`,
   );
+  const traceExtCoveredReport = await traceSpecs(tracePinDir);
+  assert.equal(traceExtCoveredReport.summary.extCovered, 1, 'Plan task referencing EXT seam must mark CAP-003 as extCovered');
+  assert.equal(traceExtCoveredReport.summary.extReserved, 0);
+  fs.writeFileSync(phase01Path, originalPhase01);
   const traceReservedReport = await traceSpecs(tracePinDir);
   assert.equal(traceReservedReport.summary.extCovered, 0);
   assert.equal(traceReservedReport.summary.extReserved, 1);
@@ -982,7 +1147,7 @@ Covers SPEC-AUTH-AC-001 and SPEC-AUTH-AC-099.
       encoding: 'utf8',
     });
   } catch (err) {
-    traceStrictStatus = err.status ?? 1;
+    traceStrictStatus = exitCodeFromError(err);
   }
   assert.equal(traceStrictStatus, 1, 'spec trace --strict must exit 1 when an MVP capability is partial/uncovered');
 
@@ -1273,13 +1438,26 @@ depends_on: [spec-overview]
 
   // 16. Review fixes: re-pin with explicit --context, CLI option order, MVP task-only trace,
   //     shared NFR leak guard, superseded AC exclusion, localized phase headings, and --specs guards
+  await assert.rejects(
+    pinPlanSpecContext(scopedDir, '.ai-factory/plans/auth-only.md', {
+      contexts: ['billing'],
+    }),
+    /Refusing to drop 1 spec reference\(s\) from ## Spec Context \(\.ai-factory\/specs\/01-auth\.md\)/,
+    'Explicit --context selection must not silently drop existing pins without --prune',
+  );
+
   const repinBilling = await pinPlanSpecContext(scopedDir, '.ai-factory/plans/auth-only.md', {
     contexts: ['billing'],
+    prune: true,
   });
   assert.ok(repinBilling.specContextBlock.includes('In-Scope Requirements: SPEC-BILLING-CAP-001, SPEC-BILLING-REQ-001\n'),
     `Re-pinning with --context billing must refresh In-Scope Requirements, got:\n${repinBilling.specContextBlock}`);
   assert.ok(repinBilling.specContextBlock.includes('Extension Points Reserved: SPEC-BILLING-EXT-001 (TaxPort)\n'),
     `Re-pinning with --context billing must refresh Extension Points Reserved, got:\n${repinBilling.specContextBlock}`);
+  assert.ok(
+    repinBilling.skipped.some(s => s.file === '.ai-factory/specs/01-auth.md' && s.reason === 'unselected'),
+    `--prune must report dropped references as unselected, got: ${JSON.stringify(repinBilling.skipped)}`,
+  );
 
   // CLI: --context before <planPath> (comma-separated and repeatable) must parse planPath cleanly
   const cliBeforeOut = JSON.parse(execFileSync(process.execPath, [
@@ -1313,6 +1491,7 @@ depends_on: [spec-overview]
   await assert.rejects(
     pinPlanSpecContext(scopedDir, '.ai-factory/plans/auth-only.md', {
       specs: ['.ai-factory/specs/03-legacy.md'],
+      prune: true,
     }),
     /No active non-superseded specification files were selected to pin/,
     '--specs must not pin superseded specs',
@@ -1446,7 +1625,7 @@ supersedes: [spec-auth]
       encoding: 'utf8',
     });
   } catch (err) {
-    requiredTraceStatus = err.status ?? 1;
+    requiredTraceStatus = exitCodeFromError(err);
     requiredTraceOut = `${err.stdout ?? ''}\n${err.stderr ?? ''}`;
   }
   assert.equal(requiredTraceStatus, 1, 'spec trace --strict must exit 1 when workflow.spec_policy: required and specs are missing');
@@ -1611,6 +1790,98 @@ Specs:
     `Re-pin without flags must preserve curated In-Scope and Extension Points Reserved: —, got:\n${repinnedCurated.specContextBlock}`,
   );
 
+  // Explicit --specs selection without 00-overview.md must not wipe curated scope lines
+  const noOverviewDir = path.join(TEMP_DIR, 'explicit-no-overview');
+  fs.mkdirSync(path.join(noOverviewDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(noOverviewDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(noOverviewDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract (if \`[Backlog + extension point]\`) | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Auth | \`[MVP]\` | \`SPEC-AUTH-REQ-001\` | - | M1 |
+`);
+  fs.writeFileSync(path.join(noOverviewDir, '.ai-factory/specs/01-auth.md'), `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Auth
+`);
+  const noOverviewPlanRel = '.ai-factory/plans/curated.md';
+  fs.writeFileSync(path.join(noOverviewDir, noOverviewPlanRel), `# Curated
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: old)
+In-Scope Requirements: SPEC-KEPT-001
+Extension Points Reserved: SPEC-KEPT-EXT-001 (KeptPort)
+
+## Tasks
+- [ ] Task 1
+`);
+  const noOverviewPin = await pinPlanSpecContext(noOverviewDir, noOverviewPlanRel, {
+    specs: ['.ai-factory/specs/01-auth.md'],
+  });
+  assert.ok(
+    noOverviewPin.specContextBlock.includes('In-Scope Requirements: SPEC-KEPT-001\n') &&
+      noOverviewPin.specContextBlock.includes('Extension Points Reserved: SPEC-KEPT-EXT-001 (KeptPort)\n'),
+    `Explicit --specs without 00-overview.md must preserve curated In-Scope and Extension Points Reserved, got:\n${noOverviewPin.specContextBlock}`,
+  );
+
+  // Mixed line endings: a single CRLF must not convert an LF plan wholesale
+  const mixedEolPlanRel = '.ai-factory/plans/mixed-eol.md';
+  const mixedEolPlanAbs = path.join(noOverviewDir, mixedEolPlanRel);
+  fs.writeFileSync(mixedEolPlanAbs, '# Mixed\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: old)\nIn-Scope Requirements: SPEC-KEPT-001\n\n## Tasks\n- [ ] Task 1\r\n- [ ] Task 2\n');
+  await pinPlanSpecContext(noOverviewDir, mixedEolPlanRel, { specs: ['.ai-factory/specs/01-auth.md'] });
+  const mixedEolContent = fs.readFileSync(mixedEolPlanAbs, 'utf8');
+  assert.ok(!mixedEolContent.includes('\r\n'), 'Mostly-LF plan must keep LF endings after pin');
+  assert.ok(mixedEolContent.includes('- [ ] Task 1\n- [ ] Task 2'), 'Mixed-EOL plan content must be preserved');
+
+  // UTF-8 BOM is preserved and mixed endings normalize to the dominant LF
+  const bomEolPlanRel = '.ai-factory/plans/bom-mixed-eol.md';
+  const bomEolPlanAbs = path.join(noOverviewDir, bomEolPlanRel);
+  fs.writeFileSync(
+    bomEolPlanAbs,
+    '\uFEFF# BOM Plan\r\n\r\n## Spec Context\r\nSpecs:\r\n- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: old)\nIn-Scope Requirements: SPEC-KEPT-001\n\n## Tasks\n- [ ] Task 1\n- [ ] Task 2\n- [ ] Task 3\n- [ ] Task 4\n',
+  );
+  await pinPlanSpecContext(noOverviewDir, bomEolPlanRel, { specs: ['.ai-factory/specs/01-auth.md'] });
+  const bomEolContent = fs.readFileSync(bomEolPlanAbs, 'utf8');
+  assert.ok(bomEolContent.startsWith('\uFEFF# BOM Plan'), 'UTF-8 BOM must be preserved at the start of the plan');
+  assert.ok(!bomEolContent.includes('\r\n'), 'Mixed CRLF/LF plan must normalize to the dominant LF ending');
+  assert.ok(bomEolContent.includes('## Spec Context'), 'BOM plan must keep its Spec Context');
+
+  // Multiline frontmatter version must not inject a heading into ## Spec Context
+  fs.writeFileSync(path.join(noOverviewDir, '.ai-factory/specs/02-weird.md'), `---
+id: spec-weird
+type: spec
+status: accepted
+version: "1.0\\n## Evil"
+---
+<!-- aif:spec-mode:modular -->
+# Weird
+`);
+  const weirdPin = await pinPlanSpecContext(noOverviewDir, noOverviewPlanRel, {
+    specs: ['.ai-factory/specs/02-weird.md'],
+    prune: true,
+  });
+  assert.ok(
+    !weirdPin.specContextBlock.split('\n').slice(1).some(l => l.startsWith('## ')),
+    `Multiline version must not inject a heading into ## Spec Context, got:\n${weirdPin.specContextBlock}`,
+  );
+  assert.ok(weirdPin.specContextBlock.includes('(Version: 1.0 ## Evil, Status: accepted, SHA256: '),
+    `Multiline version must be flattened, got:\n${weirdPin.specContextBlock}`);
+
   // Ultra phase file using plural ## Tasks heading with ### Task 1: must trace SPEC-IDENTITY-CAP-001
   fs.mkdirSync(path.join(scopedDir, '.ai-factory/plans/ultra-identity'), { recursive: true });
   fs.writeFileSync(path.join(scopedDir, '.ai-factory/plans/ultra-identity/index.md'), `<!-- aif:plan-mode:ultra -->
@@ -1685,7 +1956,7 @@ version: 1.0.0
       encoding: 'utf8',
     });
   } catch (err) {
-    unknownTraceStrictStatus = err.status ?? 1;
+    unknownTraceStrictStatus = exitCodeFromError(err);
   }
   assert.equal(unknownTraceStrictStatus, 1, 'spec trace --strict must exit 1 when unknown capability status exists');
 
@@ -1727,6 +1998,7 @@ id: spec-core
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 depends_on: [spec-overview]
 ---
 <!-- aif:spec-mode:modular -->
@@ -1841,6 +2113,23 @@ version: 1.0.0
     `Superseded 00-overview.md must not inject stale scope rows into ## Spec Context, got:\n${supPin.specContextBlock}`,
   );
 
+  // Active overview without Master Scope Register must produce a trace gap, not pass
+  const noScopeDir = path.join(TEMP_DIR, 'trace-no-scope');
+  fs.mkdirSync(path.join(noScopeDir, '.ai-factory/specs'), { recursive: true });
+  fs.writeFileSync(path.join(noScopeDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+`);
+  const noScopeTrace = await traceSpecs(noScopeDir);
+  assert.equal(noScopeTrace.hasGaps, true, 'trace must report gaps when active overview has no Master Scope Register');
+  assert.ok(noScopeTrace.warnings?.some(w => w.code === 'spec-trace-scope-missing'),
+    'trace must warn with spec-trace-scope-missing when Master Scope Register is absent');
+
   //     (d) CLI --format invalid --json rejects invalid format; already-up-to-date pin reports cleanly
   let badFormatExit = 0;
   try {
@@ -1849,7 +2138,7 @@ version: 1.0.0
       encoding: 'utf8',
     });
   } catch (err) {
-    badFormatExit = err.status ?? 1;
+    badFormatExit = exitCodeFromError(err);
   }
   assert.equal(badFormatExit, 1, 'spec check --format invalid --json must reject invalid --format');
 
@@ -2127,27 +2416,11 @@ supersedes: [spec-v0]
   );
 
   // Empty --context "" or --specs "" in spec pin must fail explicitly instead of pinning all specs
-  let emptyCtxExit = 0;
-  try {
-    execFileSync(process.execPath, [cliPath, 'spec', 'pin', identityPlanRel, '--context', '', '--dry-run'], {
-      cwd: scopedDir,
-      encoding: 'utf8',
-    });
-  } catch (err) {
-    emptyCtxExit = err.status ?? 1;
-  }
-  assert.equal(emptyCtxExit, 1, 'spec pin --context "" must fail with exit code 1');
+  const emptyCtxRes = await runSpecCliInProcess(scopedDir, ['pin', identityPlanRel, '--context', '', '--dry-run']);
+  assert.equal(emptyCtxRes.status, 1, 'spec pin --context "" must fail with exit code 1');
 
-  let emptySpecsExit = 0;
-  try {
-    execFileSync(process.execPath, [cliPath, 'spec', 'pin', identityPlanRel, '--specs', '', '--dry-run'], {
-      cwd: scopedDir,
-      encoding: 'utf8',
-    });
-  } catch (err) {
-    emptySpecsExit = err.status ?? 1;
-  }
-  assert.equal(emptySpecsExit, 1, 'spec pin --specs "" must fail with exit code 1');
+  const emptySpecsRes = await runSpecCliInProcess(scopedDir, ['pin', identityPlanRel, '--specs', '', '--dry-run']);
+  assert.equal(emptySpecsRes.status, 1, 'spec pin --specs "" must fail with exit code 1');
 
   // Pre-heading prose clears pending section tag, and empty section tag does not leak to following section
   const tagLeakDir = path.join(TEMP_DIR, 'section-tag-leak');
@@ -2157,6 +2430,7 @@ id: spec-overview
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
 <!-- aif:section:scope-register -->
@@ -2184,6 +2458,7 @@ id: spec-tag
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 depends_on: [spec-overview]
 ---
 <!-- aif:spec-mode:modular -->
@@ -2213,11 +2488,10 @@ depends_on: [spec-overview]
   fs.mkdirSync(pctSpecDir, { recursive: true });
   fs.copyFileSync(path.join(tagLeakDir, '.ai-factory/specs/00-overview.md'), path.join(pctSpecDir, '00-overview.md'));
   fs.copyFileSync(path.join(tagLeakDir, '.ai-factory/specs/01-tag.md'), path.join(pctSpecDir, '01-tag.md'));
-  const ghNoticeOut = execFileSync(process.execPath, [
-    cliPath, 'spec', 'check', '--dir', 'specs%100', '--format', 'github',
-  ], { cwd: tagLeakDir, encoding: 'utf8' });
-  assert.ok(ghNoticeOut.includes('::notice title=spec-check::PASS (specs%25100): 1 context(s) verified.'),
-    `GitHub notice must escape % in specsDir, got: ${ghNoticeOut}`);
+  const ghNoticeRes = await runSpecCliInProcess(tagLeakDir, ['check', '--dir', 'specs%100', '--format', 'github']);
+  assert.equal(ghNoticeRes.status, 0);
+  assert.ok(ghNoticeRes.stdout.includes('::notice title=spec-check::PASS (specs%25100): 1 context(s) verified.'),
+    `GitHub notice must escape % in specsDir, got: ${ghNoticeRes.stdout}`);
 
   // In-project symlinked ultra bundle directory in plansDir is checked and traced
   const sharedUltraTarget = path.join(tagLeakDir, 'shared-ultra-bundle');
@@ -2319,16 +2593,8 @@ Guardrail only.
   assert.equal(headingTrace.summary.leaked, 0, 'Negative ## Task N: heading ("Do not implement SPEC-...") must not trigger leaked');
 
   // Empty --format "" must fail explicitly
-  let emptyFormatExit = 0;
-  try {
-    execFileSync(process.execPath, [cliPath, 'spec', 'check', '--format', ''], {
-      cwd: headingTraceDir,
-      encoding: 'utf8',
-    });
-  } catch (err) {
-    emptyFormatExit = err.status ?? 1;
-  }
-  assert.equal(emptyFormatExit, 1, 'spec check --format "" must fail with exit code 1');
+  const emptyFormatRes = await runSpecCliInProcess(headingTraceDir, ['check', '--format', '']);
+  assert.equal(emptyFormatRes.status, 1, 'spec check --format "" must fail with exit code 1');
 
   // Broken escaping symlink in ## Spec Context / --specs (skipped gracefully if OS denies unprivileged symlinks)
   let brokenSymlinkCreated = false;
@@ -2496,21 +2762,11 @@ version: 1.0.0
 |---|---|---|---|---|---|---|
 `);
   fs.writeFileSync(path.join(strictGhDir, '.ai-factory/specs/notes.md'), '# Unmarked legacy file\n');
-  let strictGhExit = 0;
-  let strictGhOut = '';
-  try {
-    execFileSync(process.execPath, [cliPath, 'spec', 'check', '--format', 'github', '--strict'], {
-      cwd: strictGhDir,
-      encoding: 'utf8',
-    });
-  } catch (err) {
-    strictGhExit = err.status ?? 1;
-    strictGhOut = err.stdout ?? '';
-  }
-  assert.equal(strictGhExit, 1, 'spec check --format github --strict must exit 1 on warning findings');
+  const strictGhRes = await runSpecCliInProcess(strictGhDir, ['check', '--format', 'github', '--strict']);
+  assert.equal(strictGhRes.status, 1, 'spec check --format github --strict must exit 1 on warning findings');
   assert.ok(
-    strictGhOut.includes('::error file=.ai-factory/specs/notes.md,title=spec-unmarked-file::'),
-    `spec check --format github --strict must promote warnings to ::error annotations, got: ${strictGhOut}`,
+    strictGhRes.stdout.includes('::error file=.ai-factory/specs/notes.md,title=spec-unmarked-file::'),
+    `spec check --format github --strict must promote warnings to ::error annotations, got: ${strictGhRes.stdout}`,
   );
 
   // 22. Review suggestion improvements: numbered anchor headings, flagless external-spec refresh without overview, and traceSpecs status/hasGaps
@@ -2557,16 +2813,8 @@ version: 1.0.0
   assert.equal(traceStrictReport.status, 'fail');
 
   // 23. Code review suggestion fixes: empty --dir rejection, pre-heading section markers, and external sibling depends_on
-  let emptyDirExit = 0;
-  try {
-    execFileSync(process.execPath, [cliPath, 'spec', 'check', '--dir', ''], {
-      cwd: ctxNfrDir,
-      encoding: 'utf8',
-    });
-  } catch (err) {
-    emptyDirExit = err.status ?? 1;
-  }
-  assert.equal(emptyDirExit, 1, 'spec check --dir "" must fail explicitly instead of scanning project root');
+  const emptyDirRes = await runSpecCliInProcess(ctxNfrDir, ['check', '--dir', '']);
+  assert.equal(emptyDirRes.status, 1, 'spec check --dir "" must fail explicitly instead of scanning project root');
 
   const preHeadingDir = path.join(TEMP_DIR, 'pre-heading-section-tag');
   fs.mkdirSync(path.join(preHeadingDir, '.ai-factory/specs'), { recursive: true });
@@ -2575,6 +2823,7 @@ id: spec-overview
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
 
@@ -2598,6 +2847,7 @@ id: spec-pre
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 depends_on: [spec-overview]
 ---
 <!-- aif:spec-mode:modular -->
@@ -2673,9 +2923,16 @@ Specs:
 ## Task 1: Implement SPEC-AUTH-REQ-001 and SPEC-AUTH-AC-001
 - Covers auth flow via singular task heading without checkboxes.
 `);
-  const partialRefreshOut = JSON.parse(execFileSync(process.execPath, [
-    cliPath, 'spec', 'pin', partialRefreshPlanRel, '--json',
-  ], { cwd: scopedDir, encoding: 'utf8' }));
+  const blockedRefreshRes = await runSpecCliInProcess(scopedDir, ['pin', partialRefreshPlanRel, '--json']);
+  assert.equal(blockedRefreshRes.status, 1, 'Flagless spec pin refresh must refuse to drop unresolved refs');
+  assert.match(
+    JSON.parse(blockedRefreshRes.stdout).error,
+    /Refusing to drop 2 spec reference\(s\)/,
+    'Flagless spec pin refresh must explain the dropped refs and point to --prune',
+  );
+  const partialRefreshRes = await runSpecCliInProcess(scopedDir, ['pin', partialRefreshPlanRel, '--prune', '--json']);
+  assert.equal(partialRefreshRes.status, 0);
+  const partialRefreshOut = JSON.parse(partialRefreshRes.stdout);
   assert.deepEqual(
     partialRefreshOut.skipped,
     [
@@ -2684,6 +2941,9 @@ Specs:
     ],
     `Flagless spec pin refresh must report skipped superseded/missing refs, got: ${JSON.stringify(partialRefreshOut.skipped)}`,
   );
+  const pruneCheckRes = await runSpecCliInProcess(scopedDir, ['pin', '--check', '--all-plans', '--prune', '--json']);
+  assert.equal(pruneCheckRes.status, 1, '--prune must be rejected together with --check');
+  assert.match(JSON.parse(pruneCheckRes.stdout).error, /cannot be combined with --check/);
 
   const singularPlanDir = path.join(TEMP_DIR, 'singular-task-plan-trace');
   fs.mkdirSync(path.join(singularPlanDir, '.ai-factory/specs'), { recursive: true });
@@ -2725,16 +2985,8 @@ depends_on: [spec-overview]
   const singularTrace = await traceSpecs(singularPlanDir);
   assert.equal(singularTrace.summary.mvpCovered, 1, 'Single-file plan with singular ## Task 1: heading must trace MVP coverage');
 
-  let conflictFormatExit = 0;
-  try {
-    execFileSync(process.execPath, [cliPath, 'spec', 'check', '--json', '--format', 'github'], {
-      cwd: singularPlanDir,
-      encoding: 'utf8',
-    });
-  } catch (err) {
-    conflictFormatExit = err.status ?? 1;
-  }
-  assert.equal(conflictFormatExit, 1, 'spec check --json --format github must reject conflicting output format flags');
+  const conflictFormatRes = await runSpecCliInProcess(singularPlanDir, ['check', '--json', '--format', 'github']);
+  assert.equal(conflictFormatRes.status, 1, 'spec check --json --format github must reject conflicting output format flags');
 
   // External sibling escaping symlink blocking depends_on resolution in pinPlanSpecContext
   const extEscOutside = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-ext-sib-out-'));
@@ -2803,22 +3055,11 @@ Guardrail only.
   assert.equal(h3Trace.summary.mvpCovered, 1, 'H3 task heading inside ## Tasks must count toward MVP coverage');
   assert.equal(h3Trace.summary.leaked, 0, 'Negative H3 task heading must not trigger leaked');
 
-  let emptyPositionalErr = '';
-  let emptyPositionalExit = 0;
-  try {
-    execFileSync(process.execPath, [cliPath, 'spec', 'check', ''], {
-      cwd: singularPlanDir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch (err) {
-    emptyPositionalExit = err.status ?? 1;
-    emptyPositionalErr = err.stderr ?? '';
-  }
-  assert.equal(emptyPositionalExit, 1, 'spec check "" must fail with exit code 1');
+  const emptyPositionalRes = await runSpecCliInProcess(singularPlanDir, ['check', '']);
+  assert.equal(emptyPositionalRes.status, 1, 'spec check "" must fail with exit code 1');
   assert.ok(
-    emptyPositionalErr.includes('Specification directory argument must be non-empty.'),
-    `Empty positional specsDir must not blame --dir, got: ${emptyPositionalErr}`,
+    emptyPositionalRes.stderr.includes('Specification directory argument must be non-empty.'),
+    `Empty positional specsDir must not blame --dir, got: ${emptyPositionalRes.stderr}`,
   );
 
   let specDirAliasOk = false;
@@ -2895,15 +3136,13 @@ version: 1.0.0
     'TS and spec-hash.mjs must match after editing section with inline changelog tag',
   );
 
-  // Fail-closed config.yaml & workflow.spec_policy
+  // Invalid workflow.spec_policy falls back to optional with a WARN; malformed YAML still fails closed
   const badPolicyDir = path.join(TEMP_DIR, 'bad-spec-policy');
   fs.mkdirSync(path.join(badPolicyDir, '.ai-factory'), { recursive: true });
   fs.writeFileSync(path.join(badPolicyDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: requierd\n');
-  await assert.rejects(
-    checkSpecs(badPolicyDir),
-    /Invalid workflow\.spec_policy "requierd"/,
-    'checkSpecs must fail closed on invalid workflow.spec_policy typo',
-  );
+  const badPolicyReport = await checkSpecs(badPolicyDir);
+  assert.notEqual(badPolicyReport.status, 'fail',
+    'Invalid workflow.spec_policy typo must fall back to optional instead of failing');
   fs.writeFileSync(path.join(badPolicyDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: [unclosed\n');
   await assert.rejects(
     checkSpecs(badPolicyDir),
@@ -3091,6 +3330,7 @@ id: spec-overview
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
 
@@ -3111,6 +3351,7 @@ id: spec-auth
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 depends_on: [spec-overview]
 ---
 <!-- aif:spec-mode:modular -->
@@ -3193,16 +3434,8 @@ depends_on: [spec-overview]
   assert.equal(stalePlanEntry?.versionStale, true, 'plans[] entry must flag versionStale: true');
   assert.equal(stalePlanEntry?.currentVersion, '1.1.0');
 
-  let pinCheckCliExit = 0;
-  try {
-    execFileSync(process.execPath, [cliPath, 'spec', 'pin', '--check', '--all-plans', '--strict'], {
-      cwd: p2Dir,
-      encoding: 'utf8',
-    });
-  } catch (err) {
-    pinCheckCliExit = err.status ?? 1;
-  }
-  assert.equal(pinCheckCliExit, 1, 'spec pin --check --all-plans --strict must exit 1 when version is stale');
+  const pinCheckCliRes = await runSpecCliInProcess(p2Dir, ['pin', '--check', '--all-plans', '--strict']);
+  assert.equal(pinCheckCliRes.status, 1, 'spec pin --check --all-plans --strict must exit 1 when version is stale');
 
   // Normative edit -> spec-drift warning with line=, --fail-on spec-drift exits 1, and github annotation includes line=
   const authSpecText = fs.readFileSync(path.join(p2Dir, '.ai-factory/specs/01-auth.md'), 'utf8');
@@ -3214,36 +3447,18 @@ depends_on: [spec-overview]
   const driftFinding = driftLineCheck.findings.find(f => f.code === 'spec-drift');
   assert.ok(driftFinding && driftFinding.line && driftFinding.line > 0, 'spec-drift must report finding with line number');
 
-  let failOnExit = 0;
-  let failOnGhOut = '';
-  try {
-    execFileSync(process.execPath, [
-      cliPath, 'spec', 'check', '--fail-on', 'spec-drift', '--format', 'github',
-    ], { cwd: p2Dir, encoding: 'utf8' });
-  } catch (err) {
-    failOnExit = err.status ?? 1;
-    failOnGhOut = err.stdout ?? '';
-  }
-  assert.equal(failOnExit, 1, 'spec check --fail-on spec-drift must exit 1');
+  const failOnRes = await runSpecCliInProcess(p2Dir, ['check', '--fail-on', 'spec-drift', '--format', 'github']);
+  assert.equal(failOnRes.status, 1, 'spec check --fail-on spec-drift must exit 1');
   assert.ok(
-    failOnGhOut.includes(`::error file=.ai-factory/plans/auth-p3.md,line=${driftFinding.line},title=spec-drift::`),
-    `--format github must include line= annotation, got: ${failOnGhOut}`,
+    failOnRes.stdout.includes(`::error file=.ai-factory/plans/auth-p3.md,line=${driftFinding.line},title=spec-drift::`),
+    `--format github must include line= annotation, got: ${failOnRes.stdout}`,
   );
   // Restore normative text before trace/impact assertions
   fs.writeFileSync(path.join(p2Dir, '.ai-factory/specs/01-auth.md'), authSpecText);
 
   // Combining positional specsDir with --dir must fail explicitly
-  let comboDirExit = 0;
-  try {
-    execFileSync(process.execPath, [cliPath, 'spec', 'check', '.ai-factory/specs', '--dir', '.ai-factory/specs'], {
-      cwd: p2Dir,
-      encoding: 'utf8',
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  } catch (err) {
-    comboDirExit = err.status ?? 1;
-  }
-  assert.equal(comboDirExit, 1, 'Combining positional specsDir and --dir must fail explicitly');
+  const comboDirRes = await runSpecCliInProcess(p2Dir, ['check', '.ai-factory/specs', '--dir', '.ai-factory/specs']);
+  assert.equal(comboDirRes.status, 1, 'Combining positional specsDir and --dir must fail explicitly');
 
   // spec trace implementationState ('done'), byMilestone, markdown, and mermaid formats
   const p3Trace = await traceSpecs(p2Dir);
@@ -3251,16 +3466,12 @@ depends_on: [spec-overview]
   assert.equal(p3Trace.summary.byMilestone?.[0]?.milestone, 'M1');
   assert.equal(p3Trace.summary.byMilestone?.[0]?.covered, 1);
 
-  const mdTraceOut = execFileSync(process.execPath, [cliPath, 'spec', 'trace', '--format', 'markdown'], {
-    cwd: p2Dir,
-    encoding: 'utf8',
-  });
-  assert.ok(mdTraceOut.includes('| `SPEC-AUTH-CAP-001` |') && mdTraceOut.includes('| done |'), 'trace --format markdown must render table');
-  const mermaidTraceOut = execFileSync(process.execPath, [cliPath, 'spec', 'trace', '--format', 'mermaid'], {
-    cwd: p2Dir,
-    encoding: 'utf8',
-  });
-  assert.ok(mermaidTraceOut.startsWith('flowchart LR') && mermaidTraceOut.includes('SPEC-AUTH-REQ-001'), 'trace --format mermaid must render flowchart');
+  const mdTraceRes = await runSpecCliInProcess(p2Dir, ['trace', '--format', 'markdown']);
+  assert.equal(mdTraceRes.status, 0);
+  assert.ok(mdTraceRes.stdout.includes('| `SPEC-AUTH-CAP-001` |') && mdTraceRes.stdout.includes('| done |'), 'trace --format markdown must render table');
+  const mermaidTraceRes = await runSpecCliInProcess(p2Dir, ['trace', '--format', 'mermaid']);
+  assert.equal(mermaidTraceRes.status, 0);
+  assert.ok(mermaidTraceRes.stdout.startsWith('flowchart LR') && mermaidTraceRes.stdout.includes('SPEC-AUTH-REQ-001'), 'trace --format mermaid must render flowchart');
 
   // spec impact analysis
   const impactReport = await analyzeSpecImpact(p2Dir, 'SPEC-AUTH-REQ-001');
@@ -3268,9 +3479,9 @@ depends_on: [spec-overview]
   assert.deepEqual(impactReport.affectedCapabilities, ['SPEC-AUTH-CAP-001']);
   assert.deepEqual(impactReport.affectedAcs, ['SPEC-AUTH-AC-001']);
   assert.deepEqual(impactReport.affectedPlans, ['.ai-factory/plans/auth-p3.md']);
-  const impactCliOut = JSON.parse(execFileSync(process.execPath, [
-    cliPath, 'spec', 'impact', 'SPEC-AUTH-REQ-001', '--json',
-  ], { cwd: p2Dir, encoding: 'utf8' }));
+  const impactCliRes = await runSpecCliInProcess(p2Dir, ['impact', 'SPEC-AUTH-REQ-001', '--json']);
+  assert.equal(impactCliRes.status, 0);
+  const impactCliOut = JSON.parse(impactCliRes.stdout);
   assert.equal(impactCliOut.found, true);
   assert.deepEqual(impactCliOut.affectedPlans, ['.ai-factory/plans/auth-p3.md']);
 
@@ -3485,6 +3696,7 @@ id: spec-overview
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
 
@@ -3507,6 +3719,7 @@ id: spec-auth
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 depends_on: [spec-overview]
 ---
 <!-- aif:spec-mode:modular -->
@@ -3536,6 +3749,7 @@ id: spec-billing
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 depends_on: [spec-overview]
 ---
 <!-- aif:spec-mode:modular -->
@@ -3604,7 +3818,7 @@ depends_on: [spec-overview]
       encoding: 'utf8',
     });
   } catch (err) {
-    failOnTextExit = err.status ?? 1;
+    failOnTextExit = exitCodeFromError(err);
     failOnTextOut = err.stdout ?? '';
   }
   assert.equal(failOnTextExit, 1, 'spec check --fail-on spec-drift must exit 1 in text format');
@@ -3634,6 +3848,7 @@ id: spec-overview
 type: spec
 status: accepted
 version: 1.0.0
+owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
 
@@ -3742,17 +3957,12 @@ Plain prose paragraph at indent 0 mentioning SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-
     /Cannot combine --all-plans with <planPath>/,
   );
   for (const badArgs of [
-    ['spec', 'pin', '--check', '--all-plans', '.ai-factory/plans/auth-plan.md'],
-    ['spec', 'pin', '--check', '--dry-run', '.ai-factory/plans/auth-plan.md'],
-    ['spec', 'pin', '--check', '--context', 'auth', '.ai-factory/plans/auth-plan.md'],
+    ['pin', '--check', '--all-plans', '.ai-factory/plans/auth-plan.md'],
+    ['pin', '--check', '--dry-run', '.ai-factory/plans/auth-plan.md'],
+    ['pin', '--check', '--context', 'auth', '.ai-factory/plans/auth-plan.md'],
   ]) {
-    let badPinExit = 0;
-    try {
-      execFileSync(process.execPath, [cliPath, ...badArgs], { cwd: review2Dir, encoding: 'utf8', stdio: 'pipe' });
-    } catch (err) {
-      badPinExit = err.status ?? 1;
-    }
-    assert.equal(badPinExit, 1, `Incompatible pin --check flags must exit 1: ${badArgs.join(' ')}`);
+    const badPinRes = await runSpecCliInProcess(review2Dir, badArgs);
+    assert.equal(badPinRes.status, 1, `Incompatible pin --check flags must exit 1: ${badArgs.join(' ')}`);
   }
 
   // Localized changelog heading line resolution + unpinned versionStale guard + Mermaid leaked/missing nodes
@@ -3784,10 +3994,9 @@ Plain prose paragraph at indent 0 mentioning SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-
     fs.readFileSync(path.join(review2Dir, '.ai-factory/plans/auth-plan.md'), 'utf8') +
       '\n- [ ] Accidental leak: SPEC-AUTH-CAP-004\n',
   );
-  const leakedMermaidOut = execFileSync(process.execPath, [cliPath, 'spec', 'trace', '--format', 'mermaid'], {
-    cwd: review2Dir,
-    encoding: 'utf8',
-  });
+  const leakedMermaidRes = await runSpecCliInProcess(review2Dir, ['trace', '--format', 'mermaid']);
+  assert.equal(leakedMermaidRes.status, 0);
+  const leakedMermaidOut = leakedMermaidRes.stdout;
   assert.ok(
     leakedMermaidOut.includes('-.->|LEAKED| PLAN__ai_factory_plans_auth_plan_md'),
     `Mermaid output must include leakedInPlans edge, got:\n${leakedMermaidOut}`,
@@ -3796,6 +4005,1844 @@ Plain prose paragraph at indent 0 mentioning SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-
     leakedMermaidOut.includes('CAP__missing_6[') && leakedMermaidOut.includes('CAP__missing_7['),
     `Mermaid output must emit distinct node IDs for multiple missing Cap IDs, got:\n${leakedMermaidOut}`,
   );
+
+  // 31. Comprehensive P1 + P2 Audit Fixes:
+  //     (a) spec pin --check standalone PLAN.md / FIX_PLAN.md exemption + policy parity with checkSpecs
+  //     (b) spec check when 00-overview.md is superseded with active contexts
+  //     (c) spec trace --milestone, --planned-only, and spec-scope-leak in checkSpecs/pinPlanSpecContext
+  //     (d) spec impact nonexistent ID -> found: false
+  //     (e) inline-code `<!--` comment stripping safety, YAML inline-list quoted commas, ---\n---\n empty frontmatter
+  //     (f) pinPlanSpecContext missing status rejection & missing version warning
+  //     (g) subdirectory CLI root resolution, Mermaid collision disambiguation, and schema/JSON validation
+  const auditFixDir = path.join(TEMP_DIR, 'audit-p1-p2');
+  fs.mkdirSync(path.join(auditFixDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(auditFixDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/ROADMAP.md'), '# Roadmap\n\n- [ ] **M1** — Core\n- [ ] **M2** — Next\n');
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+tags: ["alpha,beta", "gamma"]
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Role | Depends On | Status |
+|---|---|---|---|---|---|
+| 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Core Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | M1 |
+| \`SPEC-CORE-CAP-002\` | \`CORE\` | Next Wave | \`[MVP]\` | \`SPEC-CORE-REQ-002, SPEC-CORE-AC-002\` | — | M2 |
+| \`SPEC-CORE-CAP-003\` | \`CORE\` | Deferred | \`[Backlog]\` | \`SPEC-CORE-REQ-003\` | — | Backlog |
+`);
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/specs/01-core.md'), `---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+# Core
+
+## 6. Behavioral Requirements
+- \`SPEC-CORE-REQ-001\` [MVP]: WHEN user logs in, THE SYSTEM SHALL allow \`<!--\` inline tag with cap 10.
+- \`SPEC-CORE-REQ-002\` [MVP]: WHEN next wave runs, THE SYSTEM SHALL handle M2.
+- \`SPEC-CORE-REQ-003\` [Backlog]: Deferred behavior.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-001\` | \`Positive\` | **Given** user **When** login **Then** ok | \`unit\` |
+| \`SPEC-CORE-AC-002\` | \`SPEC-CORE-REQ-002\` | \`Positive\` | **Given** next **When** run **Then** ok | \`unit\` |
+`);
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/PLAN.md'), '# Fast Plan\n\n## Tasks\n- [ ] Quick chore\n');
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/FIX_PLAN.md'), '# Fix Plan\n\n## Fix Checklist\n- [ ] Hotfix\n');
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/plans/m1-plan.md'), `# M1 Plan
+
+## Tasks
+- [ ] Implement SPEC-CORE-CAP-001, SPEC-CORE-REQ-001, and SPEC-CORE-AC-001
+`);
+
+  // (a) Under optional policy, both checkSpecs and spec pin --check --all-plans / single PLAN.md / FIX_PLAN.md pass
+  const optionalAllPinCheck = await checkPlanSpecPins(auditFixDir, undefined, { allPlans: true });
+  assert.equal(optionalAllPinCheck.status, 'pass', 'spec pin --check --all-plans must pass under spec_policy: optional');
+  const strictAllPinCheck = await checkPlanSpecPins(auditFixDir, undefined, { allPlans: true, strict: true });
+  assert.equal(strictAllPinCheck.status, 'fail', '--strict must enforce missing ## Spec Context in --all-plans mode');
+  assert.ok(
+    strictAllPinCheck.issues.some(i => i.state === 'missing-context'),
+    `--strict --all-plans must report missing-context, got: ${JSON.stringify(strictAllPinCheck.issues)}`,
+  );
+  for (const standaloneRel of ['.ai-factory/PLAN.md', '.ai-factory/FIX_PLAN.md']) {
+    const singleStandalone = await checkPlanSpecPins(auditFixDir, standaloneRel);
+    assert.equal(singleStandalone.status, 'pass', `Single-plan pin --check on ${standaloneRel} must exempt standalone plan`);
+  }
+
+  // Under recommended policy, a missing ## Spec Context stays a spec check warning, so pin --check does not fail
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: recommended\n');
+  const recMissingM1 = await checkPlanSpecPins(auditFixDir, '.ai-factory/plans/m1-plan.md');
+  assert.equal(recMissingM1.status, 'pass', 'Non-standalone plan without Spec Context must not fail pin --check under recommended');
+
+  // Under required policy, single-plan pin --check on PLAN.md & FIX_PLAN.md still passes, while m1-plan.md fails until pinned
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
+  for (const standaloneRel of ['.ai-factory/PLAN.md', '.ai-factory/FIX_PLAN.md']) {
+    const reqStandalone = await checkPlanSpecPins(auditFixDir, standaloneRel);
+    assert.equal(reqStandalone.status, 'pass', `Single-plan pin --check on ${standaloneRel} must stay exempt under required`);
+  }
+  const reqMissingM1 = await checkPlanSpecPins(auditFixDir, '.ai-factory/plans/m1-plan.md');
+  assert.equal(reqMissingM1.status, 'fail', 'Non-standalone plan without Spec Context must fail under required');
+  assert.equal(reqMissingM1.issues[0]?.state, 'missing-context');
+
+  // Pin m1-plan.md via CLI from a subdirectory (.ai-factory/plans)
+  const subdirPinOut = JSON.parse(execFileSync(process.execPath, [
+    cliPath, 'spec', 'pin', 'm1-plan.md', '--json',
+  ], { cwd: path.join(auditFixDir, '.ai-factory/plans'), encoding: 'utf8' }));
+  assert.equal(subdirPinOut.status, 'ok');
+  assert.equal(subdirPinOut.planFile, '.ai-factory/plans/m1-plan.md');
+
+  // Running spec check and spec pin --check from a subdirectory resolves enclosing project root
+  const subdirCheckOut = JSON.parse(execFileSync(process.execPath, [
+    cliPath, 'spec', 'check', '--strict', '--json',
+  ], { cwd: path.join(auditFixDir, '.ai-factory/plans'), encoding: 'utf8' }));
+  assert.equal(subdirCheckOut.status, 'pass', `spec check from subdirectory must pass: ${JSON.stringify(subdirCheckOut)}`);
+  const subdirPinCheckOut = JSON.parse(execFileSync(process.execPath, [
+    cliPath, 'spec', 'pin', '--check', '--all-plans', '--json',
+  ], { cwd: path.join(auditFixDir, '.ai-factory/plans'), encoding: 'utf8' }));
+  assert.equal(subdirPinCheckOut.status, 'pass');
+
+  // (c) spec trace --milestone M1 --strict & --planned-only --strict pass even while M2 is unplanned
+  const fullTraceUnplanned = await traceSpecs(auditFixDir, undefined, { strict: true });
+  assert.equal(fullTraceUnplanned.status, 'fail', 'Full trace --strict without milestone filter fails while M2 is unplanned');
+  assert.equal(fullTraceUnplanned.summary.mvpUnplanned, 1);
+
+  const fullTraceText = execFileSync(process.execPath, [
+    cliPath, 'spec', 'trace',
+  ], { cwd: auditFixDir, encoding: 'utf8' });
+  assert.ok(fullTraceText.includes('mvpUnplanned=1'), `spec trace text summary must include mvpUnplanned=1, got:\n${fullTraceText}`);
+
+  const m1TraceOut = JSON.parse(execFileSync(process.execPath, [
+    cliPath, 'spec', 'trace', '--milestone', 'M1', '--strict', '--json',
+  ], { cwd: auditFixDir, encoding: 'utf8' }));
+  assert.equal(m1TraceOut.status, 'pass', 'spec trace --milestone M1 --strict must pass when M1 is covered');
+  assert.equal(m1TraceOut.capabilities.filter(c => c.targetMilestone === 'M1').length, 1);
+
+  const plannedOnlyTrace = await traceSpecs(auditFixDir, undefined, { strict: true, plannedOnly: true });
+  assert.equal(plannedOnlyTrace.status, 'pass', 'spec trace --planned-only --strict must ignore unplanned M2 capability');
+  const plannedOnlyNonStrictTrace = await traceSpecs(auditFixDir, undefined, { plannedOnly: true });
+  assert.equal(plannedOnlyNonStrictTrace.status, 'pass', 'spec trace --planned-only must set status=pass and hasGaps=false');
+  assert.equal(plannedOnlyNonStrictTrace.hasGaps, false);
+
+  // (d) spec impact nonexistent SPEC-* ID returns found: false
+  const nonexistentImpact = await analyzeSpecImpact(auditFixDir, 'SPEC-CORE-REQ-999');
+  assert.equal(nonexistentImpact.found, false, 'analyzeSpecImpact for nonexistent SPEC ID must return found: false');
+  assert.deepEqual(nonexistentImpact.affectedCapabilities, []);
+  assert.deepEqual(nonexistentImpact.affectedRequirements, []);
+
+  // (e) Inline-code `<!--` must not swallow following normative text; quoted YAML commas & empty frontmatter parity
+  const coreSpecPath = path.join(auditFixDir, '.ai-factory/specs/01-core.md');
+  const coreBefore = fs.readFileSync(coreSpecPath, 'utf8');
+  const coreAfter = coreBefore.replace('with cap 10.', 'with cap 99.');
+  assert.notEqual(computeSpecHash(coreBefore), computeSpecHash(coreAfter),
+    'Modifying normative text after inline-code `<!--` must change spec hash');
+  assert.equal(computeSpecHash(coreBefore), computeRefSpecHash(coreBefore),
+    'shared.ts and spec-hash.mjs must agree on inline-code `<!--` spec');
+  assert.equal(computeSpecHash(coreAfter), computeRefSpecHash(coreAfter));
+
+  const yamlQuotedA = '---\nid: spec-y\ntype: spec\nstatus: accepted\ndepends_on: ["alpha,beta", "gamma"]\n---\nBody\n';
+  const yamlQuotedB = '---\nid: spec-y\ntype: spec\nstatus: accepted\ndepends_on: ["alpha,beta", gamma]\n---\nBody\n';
+  assert.equal(computeSpecHash(yamlQuotedA), computeSpecHash(yamlQuotedB));
+  assert.equal(computeSpecHash(yamlQuotedA), computeRefSpecHash(yamlQuotedA));
+  assert.ok(normalizeSpecForHash(yamlQuotedA).includes('depends_on: ["alpha,beta", gamma]'),
+    'Quoted comma in YAML inline list must not be split');
+
+  const emptyFmWithBody = '---\n---\n\n# Empty FM\n';
+  assert.equal(normalizeSpecForHash(emptyFmWithBody), normalizeRefSpecForHash(emptyFmWithBody));
+  assert.ok(normalizeSpecForHash(emptyFmWithBody).startsWith('---\n---\n'),
+    'Empty frontmatter ---\\n---\\n must be parsed and normalized cleanly');
+
+  // Parity matrix: keep shared.ts and the standalone spec-hash.mjs normalization in lockstep.
+  const hashParityFixtures = [
+    '\uFEFF---\r\nid: spec-crlf\r\ntype: spec\r\nstatus: accepted\r\nversion: 1.0.0\r\n---\r\nBody with CRLF\r\n',
+    '---\nid: spec-block\ntype: spec\nstatus: accepted\ndepends_on:\n  - spec-a\n  - spec-b\n---\nBody\n',
+    '---\nid: spec-volatile\ntype: spec\nstatus: accepted\nversion: 2.0.0\nupdated: 2026-01-01\nowners: [alice, bob]\naffects: [spec-x]\n---\nBody\n',
+    '---\nid: spec-code\ntype: spec\nstatus: accepted\n---\nInline `<!-- kept -->` code\n',
+    '---\nid: spec-tick\ntype: spec\nstatus: accepted\n---\nUnclosed `tick\n   \n<!-- hidden -->\nNormative text\n',
+    '---\nid: spec-sections\ntype: spec\nstatus: accepted\n---\n<!-- aif:spec-mode:modular -->\n## Contexts <!-- aif:section:contexts-map -->\n| # | Context ID | Spec File | Role | Depends On | Status |\n|---|---|---|---|---|---|\n| 1 | `CORE` | [01-core.md](01-core.md) | Core | - | draft |\n\n## Changelog <!-- aif:section:changelog -->\n- changed\n',
+    '---\nid: spec-ru\ntype: spec\nstatus: accepted\n---\n## 7. Журнал изменений\n| Версия | Дата |\n|---|---|\n| 1.0.0 | 2026-01-01 |\n\n## Карта контекстов\n| # | Context ID | Spec File | Responsibility | Preset | Status |\n|---|---|---|---|---|---|\n| 1 | `CORE` | [01-core.md](01-core.md) | Core | Standard | draft |\n\n## 8. Нормативные требования\n- `SPEC-CORE-REQ-001`: THE SYSTEM SHALL stay.\n',
+    '---\nid: spec-zh\ntype: spec\nstatus: accepted\n---\n## 变更日志\n- 1.0.0: 初始版本\n\n## 3. 行为需求\n- `SPEC-CORE-REQ-001`: THE SYSTEM SHALL respond.\n',
+  ];
+  for (const fixture of hashParityFixtures) {
+    assert.equal(
+      computeSpecHash(fixture),
+      computeRefSpecHash(fixture),
+      `shared.ts and spec-hash.mjs must agree on fixture: ${JSON.stringify(fixture.slice(0, 50))}`,
+    );
+  }
+
+  // Localized section headings without anchors must still be normalized identically:
+  // translated changelog sections are excluded and contexts-map status cells are dropped.
+  const ruLocalizedSpec = hashParityFixtures[hashParityFixtures.length - 2];
+  const normalizedRuLocalizedSpec = normalizeSpecForHash(ruLocalizedSpec);
+  assert.ok(
+    !normalizedRuLocalizedSpec.includes('Журнал изменений'),
+    'Localized changelog heading must be excluded from the normalized hash',
+  );
+  assert.ok(
+    !normalizedRuLocalizedSpec.includes('| draft |'),
+    'Localized Bounded Contexts Map status column must be normalized away',
+  );
+  assert.ok(
+    normalizedRuLocalizedSpec.includes('Нормативные требования'),
+    'Normative sections after a localized changelog must remain in the normalized hash',
+  );
+  assert.ok(
+    !normalizeSpecForHash(hashParityFixtures[hashParityFixtures.length - 1]).includes('变更日志'),
+    'Localized (CJK) changelog heading must be excluded from the normalized hash',
+  );
+
+  // Open Questions written as a table are counted (not only bullet lists).
+  const tableOpenQuestions = extractSectionsOutsideFences(
+    '## Open Questions\n<!-- aif:section:open-questions -->\n| Question | Owner |\n|---|---|\n| Ship it? | team |\n| [x] Solved | team |\n',
+  );
+  assert.equal(
+    countOpenQuestions(tableOpenQuestions),
+    1,
+    'Table-form open questions must be counted while resolved [x] rows are skipped',
+  );
+
+  // A plan pinning a spec still gets spec-ref-missing when paths.specs is absent.
+  const planWithoutSpecsDir = path.join(TEMP_DIR, 'plan-ref-without-specs-dir');
+  fs.mkdirSync(path.join(planWithoutSpecsDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(
+    path.join(planWithoutSpecsDir, '.ai-factory/plans/p.md'),
+    '# Plan\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n',
+  );
+  const planWithoutSpecsCheck = await checkSpecs(planWithoutSpecsDir);
+  assert.ok(
+    planWithoutSpecsCheck.findings.some(f => f.code === 'spec-ref-missing' && f.level === 'warn'),
+    `checkSpecs must still validate plan Spec Context refs when paths.specs is absent: ${JSON.stringify(planWithoutSpecsCheck.findings)}`,
+  );
+  assert.equal(
+    planWithoutSpecsCheck.plans.length,
+    1,
+    'Plan drift entries must be reported even without a specs directory',
+  );
+
+  // (f) pinPlanSpecContext rejects missing status and warns on missing version
+  const badMetaDir = path.join(TEMP_DIR, 'pin-missing-meta');
+  fs.mkdirSync(path.join(badMetaDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(badMetaDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(badMetaDir, '.ai-factory/plans/p.md'), '# Plan\n\n## Tasks\n- [ ] T1\n');
+  fs.writeFileSync(path.join(badMetaDir, '.ai-factory/specs/00-overview.md'), '---\nid: ov\ntype: spec\n---\n<!-- aif:spec-mode:modular -->\n# Ov\n');
+  await assert.rejects(
+    pinPlanSpecContext(badMetaDir, '.ai-factory/plans/p.md'),
+    /missing a valid frontmatter status/,
+    'pinPlanSpecContext must reject specs missing frontmatter status',
+  );
+  fs.writeFileSync(path.join(badMetaDir, '.ai-factory/specs/00-overview.md'), '---\nid: ov\ntype: spec\nstatus: accepted\n---\n<!-- aif:spec-mode:modular -->\n# Ov\n');
+  const noVersionPin = await pinPlanSpecContext(badMetaDir, '.ai-factory/plans/p.md');
+  assert.ok(
+    noVersionPin.warnings?.some(w => w.code === 'spec-pin-missing-version'),
+    'pinPlanSpecContext must emit spec-pin-missing-version warning when version is omitted',
+  );
+
+  // (b) Superseded 00-overview.md with active context still reports spec-inactive-dir in checkSpecs
+  const supCheckOpt = await checkSpecs(supOverviewDir);
+  assert.ok(
+    supCheckOpt.findings.some(f => f.code === 'spec-inactive-dir' && f.level === 'warn'),
+    `checkSpecs must warn spec-inactive-dir when 00-overview.md is superseded under optional: ${JSON.stringify(supCheckOpt.findings)}`,
+  );
+  fs.writeFileSync(path.join(supOverviewDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
+  const supCheckReq = await checkSpecs(supOverviewDir);
+  assert.ok(
+    supCheckReq.findings.some(f => f.code === 'spec-inactive-dir' && f.level === 'fail'),
+    'checkSpecs must fail spec-inactive-dir when 00-overview.md is superseded under required',
+  );
+
+  // (c2) spec-scope-leak detected by checkSpecs (with accurate task line, skipping Deferred guardrail) and warned by pinPlanSpecContext
+  const m1PlanPath = path.join(auditFixDir, '.ai-factory/plans/m1-plan.md');
+  const m1CleanContent = fs.readFileSync(m1PlanPath, 'utf8');
+  // In --dry-run mode, pinPlanSpecContext must evaluate nextContent rather than stale In-Scope Requirements on disk
+  fs.writeFileSync(
+    m1PlanPath,
+    m1CleanContent.replace(/^In-Scope Requirements:.*$/m, 'In-Scope Requirements: SPEC-CORE-CAP-001, SPEC-CORE-CAP-003'),
+  );
+  const dryRunCleanPin = await pinPlanSpecContext(auditFixDir, '.ai-factory/plans/m1-plan.md', {
+    contexts: ['core'],
+    dryRun: true,
+  });
+  assert.ok(
+    !dryRunCleanPin.warnings?.some(w => w.code === 'spec-scope-leak'),
+    'pinPlanSpecContext --dry-run must evaluate nextContent instead of stale on-disk In-Scope Requirements',
+  );
+  fs.writeFileSync(m1PlanPath, `${m1CleanContent}\n- [ ] Leak SPEC-CORE-CAP-003\n`);
+  const leakPinRes = await pinPlanSpecContext(auditFixDir, '.ai-factory/plans/m1-plan.md');
+  assert.ok(
+    leakPinRes.warnings?.some(w => w.code === 'spec-scope-leak'),
+    'pinPlanSpecContext must warn spec-scope-leak when plan tasks reference Backlog/Out-of-Scope IDs',
+  );
+  const leakCheckRes = await checkSpecs(auditFixDir);
+  const leakFinding = leakCheckRes.findings.find(f => f.code === 'spec-scope-leak' && f.level === 'fail');
+  assert.ok(leakFinding, 'checkSpecs must fail with spec-scope-leak when plan tasks reference Backlog/Out-of-Scope IDs');
+  const m1Lines = fs.readFileSync(m1PlanPath, 'utf8').split(/\r?\n/);
+  const expectedLeakLine = m1Lines.findIndex(l => l.includes('- [ ] Leak SPEC-CORE-CAP-003')) + 1;
+  assert.equal(
+    leakFinding.line,
+    expectedLeakLine,
+    `spec-scope-leak line must point to task line ${expectedLeakLine} rather than Deferred (Backlog) guardrail`,
+  );
+
+  // (g) Mermaid collision disambiguation (a-b.md vs a_b.md) & schema parity/output validation
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/plans/a-b.md'), '# AB\n\n## Tasks\n- [ ] Implement SPEC-CORE-REQ-001, SPEC-CORE-AC-001\n');
+  fs.writeFileSync(path.join(auditFixDir, '.ai-factory/plans/a_b.md'), '# AB2\n\n## Tasks\n- [ ] Implement SPEC-CORE-REQ-001, SPEC-CORE-AC-001\n');
+  const collisionMermaidRes = await runSpecCliInProcess(auditFixDir, ['trace', '--format', 'mermaid']);
+  assert.equal(collisionMermaidRes.status, 0);
+  const collisionMermaid = collisionMermaidRes.stdout;
+  assert.ok(
+    collisionMermaid.includes('PLAN__ai_factory_plans_a_b_md["') &&
+      collisionMermaid.includes('PLAN__ai_factory_plans_a_b_md_2["'),
+    `Mermaid formatter must disambiguate colliding plan IDs, got:\n${collisionMermaid}`,
+  );
+
+  const reportSchema = JSON.parse(read('schemas/spec-reports.schema.json'));
+  assert.deepEqual(
+    [...reportSchema.$defs.SpecFindingCode.enum].sort(),
+    [...SPEC_FINDING_CODES].sort(),
+    'schemas/spec-reports.schema.json SpecFindingCode enum must stay in sync with SPEC_FINDING_CODES',
+  );
+  assert.deepEqual(
+    [...reportSchema.$defs.SpecPinWarningCode.enum].sort(),
+    [...SPEC_PIN_WARNING_CODES].sort(),
+    'schemas/spec-reports.schema.json SpecPinWarningCode enum must stay in sync with SPEC_PIN_WARNING_CODES',
+  );
+  assert.deepEqual(
+    [...reportSchema.$defs.SpecTraceWarningCode.enum].sort(),
+    [...SPEC_TRACE_WARNING_CODES].sort(),
+    'schemas/spec-reports.schema.json SpecTraceWarningCode enum must stay in sync with SPEC_TRACE_WARNING_CODES',
+  );
+  for (const defName of ['SpecHashReport', 'SpecCheckReport', 'SpecStatusReport', 'SpecTraceReport', 'SpecPinReport', 'SpecPinCheckReport', 'SpecImpactReport']) {
+    assert.ok(reportSchema.$defs[defName], `Schema must define $defs.${defName}`);
+  }
+  const validatedReportDefs = new Set();
+  const assertReportMatchesSchema = (value, defName, label) => {
+    validatedReportDefs.add(defName);
+    assertMatchesSchema(value, reportSchema.$defs[defName], reportSchema.$defs, label);
+  };
+
+  // Verify real CLI JSON payloads satisfy strict schemas (required keys, additionalProperties: false, enums, patterns)
+  const liveHashRes = await runSpecCliInProcess(auditFixDir, ['hash', '--json']);
+  assert.equal(liveHashRes.status, 0);
+  assertReportMatchesSchema(JSON.parse(liveHashRes.stdout), 'SpecHashReport', 'SpecHashReport');
+  const liveHashPayload = JSON.parse(liveHashRes.stdout);
+  assert.throws(
+    () => assertMatchesSchema({ ...liveHashPayload, unexpected_field: true }, reportSchema.$defs.SpecHashReport, reportSchema.$defs, 'SpecHashReport'),
+    /SpecHashReport/,
+    'Schema validation must reject a report with an unexpected field',
+  );
+  assert.throws(
+    () => assertMatchesSchema({ ...liveHashPayload, files: 'not-an-array' }, reportSchema.$defs.SpecHashReport, reportSchema.$defs, 'SpecHashReport'),
+    /SpecHashReport/,
+    'Schema validation must reject a report with a wrong field type',
+  );
+
+  const liveCheckRes = await runSpecCliInProcess(auditFixDir, ['check', '--json']);
+  assertReportMatchesSchema(JSON.parse(liveCheckRes.stdout), 'SpecCheckReport', 'SpecCheckReport');
+
+  const liveStatusRes = await runSpecCliInProcess(auditFixDir, ['status', '--json']);
+  assert.equal(liveStatusRes.status, 0);
+  assertReportMatchesSchema(JSON.parse(liveStatusRes.stdout), 'SpecStatusReport', 'SpecStatusReport');
+
+  const liveTraceRes = await runSpecCliInProcess(auditFixDir, ['trace', '--milestone', 'M99', '--json']);
+  assertReportMatchesSchema(JSON.parse(liveTraceRes.stdout), 'SpecTraceReport', 'SpecTraceReport');
+
+  const livePinRes = await runSpecCliInProcess(auditFixDir, ['pin', '.ai-factory/plans/m1-plan.md', '--dry-run', '--json']);
+  assert.equal(livePinRes.status, 0);
+  assertReportMatchesSchema(JSON.parse(livePinRes.stdout), 'SpecPinReport', 'SpecPinReport');
+
+  const livePinCheckRes = await runSpecCliInProcess(auditFixDir, ['pin', '--check', '--all-plans', '--json']);
+  assertReportMatchesSchema(JSON.parse(livePinCheckRes.stdout), 'SpecPinCheckReport', 'SpecPinCheckReport');
+
+  const liveImpactRes = await runSpecCliInProcess(auditFixDir, ['impact', 'SPEC-CORE-REQ-001', '--json']);
+  assert.equal(liveImpactRes.status, 0);
+  assertReportMatchesSchema(JSON.parse(liveImpactRes.stdout), 'SpecImpactReport', 'SpecImpactReport');
+
+  const schemaReportDefs = Object.keys(reportSchema.$defs).filter(name => name.endsWith('Report')).sort();
+  assert.deepEqual(
+    [...validatedReportDefs].sort(),
+    schemaReportDefs,
+    'Every $defs report contract must be validated by at least one live CLI payload',
+  );
+
+  // 32. Post-review regressions:
+  //     (a) resolveSpecInputPath canonicalizes cwd/parent relative to projectRoot (including symlinks/junctions when supported)
+  //     (b) pinPlanSpecContext warns spec-scope-leak even when --specs omits 00-overview.md
+  //     (c) checkSpecs resolves spec-scope-leak file & line inside ultra phase files
+  //     (d) pre-first-H2 <!-- aif:section:tasks --> marker in scanPositivePlanContent
+  const review3Dir = path.join(TEMP_DIR, 'review3-regressions');
+  fs.mkdirSync(path.join(review3Dir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(review3Dir, '.ai-factory/plans/ultra-leak'), { recursive: true });
+  fs.writeFileSync(path.join(review3Dir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n');
+  fs.writeFileSync(path.join(review3Dir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Role | Depends On | Status |
+|---|---|---|---|---|---|
+| 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | M1 |
+| \`SPEC-CORE-CAP-002\` | \`CORE\` | Deferred | \`[Backlog]\` | \`SPEC-CORE-REQ-002\` | — | Backlog |
+`);
+  fs.writeFileSync(path.join(review3Dir, '.ai-factory/specs/01-core.md'), `---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+## 6. Behavioral Requirements
+- \`SPEC-CORE-REQ-001\` [MVP]: Login.
+- \`SPEC-CORE-REQ-002\` [Backlog]: Deferred.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`);
+  fs.writeFileSync(
+    path.join(review3Dir, '.ai-factory/plans/scoped-pin.md'),
+    '# Scoped Plan\n\n<!-- aif:section:tasks -->\n\n## Custom Worklist\n- [ ] Implement SPEC-CORE-REQ-001, SPEC-CORE-AC-001, and SPEC-CORE-CAP-002\n',
+  );
+  fs.writeFileSync(
+    path.join(review3Dir, '.ai-factory/plans/ultra-leak/index.md'),
+    '<!-- aif:plan-mode:ultra -->\n# Ultra Leak\n\n## Phase Index\n1. [Phase 1](phase-01.md) — Core\n2. [Phase 2](phase-02.md) — Follow-up\n',
+  );
+  fs.writeFileSync(
+    path.join(review3Dir, '.ai-factory/plans/ultra-leak/phase-01.md'),
+    '# Phase 1\n\n## Tasks\n- [ ] Implement SPEC-CORE-REQ-001 and SPEC-CORE-AC-001\n  - Do not implement SPEC-CORE-CAP-002\n',
+  );
+  fs.writeFileSync(
+    path.join(review3Dir, '.ai-factory/plans/ultra-leak/phase-02.md'),
+    '# Phase 2\n\n## Tasks\n- [ ] Work SPEC-CORE-CAP-002\n',
+  );
+
+  // (b) & (d) pinPlanSpecContext with --specs omitting 00-overview.md still warns spec-scope-leak, and pre-H2 tasks marker works
+  const scopedPinLeak = await pinPlanSpecContext(review3Dir, '.ai-factory/plans/scoped-pin.md', {
+    specs: ['.ai-factory/specs/01-core.md'],
+    dryRun: true,
+  });
+  assert.ok(
+    scopedPinLeak.warnings?.some(
+      w => w.code === 'spec-scope-leak' && w.file === '.ai-factory/plans/scoped-pin.md' && typeof w.line === 'number' && w.line > 0,
+    ),
+    `pinPlanSpecContext with --specs omitting 00-overview.md must still warn spec-scope-leak with line, got: ${JSON.stringify(scopedPinLeak.warnings)}`,
+  );
+
+  // (c) checkSpecs skips negative mention in phase-01.md and resolves exact phase-02.md file and line for spec-scope-leak
+  const review3Check = await checkSpecs(review3Dir);
+  const ultraPhaseLeak = review3Check.findings.find(
+    f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/ultra-leak/phase-02.md',
+  );
+  assert.ok(ultraPhaseLeak, `checkSpecs must attribute ultra phase leak to phase-02.md: ${JSON.stringify(review3Check.findings)}`);
+  assert.equal(ultraPhaseLeak.line, 4, 'ultra phase spec-scope-leak must point to line 4 in phase-02.md');
+  assert.ok(
+    !review3Check.findings.some(f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/ultra-leak/phase-01.md'),
+    'Negative mention in phase-01.md must not trigger spec-scope-leak',
+  );
+
+  // Also verify multi-file ultra scope leak message notes additional matching phase files
+  const ultraPhase01Path = path.join(review3Dir, '.ai-factory/plans/ultra-leak/phase-01.md');
+  const ultraPhase01Orig = fs.readFileSync(ultraPhase01Path, 'utf8');
+  fs.writeFileSync(ultraPhase01Path, `${ultraPhase01Orig}- [ ] Also implement SPEC-CORE-REQ-002\n`);
+  const multiLeakCheck = await checkSpecs(review3Dir);
+  const multiLeakFinding = multiLeakCheck.findings.find(
+    f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/ultra-leak/phase-01.md',
+  );
+  assert.ok(multiLeakFinding, 'Multi-file leak must resolve primary file to phase-01.md');
+  assert.ok(
+    multiLeakFinding.message.includes('.ai-factory/plans/ultra-leak/phase-02.md'),
+    `Multi-file leak message must mention additional phase file phase-02.md, got: ${multiLeakFinding.message}`,
+  );
+  fs.writeFileSync(ultraPhase01Path, ultraPhase01Orig);
+
+  // (a) resolveSpecInputPath + CLI from symlinked/junction project directory (when OS/sandbox allows symlinkSync)
+  const canonicalReview3 = await resolveSpecProjectRoot(review3Dir);
+  assert.equal(
+    await resolveSpecInputPath(path.join(review3Dir, '.ai-factory/plans'), canonicalReview3, 'scoped-pin.md'),
+    '.ai-factory/plans/scoped-pin.md',
+  );
+  assert.equal(
+    await resolveSpecInputPath(
+      canonicalReview3,
+      canonicalReview3,
+      path.join(review3Dir, '.ai-factory/plans/scoped-pin.md'),
+    ),
+    '.ai-factory/plans/scoped-pin.md',
+    'resolveSpecInputPath must normalize absolute in-project paths',
+  );
+  assert.equal(
+    await resolveSpecInputPath(
+      path.join(review3Dir, '.ai-factory/plans'),
+      canonicalReview3,
+      'missing/nested/new-plan.md',
+    ),
+    '.ai-factory/plans/missing/nested/new-plan.md',
+    'resolveSpecInputPath must preserve nonexistent nested suffix relative to canonical parent',
+  );
+  const escapedRel = await resolveSpecInputPath(
+    path.join(review3Dir, '.ai-factory/plans'),
+    canonicalReview3,
+    '../../../outside/escape.md',
+  );
+  assert.ok(escapedRel.startsWith('..'), `Escaping relative input must stay outside projectRoot, got: ${escapedRel}`);
+  const linkedReview3 = path.join(TEMP_DIR, 'review3-link');
+  let review3SymlinkCreated = false;
+  try {
+    fs.symlinkSync(review3Dir, linkedReview3, process.platform === 'win32' ? 'junction' : 'dir');
+    review3SymlinkCreated = true;
+  } catch {
+    // Windows without Developer Mode / sandboxed environment blocks symlink/junction creation.
+  }
+  if (review3SymlinkCreated) {
+    assert.equal(
+      await resolveSpecInputPath(path.join(linkedReview3, '.ai-factory/plans'), canonicalReview3, 'scoped-pin.md'),
+      '.ai-factory/plans/scoped-pin.md',
+      'resolveSpecInputPath must normalize symlinked cwd relative to canonical projectRoot',
+    );
+    assert.equal(
+      await resolveSpecInputPath(
+        canonicalReview3,
+        canonicalReview3,
+        path.join(linkedReview3, '.ai-factory/plans/scoped-pin.md'),
+      ),
+      '.ai-factory/plans/scoped-pin.md',
+      'resolveSpecInputPath must normalize absolute path routed through symlinked workspace root',
+    );
+    const symlinkPinOut = JSON.parse(execFileSync(process.execPath, [
+      cliPath, 'spec', 'pin', 'scoped-pin.md', '--dry-run', '--json',
+    ], { cwd: path.join(linkedReview3, '.ai-factory/plans'), encoding: 'utf8' }));
+    assert.equal(symlinkPinOut.status, 'ok');
+    assert.equal(symlinkPinOut.planFile, '.ai-factory/plans/scoped-pin.md');
+    const symlinkHashOut = JSON.parse(execFileSync(process.execPath, [
+      cliPath, 'spec', 'hash', '../specs/01-core.md', '--json',
+    ], { cwd: path.join(linkedReview3, '.ai-factory/plans'), encoding: 'utf8' }));
+    assert.equal(symlinkHashOut.status, 'ok');
+    assert.equal(symlinkHashOut.files[0]?.file, '.ai-factory/specs/01-core.md');
+  }
+
+  // (e) traceSpecs warns when --milestone filter matches no capabilities
+  const unmatchedMilestoneTrace = await traceSpecs(auditFixDir, undefined, { milestones: ['M99'] });
+  assert.equal(unmatchedMilestoneTrace.status, 'warn', 'traceSpecs must return warn status when --milestone matches 0 capabilities');
+  assert.ok(
+    unmatchedMilestoneTrace.warnings?.some(w => w.code === 'spec-trace-milestone-empty' && w.message.includes('M99')),
+    `traceSpecs warnings must mention unmatched milestone M99, got: ${JSON.stringify(unmatchedMilestoneTrace.warnings)}`,
+  );
+  const unmatchedMilestoneRes = await runSpecCliInProcess(auditFixDir, ['trace', '--milestone', 'M99']);
+  assert.equal(unmatchedMilestoneRes.status, 0);
+  const unmatchedMilestoneText = unmatchedMilestoneRes.stdout;
+  assert.ok(
+    unmatchedMilestoneText.includes('WARN [spec-trace-milestone-empty]') && unmatchedMilestoneText.includes('M99'),
+    `spec trace text output must print unmatched milestone warning, got:\n${unmatchedMilestoneText}`,
+  );
+  const unmatchedStrict = await runSpecCliInProcess(auditFixDir, ['trace', '--milestone', 'M99', '--strict']);
+  assert.equal(
+    unmatchedStrict.status,
+    1,
+    'spec trace --milestone M99 --strict must exit 1 so a mistyped milestone cannot silently pass CI',
+  );
+  const unmatchedStrictJson = await runSpecCliInProcess(auditFixDir, ['trace', '--milestone', 'M99', '--strict', '--json']);
+  assert.equal(unmatchedStrictJson.status, 1);
+  assert.equal(
+    JSON.parse(unmatchedStrictJson.stdout).status,
+    'fail',
+    'spec trace --milestone M99 --strict --json must report status "fail" consistent with exit code 1',
+  );
+  const dupMilestoneRes = await runSpecCliInProcess(auditFixDir, ['trace', '--milestone', 'M99,M99']);
+  assert.equal(dupMilestoneRes.status, 0);
+  assert.ok(
+    dupMilestoneRes.stdout.includes('M99') && !dupMilestoneRes.stdout.includes('M99, M99'),
+    `Repeated milestone values must be de-duplicated, got:\n${dupMilestoneRes.stdout}`,
+  );
+
+  // (f) Inline <!-- aif:section:tasks --> on H2 heading line works (and inline code backticks are ignored)
+  const inlineTagPlanPath = path.join(review3Dir, '.ai-factory/plans/inline-tag.md');
+  fs.writeFileSync(
+    inlineTagPlanPath,
+    '# Inline Tag Plan\n\n## Custom Heading `<!-- aif:section:tasks -->`\nPlain note SPEC-CORE-CAP-002\n\n## Active Work <!-- aif:section:tasks -->\nPlain bullet SPEC-CORE-CAP-002\n',
+  );
+  const inlineTagCheck = await checkSpecs(review3Dir);
+  const inlineTagLeak = inlineTagCheck.findings.find(
+    f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/inline-tag.md',
+  );
+  assert.ok(inlineTagLeak, 'Inline <!-- aif:section:tasks --> on H2 heading must activate task scanning');
+  assert.equal(
+    inlineTagLeak.level,
+    'fail',
+    'spec-scope-leak stays fatal under spec_policy: optional (a scope violation is not policy-gated)',
+  );
+  assert.equal(
+    inlineTagLeak.line,
+    7,
+    `Inline <!-- aif:section:tasks --> leak must point to line 7 (ignoring backticked marker on line 3), got line ${inlineTagLeak.line}`,
+  );
+
+  // (g) Out-of-section checklist sub-bullets inherit task state & detect scope leaks (while skipping negative mentions and unindented prose)
+  const outOfSectionPlanPath = path.join(review3Dir, '.ai-factory/plans/out-of-section-checklist.md');
+  fs.writeFileSync(
+    outOfSectionPlanPath,
+    '# Out-of-Section Checklist\n\n## Notes\n- [x] Verify SPEC-CORE-REQ-001\n  - Sub-item SPEC-CORE-CAP-002\n  - Do not implement SPEC-CORE-REQ-002\nUnindented prose SPEC-CORE-REQ-002\n',
+  );
+  const outOfSectionCheck = await checkSpecs(review3Dir);
+  const outOfSectionLeak = outOfSectionCheck.findings.find(
+    f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/out-of-section-checklist.md',
+  );
+  assert.ok(outOfSectionLeak, 'Indented sub-bullet under out-of-section checklist must be scanned for spec-scope-leak');
+  assert.equal(outOfSectionLeak.line, 5, `Out-of-section checklist sub-bullet leak must point to line 5, got ${outOfSectionLeak.line}`);
+  assert.deepEqual(
+    outOfSectionLeak.message.includes('SPEC-CORE-REQ-002'),
+    false,
+    `Negative mention and unindented prose under out-of-section checklist must not be flagged as leaks, got: ${outOfSectionLeak.message}`,
+  );
+
+  // (h) Pre-heading <!-- aif:section:tasks --> at end of ## Spec Context activates following custom H2 task section,
+  //     spec check text output prints file:line, and spec trace markdown/mermaid emit warnings to stderr.
+  const specCtxMarkerPlanPath = path.join(review3Dir, '.ai-factory/plans/spec-ctx-marker.md');
+  fs.writeFileSync(
+    specCtxMarkerPlanPath,
+    '# Spec Context Marker Plan\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/01-core.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\nIn-Scope Requirements: SPEC-CORE-CAP-001\nExcluded (Out of Scope): SPEC-CORE-CAP-002\n\n<!-- aif:section:tasks -->\n## Custom Worklist\n- Plain bullet SPEC-CORE-CAP-002\n',
+  );
+  const specCtxMarkerCheck = await checkSpecs(review3Dir);
+  const specCtxMarkerLeak = specCtxMarkerCheck.findings.find(
+    f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/spec-ctx-marker.md',
+  );
+  assert.ok(specCtxMarkerLeak, 'Pre-heading <!-- aif:section:tasks --> at end of ## Spec Context must activate task scanning');
+  assert.equal(specCtxMarkerLeak.line, 11, `Expected spec-scope-leak at line 11, got ${specCtxMarkerLeak.line}`);
+
+  const checkTextRes = await runSpecCliInProcess(review3Dir, ['check']);
+  assert.equal(checkTextRes.status, 1, 'spec check must exit 1 on spec-scope-leak');
+  assert.ok(
+    checkTextRes.stdout.includes('.ai-factory/plans/spec-ctx-marker.md:11'),
+    `spec check text output must include file:line, got:\n${checkTextRes.stdout}`,
+  );
+
+  for (const fmt of ['markdown', 'mermaid']) {
+    const traceFmtRes = await runSpecCliInProcess(auditFixDir, ['trace', '--format', fmt, '--milestone', 'M99', '--strict']);
+    assert.equal(traceFmtRes.status, 1, `spec trace --format ${fmt} --milestone M99 --strict must exit 1`);
+    assert.ok(
+      traceFmtRes.stderr.includes('WARN [spec-trace-milestone-empty]') && traceFmtRes.stderr.includes('M99'),
+      `spec trace --format ${fmt} must emit unmatched milestone warning to stderr, got:\n${traceFmtRes.stderr}`,
+    );
+  }
+
+  // (i) spec pin text output prints file:line on warnings, and fenced-only H2 does not steal trailing <!-- aif:section:tasks -->
+  const fencedThenTasksPlanPath = path.join(review3Dir, '.ai-factory/plans/fenced-then-tasks.md');
+  fs.writeFileSync(
+    fencedThenTasksPlanPath,
+    '# Fenced Then Tasks\n\n## Example\n```text\nexample\n```\n\n<!-- aif:section:tasks -->\n## Custom Worklist\n- Plain bullet SPEC-CORE-CAP-002\n',
+  );
+  const pinTextRes = await runSpecCliInProcess(review3Dir, ['pin', '.ai-factory/plans/fenced-then-tasks.md', '--dry-run']);
+  assert.equal(pinTextRes.status, 0, `spec pin --dry-run must exit 0, got:\n${pinTextRes.stderr}`);
+  assert.ok(
+    pinTextRes.stdout.includes('WARN [spec-scope-leak] .ai-factory/plans/fenced-then-tasks.md:10:'),
+    `spec pin text output must include file:line on spec-scope-leak warning, got:\n${pinTextRes.stdout}`,
+  );
+
+  // (j) Empty skipped H2 (e.g. ## Out of Scope) does not swallow trailing <!-- aif:section:tasks -->
+  const emptySkippedThenTasksPlanPath = path.join(review3Dir, '.ai-factory/plans/empty-skipped-then-tasks.md');
+  fs.writeFileSync(
+    emptySkippedThenTasksPlanPath,
+    '# Empty Skipped Then Tasks\n\n## Out of Scope\n\n<!-- aif:section:tasks -->\n## Custom Worklist\n- Plain bullet SPEC-CORE-CAP-002\n',
+  );
+  const emptySkippedCheck = await checkSpecs(review3Dir);
+  const emptySkippedLeak = emptySkippedCheck.findings.find(
+    f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/empty-skipped-then-tasks.md',
+  );
+  assert.ok(emptySkippedLeak, 'Empty skipped H2 must not swallow trailing <!-- aif:section:tasks -->');
+  assert.equal(emptySkippedLeak.line, 7, `Expected spec-scope-leak at line 7, got ${emptySkippedLeak.line}`);
+
+  // (k) Multiple inline section markers on H2 heading and HTML comment before <!-- aif:section:tasks -->
+  const multiMarkerAndCommentPlanPath = path.join(review3Dir, '.ai-factory/plans/multi-marker-comment.md');
+  fs.writeFileSync(
+    multiMarkerAndCommentPlanPath,
+    '# Multi Marker And Comment\n\n## Work <!-- aif:section:notes --> <!-- aif:section:tasks -->\n- Plain bullet SPEC-CORE-CAP-002\n\n## Followup\n<!-- author note -->\n<!-- aif:section:tasks -->\n- Plain bullet SPEC-CORE-REQ-002\n',
+  );
+  const multiMarkerCheck = await checkSpecs(review3Dir);
+  const multiMarkerLeak = multiMarkerCheck.findings.find(
+    f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/multi-marker-comment.md',
+  );
+  assert.ok(multiMarkerLeak, 'Multiple inline section markers and comment-preceded tasks marker must detect spec-scope-leak');
+  assert.equal(multiMarkerLeak.line, 4, `Expected spec-scope-leak at line 4, got ${multiMarkerLeak.line}`);
+  assert.ok(
+    multiMarkerLeak.message.includes('SPEC-CORE-REQ-002'),
+    `Comment before <!-- aif:section:tasks --> must still activate task section on line 9, got: ${multiMarkerLeak.message}`,
+  );
+
+  // (l) Multi-line HTML comment before <!-- aif:section:tasks --> and inside task section
+  const multilineCommentPlanPath = path.join(review3Dir, '.ai-factory/plans/multiline-comment.md');
+  fs.writeFileSync(
+    multilineCommentPlanPath,
+    '# Multiline Comment\n\n## Followup\n<!--\nauthor note\n-->\n<!-- aif:section:tasks -->\n<!--\ncommented out SPEC-CORE-REQ-002\n-->\n- Plain bullet SPEC-CORE-CAP-002\n',
+  );
+  const multilineCommentCheck = await checkSpecs(review3Dir);
+  const multilineCommentLeak = multilineCommentCheck.findings.find(
+    f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/multiline-comment.md',
+  );
+  assert.ok(multilineCommentLeak, 'Multi-line HTML comment before <!-- aif:section:tasks --> must activate task scanning');
+  assert.equal(multilineCommentLeak.line, 11, `Expected spec-scope-leak at line 11, got ${multilineCommentLeak.line}`);
+  assert.ok(
+    !multilineCommentLeak.message.includes('SPEC-CORE-REQ-002'),
+    `Tokens inside multi-line HTML comment must not trigger spec-scope-leak, got: ${multilineCommentLeak.message}`,
+  );
+
+  // (l2) Every inline section tag is resolvable through findSection, not just the first one
+  const multiTagSections = extractSectionsOutsideFences(
+    '## Work <!-- aif:section:notes --> <!-- aif:section:tasks -->\n- bullet\n',
+  );
+  assert.ok(
+    findSection(multiTagSections, 'tasks', /^##\s+Work/),
+    'findSection must resolve every inline section tag on a heading',
+  );
+
+  // (l3) Localized guardrail headings (same language set as TASK_HEADING_RE) must not leak
+  const localizedGuardrails = [
+    ['de', '## Aufgaben\n- [ ] MVP SPEC-CORE-REQ-001\n\n## Zurückgestellt\n- [ ] SPEC-CORE-CAP-002\n'],
+    ['fr', '## Tâches\n- [ ] MVP SPEC-CORE-REQ-001\n\n## Hors périmètre\n- [ ] SPEC-CORE-CAP-002\n'],
+    ['es', '## Tareas\n- [ ] MVP SPEC-CORE-REQ-001\n\n## Fuera de alcance\n- [ ] SPEC-CORE-CAP-002\n'],
+    ['zh', '## 任务\n- [ ] MVP SPEC-CORE-REQ-001\n\n## 不在范围内\n- [ ] SPEC-CORE-CAP-002\n'],
+  ];
+  for (const [lang, body] of localizedGuardrails) {
+    fs.writeFileSync(path.join(review3Dir, `.ai-factory/plans/localized-${lang}.md`), `# Localized ${lang}\n\n${body}`);
+  }
+  const localizedGuardrailCheck = await checkSpecs(review3Dir);
+  for (const [lang] of localizedGuardrails) {
+    assert.ok(
+      !localizedGuardrailCheck.findings.some(
+        f => f.code === 'spec-scope-leak' && f.file === `.ai-factory/plans/localized-${lang}.md`,
+      ),
+      `Localized deferred/out-of-scope heading must not produce spec-scope-leak (${lang}): ${JSON.stringify(localizedGuardrailCheck.findings.filter(f => f.code === 'spec-scope-leak'))}`,
+    );
+  }
+
+  // (m) Whitespace-only blank line terminates inline backtick span before HTML comment stripping
+  const spaceBlankSpecA = '---\nid: spec-sb\ntype: spec\nstatus: accepted\n---\nUnclosed `tick\n   \n<!-- hidden comment -->\nNormative `tick` end\n';
+  const spaceBlankSpecB = '---\nid: spec-sb\ntype: spec\nstatus: accepted\n---\nUnclosed `tick\n   \n\nNormative `tick` end\n';
+  assert.equal(
+    computeSpecHash(spaceBlankSpecA),
+    computeSpecHash(spaceBlankSpecB),
+    'Whitespace-only blank line must terminate unclosed backtick span so HTML comment in next paragraph is stripped',
+  );
+  assert.equal(
+    computeSpecHash(spaceBlankSpecA),
+    computeRefSpecHash(spaceBlankSpecA),
+    'shared.ts and spec-hash.mjs must agree on whitespace-only blank line backtick termination',
+  );
+
+  // (n) spec pin --check reports line numbers in JSON and text output
+  const pinLineDir = path.join(TEMP_DIR, 'pin-check-line');
+  fs.mkdirSync(path.join(pinLineDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(pinLineDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(pinLineDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Role | Depends On | Status |
+|---|---|---|---|---|---|
+| 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | accepted |
+
+<!--
+comment before scope-register
+-->
+<!-- aif:section:scope-register -->
+## Custom Scope Heading
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | TBD |
+`);
+  fs.writeFileSync(path.join(pinLineDir, '.ai-factory/specs/01-core.md'), `---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## Rules
+- \`SPEC-CORE-REQ-001\` [MVP]: Login.
+
+## Custom Ext <!-- aif:section:extensions -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract |
+|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001\` | — |
+
+## ACs <!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`);
+  // Verify extractSectionsOutsideFences picked up comment-preceded scope-register and inline extensions/AC markers
+  const commentSectionCheck = await checkSpecs(pinLineDir);
+  assert.equal(commentSectionCheck.status, 'pass', `Spec with comment-preceded and inline section markers must pass: ${JSON.stringify(commentSectionCheck.findings)}`);
+
+  fs.writeFileSync(
+    path.join(pinLineDir, '.ai-factory/plans/stale-pin.md'),
+    '# Stale Pin\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/01-core.md` (Version: 1.0.0, Status: accepted, SHA256: 0000000000000000000000000000000000000000000000000000000000000000)\n',
+  );
+  const pinLineCheck = await checkPlanSpecPins(pinLineDir, '.ai-factory/plans/stale-pin.md');
+  assert.equal(pinLineCheck.status, 'fail');
+  assert.equal(pinLineCheck.issues[0]?.line, 5, `Expected SpecPinCheckIssue line 5, got ${pinLineCheck.issues[0]?.line}`);
+  const pinLineCliText = await runSpecCliInProcess(pinLineDir, ['pin', '--check', '.ai-factory/plans/stale-pin.md']);
+  assert.equal(pinLineCliText.status, 1);
+  assert.ok(
+    pinLineCliText.stdout.includes('.ai-factory/plans/stale-pin.md:5'),
+    `spec pin --check text output must include file:line, got:\n${pinLineCliText.stdout}`,
+  );
+  const pinLineJsonRes = await runSpecCliInProcess(pinLineDir, ['pin', '--check', '.ai-factory/plans/stale-pin.md', '--json']);
+  assertMatchesSchema(JSON.parse(pinLineJsonRes.stdout), reportSchema.$defs.SpecPinCheckReport, reportSchema.$defs, 'SpecPinCheckReport.line');
+
+  // (o) resolveSpecProjectRoot ignores regular files named .ai-factory in subdirectories
+  const fakeFileSubdir = path.join(pinLineDir, 'nested');
+  fs.mkdirSync(fakeFileSubdir, { recursive: true });
+  fs.writeFileSync(path.join(fakeFileSubdir, '.ai-factory'), 'not a directory');
+  const resolvedFromFakeFile = await resolveSpecProjectRoot(fakeFileSubdir);
+  assert.equal(
+    resolvedFromFakeFile,
+    await fs.promises.realpath(pinLineDir),
+    'resolveSpecProjectRoot must ignore a regular file named .ai-factory and walk up to the real .ai-factory directory',
+  );
+
+  // (p) checkSpecs populates line numbers on open-questions, unindexed-context, AC broken-link, context-missing, malformed-table header,
+  //     and findLineNumber skips HTML comments containing SPEC-* tokens above the real declaration
+  const lineDiagDir = path.join(TEMP_DIR, 'line-diagnostics');
+  fs.mkdirSync(path.join(lineDiagDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(lineDiagDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(lineDiagDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
+  fs.writeFileSync(path.join(lineDiagDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Role | Depends On | Status |
+|---|---|---|---|---|---|
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+<!--
+  Historical note mentioning SPEC-CORE-CAP-001 inside HTML comment
+-->
+| Wrong | Header | Columns |
+|---|---|---|
+| a | b | c |
+`);
+  fs.writeFileSync(path.join(lineDiagDir, '.ai-factory/specs/01-core.md'), `---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+## Rules
+- \`SPEC-CORE-REQ-001\` [MVP]: Login.
+
+## Layer 3 — Extensions
+| Bad | Columns |
+|---|---|
+| x | y |
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+<!-- SPEC-CORE-AC-001 in comment -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-999\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+
+## Open Questions
+- Unresolved question?
+`);
+  fs.writeFileSync(
+    path.join(lineDiagDir, '.ai-factory/plans/no-ctx.md'),
+    '# Missing Spec Context Plan\n\n## Tasks\n- [ ] Implement SPEC-CORE-REQ-001\n',
+  );
+  const lineDiagReport = await checkSpecs(lineDiagDir);
+  const findFinding = (code, fileSuffix) =>
+    lineDiagReport.findings.find(f => f.code === code && (!fileSuffix || f.file?.endsWith(fileSuffix)));
+
+  const malformedOverview = findFinding('spec-malformed-table', '00-overview.md');
+  assert.equal(malformedOverview?.line, 13, `Expected overview malformed-table line 13, got ${malformedOverview?.line}`);
+  const malformedExt = findFinding('spec-malformed-table', '01-core.md');
+  assert.equal(malformedExt?.line, 11, `Expected context malformed-table line 11, got ${malformedExt?.line}`);
+  const openQFinding = findFinding('spec-accepted-open-questions', '01-core.md');
+  assert.equal(openQFinding?.line, 23, `Expected open-questions line 23, got ${openQFinding?.line}`);
+  const unindexedFinding = findFinding('spec-unindexed-context', '01-core.md');
+  assert.equal(unindexedFinding?.line, 7, `Expected unindexed-context line 7, got ${unindexedFinding?.line}`);
+  const acBrokenFinding = findFinding('spec-broken-link', '01-core.md');
+  assert.equal(acBrokenFinding?.line, 21, `Expected AC broken-link at line 21 (skipping HTML comment on line 20), got ${acBrokenFinding?.line}`);
+  const ctxMissingFinding = findFinding('spec-context-missing', 'no-ctx.md');
+  assert.ok(ctxMissingFinding, 'Expected spec-context-missing finding');
+  assert.equal(ctxMissingFinding?.line, undefined, `File-level spec-context-missing must omit line, got ${ctxMissingFinding?.line}`);
+
+  // (q) analyzeSpecImpact matches plan body tokens when plan has no ## Spec Context and validates in-process CLI JSON
+  const impactNoCtx = await analyzeSpecImpact(lineDiagDir, 'SPEC-CORE-REQ-001');
+  assert.equal(impactNoCtx.found, true);
+  assert.ok(impactNoCtx.affectedPlans.includes('.ai-factory/plans/no-ctx.md'));
+  const lineDiagJsonRes = await runSpecCliInProcess(lineDiagDir, ['check', '--json']);
+  assert.equal(lineDiagJsonRes.status, 1);
+  assertMatchesSchema(JSON.parse(lineDiagJsonRes.stdout), reportSchema.$defs.SpecCheckReport, reportSchema.$defs, 'SpecCheckReport.lineDiagnostics');
+
+  // (r) parsePlanSpecContext ignores HTML-commented spec bullets inside ## Spec Context,
+  //     and frontmatter graph findings report file & line
+  const fmLineDir = path.join(TEMP_DIR, 'fm-graph-lines');
+  fs.mkdirSync(path.join(fmLineDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(fmLineDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(fmLineDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Role | Depends On | Status |
+|---|---|---|---|---|---|
+| 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | TBD |
+`);
+  fs.writeFileSync(path.join(fmLineDir, '.ai-factory/specs/01-core.md'), `---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+depends_on:
+  - spec-missing-dep
+  - spec-old
+affects:
+  - spec-missing-affect
+---
+<!-- aif:spec-mode:modular -->
+## Rules
+- \`SPEC-CORE-REQ-001\` [MVP]: Login.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`);
+  fs.writeFileSync(path.join(fmLineDir, '.ai-factory/specs/02-old.md'), `---
+id: spec-old
+type: spec
+status: superseded
+version: 1.0.0
+supersedes: [spec-old]
+---
+<!-- aif:spec-mode:modular -->
+`);
+  fs.writeFileSync(path.join(fmLineDir, '.ai-factory/plans/commented-ref.md'), `# Plan
+
+## Spec Context
+Specs:
+<!--
+- \`.ai-factory/specs/99-ghost.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+-->
+<!-- - \`.ai-factory/specs/98-ghost.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified) -->
+- \`.ai-factory/specs/01-core.md\` (Version: 1.0.0, Status: accepted, SHA256: ${computeSpecHash(fs.readFileSync(path.join(fmLineDir, '.ai-factory/specs/01-core.md'), 'utf8'))})
+`);
+  const fmCheck = await checkSpecs(fmLineDir);
+  assert.ok(
+    !fmCheck.findings.some(f => f.message.includes('99-ghost.md') || f.message.includes('98-ghost.md')),
+    `Commented spec bullets in ## Spec Context must be ignored, got: ${JSON.stringify(fmCheck.findings)}`,
+  );
+  const unkDep = fmCheck.findings.find(f => f.code === 'spec-unknown-dependency');
+  assert.equal(unkDep?.file, '.ai-factory/specs/01-core.md');
+  assert.equal(unkDep?.line, 7);
+  const supDep = fmCheck.findings.find(f => f.code === 'spec-depends-on-superseded');
+  assert.equal(supDep?.file, '.ai-factory/specs/01-core.md');
+  assert.equal(supDep?.line, 8);
+  const unkAffect = fmCheck.findings.find(f => f.code === 'spec-unknown-link');
+  assert.equal(unkAffect?.file, '.ai-factory/specs/01-core.md');
+  assert.equal(unkAffect?.line, 10);
+  const invSup = fmCheck.findings.find(f => f.code === 'spec-invalid-supersedes');
+  assert.equal(invSup?.file, '.ai-factory/specs/02-old.md');
+  assert.equal(invSup?.line, 6);
+
+  // (s) spec-duplicate-artifact-id, spec-duplicate-id, spec-dependency-cycle file/line anchors & YAML comment skipping in findFrontmatterFieldLine
+  const dupCycleDir = path.join(TEMP_DIR, 'dup-cycle-lines');
+  fs.mkdirSync(path.join(dupCycleDir, '.ai-factory/specs'), { recursive: true });
+  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/01-a.md'), `---
+id: spec-a
+type: spec
+status: accepted
+version: 1.0.0
+depends_on: # spec-b
+  - spec-b
+  - spec-missing-after-comment
+---
+<!-- aif:spec-mode:modular -->
+- \`SPEC-A-REQ-001\` [MVP]: Rule A.
+`);
+  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/02-b.md'), `---
+id: spec-b
+type: spec
+status: accepted
+version: 1.0.0
+depends_on: [spec-a]
+---
+<!-- aif:spec-mode:modular -->
+- \`SPEC-A-REQ-001\` [MVP]: Duplicate REQ.
+`);
+  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/03-c.md'), `---
+id: spec-dup
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+`);
+  fs.writeFileSync(path.join(dupCycleDir, '.ai-factory/specs/04-d.md'), `---
+id: spec-dup
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+`);
+  const dupCycleCheck = await checkSpecs(dupCycleDir);
+  const dupArtifact = dupCycleCheck.findings.find(f => f.code === 'spec-duplicate-artifact-id');
+  assert.equal(dupArtifact?.file, '.ai-factory/specs/03-c.md');
+  assert.equal(dupArtifact?.line, 2);
+  const dupSpecId = dupCycleCheck.findings.find(f => f.code === 'spec-duplicate-id');
+  assert.equal(dupSpecId?.file, '.ai-factory/specs/01-a.md');
+  assert.equal(dupSpecId?.line, 11);
+  const depCycle = dupCycleCheck.findings.find(f => f.code === 'spec-dependency-cycle');
+  assert.equal(depCycle?.file, '.ai-factory/specs/01-a.md');
+  assert.equal(depCycle?.line, 7, `YAML inline comment on line 6 must be skipped so cycle points to line 7, got ${depCycle?.line}`);
+  const unkAfterComment = dupCycleCheck.findings.find(f => f.code === 'spec-unknown-dependency');
+  assert.equal(unkAfterComment?.file, '.ai-factory/specs/01-a.md');
+  assert.equal(unkAfterComment?.line, 8);
+
+  // (t) Inline <!-- aif:section:changelog --> and <!-- aif:section:contexts-map --> on localized H2 headings
+  //     strip changelog and normalize contexts-map status in both shared.ts and spec-hash.mjs (ignoring backticked markers)
+  const inlineHashSpecA = `---
+id: spec-inline-hash
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+## Контексты <!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Role | Depends On | Status |
+|---|---|---|---|---|---|
+| 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | draft |
+
+## Заметка \`<!-- aif:section:changelog -->\`
+- v1.0.0: Нормативный текст
+
+## История изменений <!-- aif:section:changelog -->
+- v1.0.0: Первоначальная версия
+`;
+  const inlineHashSpecB = `---
+id: spec-inline-hash
+type: spec
+status: accepted
+version: 1.0.1
+---
+<!-- aif:spec-mode:modular -->
+## Контексты <!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Role | Depends On | Status |
+|---|---|---|---|---|---|
+| 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | accepted |
+
+## Заметка \`<!-- aif:section:changelog -->\`
+- v1.0.0: Нормативный текст
+
+## История изменений <!-- aif:section:changelog -->
+- v1.0.1: Обновлён только changelog
+`;
+  const inlineHashSpecC = inlineHashSpecB.replace('- v1.0.0: Нормативный текст', '- v1.0.0: Изменён нормативный текст');
+  assert.equal(
+    computeSpecHash(inlineHashSpecA),
+    computeSpecHash(inlineHashSpecB),
+    'Inline <!-- aif:section:changelog --> and <!-- aif:section:contexts-map --> must be ignored/normalized during hashing',
+  );
+  assert.equal(
+    computeSpecHash(inlineHashSpecA),
+    computeRefSpecHash(inlineHashSpecA),
+    'shared.ts and spec-hash.mjs must match on inline heading section markers',
+  );
+  assert.equal(
+    computeRefSpecHash(inlineHashSpecA),
+    computeRefSpecHash(inlineHashSpecB),
+    'spec-hash.mjs must match across inline changelog and contexts-map updates',
+  );
+  assert.notEqual(
+    computeSpecHash(inlineHashSpecA),
+    computeSpecHash(inlineHashSpecC),
+    'Backticked <!-- aif:section:changelog --> on H2 heading must NOT strip normative section body',
+  );
+
+  // (u) findLineNumber strips BOM and prefers declaration lines (| `SPEC-...` / - `SPEC-...`) over earlier prose mentions
+  const declLineDir = path.join(TEMP_DIR, 'decl-line-preference');
+  fs.mkdirSync(path.join(declLineDir, '.ai-factory/specs'), { recursive: true });
+  fs.writeFileSync(path.join(declLineDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Role | Depends On | Status |
+|---|---|---|---|---|---|
+| 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | TBD |
+`);
+  fs.writeFileSync(path.join(declLineDir, '.ai-factory/specs/01-core.md'), `\uFEFF---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+## Notes
+See \`SPEC-CORE-AC-001\` in the acceptance criteria table below for verification details.
+
+## Rules
+- \`SPEC-CORE-REQ-001\` [MVP]: Login.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-999\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`);
+  const declLineCheck = await checkSpecs(declLineDir);
+  const acDeclFinding = declLineCheck.findings.find(f => f.code === 'spec-broken-link');
+  assert.equal(
+    acDeclFinding?.line,
+    18,
+    `Broken-link line must point to AC declaration row (line 18), not earlier prose mention (line 9), got ${acDeclFinding?.line}`,
+  );
+  assert.ok(
+    declLineCheck.findings.every(f => !Object.prototype.hasOwnProperty.call(f, 'line') || typeof f.line === 'number'),
+    'checkSpecs findings must not include explicit line: undefined properties',
+  );
+
+  // (u2) findLineNumber must not leak state from a global regex needle between calls
+  const statefulNeedleContent = 'SPEC-CORE-AC-001 on line 1\nSPEC-CORE-AC-001 on line 2';
+  const globalNeedle = /SPEC-CORE-AC-001/g;
+  assert.equal(findLineNumber(statefulNeedleContent, globalNeedle), 1);
+  assert.equal(
+    findLineNumber(statefulNeedleContent, globalNeedle),
+    1,
+    'Global regex lastIndex must not make the second call skip the first match',
+  );
+
+  // (v) traceSpecs summary.byMilestone merges mixed-case milestone names (e.g. m1 and M1) case-insensitively
+  const mixedCaseMsDir = path.join(TEMP_DIR, 'mixed-case-milestone');
+  fs.mkdirSync(path.join(mixedCaseMsDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(mixedCaseMsDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(mixedCaseMsDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Role | Depends On | Status |
+|---|---|---|---|---|---|
+| 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | M1 |
+| \`SPEC-CORE-CAP-002\` | \`CORE\` | Logout | \`[MVP]\` | \`SPEC-CORE-REQ-002, SPEC-CORE-AC-002\` | — | m1 |
+`);
+  fs.writeFileSync(path.join(mixedCaseMsDir, '.ai-factory/specs/01-core.md'), `---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## Rules
+- \`SPEC-CORE-REQ-001\` [MVP]: Login.
+- \`SPEC-CORE-REQ-002\` [MVP]: Logout.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+| \`SPEC-CORE-AC-002\` | \`SPEC-CORE-REQ-002\` | \`Positive\` | **Given** d **When** e **Then** f | \`unit\` |
+`);
+  const mixedMsTrace = await traceSpecs(mixedCaseMsDir, undefined, { milestones: ['m1'] });
+  assert.equal(mixedMsTrace.summary.byMilestone?.length, 1, `Expected 1 case-insensitive milestone bucket, got: ${JSON.stringify(mixedMsTrace.summary.byMilestone)}`);
+  assert.equal(mixedMsTrace.summary.byMilestone?.[0]?.total, 2);
+
+  // (w) spec impact from subdirectory resolves relative path targets (../specs/01-core.md) and preserves bare filename lookup
+  const impactSubdirRel = await runSpecCliInProcess(path.join(mixedCaseMsDir, '.ai-factory/plans'), ['impact', '../specs/01-core.md', '--json']);
+  assert.equal(impactSubdirRel.status, 0);
+  const impactSubdirRelJson = JSON.parse(impactSubdirRel.stdout);
+  assert.equal(impactSubdirRelJson.found, true, 'spec impact ../specs/01-core.md from subdirectory must resolve to .ai-factory/specs/01-core.md');
+  assert.equal(impactSubdirRelJson.matchedArtifacts[0]?.file, '.ai-factory/specs/01-core.md');
+
+  const impactSubdirBase = await runSpecCliInProcess(path.join(mixedCaseMsDir, '.ai-factory/plans'), ['impact', '01-core.md', '--json']);
+  assert.equal(impactSubdirBase.status, 0);
+  const impactSubdirBaseJson = JSON.parse(impactSubdirBase.stdout);
+  assert.equal(impactSubdirBaseJson.found, true, 'spec impact 01-core.md from subdirectory must keep bare-filename lookup');
+  assert.equal(impactSubdirBaseJson.matchedArtifacts[0]?.file, '.ai-factory/specs/01-core.md');
+
+  // 33. Scope-register parsing and duplicate ## Spec Context guards
+  const parseGuardDir = path.join(TEMP_DIR, 'scope-parse-guard');
+  fs.mkdirSync(path.join(parseGuardDir, '.ai-factory/specs'), { recursive: true });
+  fs.writeFileSync(path.join(parseGuardDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Legend | Meaning |
+| - | - |
+| \`CAP\` | Capability |
+
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+| - | - | - | - | - | - | - |
+| \`SPEC-GUARD-CAP-001\` | \`GUARD\` | Feature | \`[MVP]\` | \`SPEC-GUARD-REQ-001, SPEC-GUARD-AC-001\` | — | M1 |
+`);
+  const singleDashCheck = await checkSpecs(parseGuardDir);
+  assert.ok(
+    !singleDashCheck.findings.some(f => f.code === 'spec-malformed-table'),
+    `GFM single-dash table separators must be parsed, got: ${JSON.stringify(singleDashCheck.findings)}`,
+  );
+
+  fs.writeFileSync(path.join(parseGuardDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+No table here yet.
+`);
+  const noTableCheck = await checkSpecs(parseGuardDir);
+  assert.ok(
+    noTableCheck.findings.some(f => f.code === 'spec-malformed-table' && f.level === 'fail'),
+    `Master Scope Register without a table must fail as spec-malformed-table, got: ${JSON.stringify(noTableCheck.findings)}`,
+  );
+  const noTableTrace = await traceSpecs(parseGuardDir);
+  assert.ok(
+    noTableTrace.warnings?.some(w => w.code === 'spec-trace-scope-unparseable'),
+    `trace must warn spec-trace-scope-unparseable when the scope register has no table, got: ${JSON.stringify(noTableTrace.warnings)}`,
+  );
+  assert.equal(noTableTrace.hasGaps, true, 'trace must treat an unparseable scope register as a coverage gap');
+
+  fs.writeFileSync(path.join(parseGuardDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Wrong | Header |
+|---|---|
+| a | b |
+`);
+  const malformedScopeTrace = await traceSpecs(parseGuardDir);
+  assert.ok(
+    malformedScopeTrace.warnings?.some(w => w.code === 'spec-trace-scope-unparseable'),
+    `trace must warn spec-trace-scope-unparseable when the scope register headers are malformed, got: ${JSON.stringify(malformedScopeTrace.warnings)}`,
+  );
+  const malformedScopeMd = await runSpecCliInProcess(parseGuardDir, ['trace', '--format', 'markdown']);
+  assert.ok(malformedScopeMd.stdout.includes('spec-trace-scope-unparseable'),
+    `markdown trace must embed warnings, got: ${malformedScopeMd.stdout}`);
+  const malformedScopeMermaid = await runSpecCliInProcess(parseGuardDir, ['trace', '--format', 'mermaid']);
+  assert.ok(malformedScopeMermaid.stdout.includes('%% WARN [spec-trace-scope-unparseable]'),
+    `mermaid trace must embed warnings as comments, got: ${malformedScopeMermaid.stdout}`);
+
+  fs.writeFileSync(path.join(parseGuardDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  const markedNonSpecRel = '.ai-factory/specs/01-marked-non-spec.md';
+  fs.writeFileSync(path.join(parseGuardDir, markedNonSpecRel), `---
+id: legacy-plan
+type: plan
+status: active
+---
+<!-- aif:spec-mode:modular -->
+# Legacy plan carrying a stray spec marker
+`);
+  const markedNonSpecCheck = await checkSpecs(parseGuardDir);
+  assert.ok(
+    markedNonSpecCheck.findings.some(
+      f => f.file === markedNonSpecRel && f.code === 'spec-invalid-frontmatter' && f.level === 'fail',
+    ),
+    `Marker-bearing file with non-spec frontmatter must fail as spec-invalid-frontmatter, got: ${JSON.stringify(markedNonSpecCheck.findings)}`,
+  );
+
+  const dupCtxDir = path.join(TEMP_DIR, 'duplicate-spec-context');
+  fs.mkdirSync(path.join(dupCtxDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(dupCtxDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(dupCtxDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  const dupCtxPlanRel = '.ai-factory/plans/dup-context.md';
+  fs.writeFileSync(path.join(dupCtxDir, dupCtxPlanRel), `# Plan
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+
+## Tasks
+- [ ] Task 1
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/00-overview.md\` (Version: 0.0.1, Status: draft, SHA256: deadbeef)
+`);
+  const dupCtxCheck = await checkSpecs(dupCtxDir);
+  assert.ok(
+    dupCtxCheck.findings.some(f => f.code === 'spec-context-invalid' && f.message.includes('2 ## Spec Context')),
+    `Duplicate ## Spec Context must emit spec-context-invalid, got: ${JSON.stringify(dupCtxCheck.findings)}`,
+  );
+  const dupCtxLines = fs.readFileSync(path.join(dupCtxDir, dupCtxPlanRel), 'utf8')
+    .split('\n')
+    .map((line, idx) => (/^##\s+Spec Context(?:\s|$)/i.test(line) ? idx + 1 : 0))
+    .filter(Boolean);
+  const dupCtxFinding = dupCtxCheck.findings.find(f => f.message.includes('2 ## Spec Context'));
+  assert.equal(dupCtxFinding?.line, dupCtxLines[1],
+    `Duplicate ## Spec Context finding must point at the duplicate heading, got: ${JSON.stringify(dupCtxFinding)}`);
+  const dupCtxPinCheck = await checkPlanSpecPins(dupCtxDir, dupCtxPlanRel);
+  const dupCtxPinIssue = dupCtxPinCheck.issues.find(issue => issue.message.includes('2 ## Spec Context'));
+  assert.equal(dupCtxPinIssue?.line, dupCtxLines[1],
+    `Duplicate ## Spec Context pin issue must point at the duplicate heading, got: ${JSON.stringify(dupCtxPinCheck.issues)}`);
+  await assert.rejects(
+    pinPlanSpecContext(dupCtxDir, dupCtxPlanRel),
+    /contains 2 ## Spec Context sections \(lines \d+, \d+\)/,
+    'pinPlanSpecContext must reject duplicate ## Spec Context sections with their line numbers',
+  );
+
+  const notePlanRel = '.ai-factory/plans/note-context.md';
+  fs.writeFileSync(path.join(dupCtxDir, notePlanRel), `# Plan
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+<!-- keep this reviewer note -->
+
+## Tasks
+- [ ] Task 1
+`);
+  const notePlanPin = await pinPlanSpecContext(dupCtxDir, notePlanRel);
+  assert.ok(
+    notePlanPin.warnings?.some(w => w.code === 'spec-context-rewritten'),
+    `Rewriting non-canonical ## Spec Context content must warn, got: ${JSON.stringify(notePlanPin.warnings)}`,
+  );
+
+  const unparsableCtxPlanRel = '.ai-factory/plans/unparsable-context.md';
+  fs.writeFileSync(path.join(dupCtxDir, unparsableCtxPlanRel), `# Plan
+
+## Spec Context
+Specs:
+- see .ai-factory/specs/00-overview.md for details
+
+## Tasks
+- [ ] Task 1
+`);
+  const unparsableCtxPinCheck = await checkPlanSpecPins(dupCtxDir, unparsableCtxPlanRel, { strict: true });
+  assert.ok(
+    unparsableCtxPinCheck.issues.some(issue => issue.state === 'invalid'),
+    `A present but unparseable ## Spec Context must report state invalid, got: ${JSON.stringify(unparsableCtxPinCheck.issues)}`,
+  );
+
+  const plainBulletPlanRel = '.ai-factory/plans/plain-bullet-context.md';
+  fs.writeFileSync(path.join(dupCtxDir, plainBulletPlanRel), `# Plan
+
+## Spec Context
+Specs:
+- .ai-factory/specs/00-overview.md
+
+## Tasks
+- [ ] Task 1
+`);
+  const plainBulletPinCheck = await checkPlanSpecPins(dupCtxDir, plainBulletPlanRel, { strict: true });
+  assert.ok(
+    plainBulletPinCheck.issues.some(issue => issue.state === 'unpinned') &&
+      !plainBulletPinCheck.issues.some(issue => issue.state === 'invalid'),
+    `A plain non-backticked bullet must be parsed as a spec reference, got: ${JSON.stringify(plainBulletPinCheck.issues)}`,
+  );
+
+  await assert.rejects(
+    analyzeSpecImpact(parseGuardDir, '../outside-spec.md'),
+    /is outside project directory/,
+    'spec impact must reject targets outside the project',
+  );
+
+  const unknownFailOn = await runSpecCliInProcess(parseGuardDir, ['check', '--fail-on', 'not-a-code', '--json']);
+  assert.ok(
+    unknownFailOn.stderr.includes('unknown --fail-on finding code'),
+    `Unknown --fail-on codes must warn on stderr, got: ${unknownFailOn.stderr}`,
+  );
+
+  // An existing but empty Bounded Contexts Map must not fall back to the whole overview.
+  const ctxMapDir = path.join(TEMP_DIR, 'empty-contexts-map');
+  fs.mkdirSync(path.join(ctxMapDir, '.ai-factory/specs'), { recursive: true });
+  fs.writeFileSync(path.join(ctxMapDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 2. Domain Glossary
+| Term | Definition | Owning Context |
+|---|---|---|
+| Auth | Login | 01-auth.md |
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  fs.writeFileSync(path.join(ctxMapDir, '.ai-factory/specs/01-auth.md'), `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Auth
+`);
+  const ctxMapCheck = await checkSpecs(ctxMapDir);
+  assert.ok(
+    ctxMapCheck.findings.some(f => f.code === 'spec-unindexed-context' && f.file === '.ai-factory/specs/01-auth.md'),
+    `An empty Contexts Map must not fall back to the whole overview, got: ${JSON.stringify(ctxMapCheck.findings)}`,
+  );
+
+  const affectsDir = path.join(TEMP_DIR, 'affects-superseded');
+  fs.mkdirSync(path.join(affectsDir, '.ai-factory/specs'), { recursive: true });
+  fs.writeFileSync(path.join(affectsDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+affects: [spec-legacy]
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  fs.writeFileSync(path.join(affectsDir, '.ai-factory/specs/01-legacy.md'), `---
+id: spec-legacy
+type: spec
+status: superseded
+version: 1.0.0
+supersedes: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+# Legacy
+`);
+  const affectsCheck = await checkSpecs(affectsDir);
+  assert.ok(
+    affectsCheck.findings.some(f => f.code === 'spec-affects-superseded' && f.id === 'spec-overview'),
+    `affects pointing at a superseded spec must warn, got: ${JSON.stringify(affectsCheck.findings)}`,
+  );
+
+  const supersededImpact = await analyzeSpecImpact(affectsDir, 'spec-legacy');
+  assert.equal(supersededImpact.found, true,
+    'impact on a superseded artifact must be reported instead of "not found"');
+  assert.ok(
+    supersededImpact.matchedArtifacts.some(a => a.file === '.ai-factory/specs/01-legacy.md' && a.status === 'superseded'),
+    `superseded match must carry its status, got: ${JSON.stringify(supersededImpact.matchedArtifacts)}`,
+  );
+  assert.equal(supersededImpact.affectedPlans.length, 0,
+    'superseded artifacts must not propagate into active plans');
+
+  const draftPolicyDir = path.join(TEMP_DIR, 'draft-required-policy');
+  fs.mkdirSync(path.join(draftPolicyDir, '.ai-factory/specs'), { recursive: true });
+  fs.mkdirSync(path.join(draftPolicyDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(draftPolicyDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
+  fs.writeFileSync(path.join(draftPolicyDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  fs.writeFileSync(path.join(draftPolicyDir, '.ai-factory/specs/01-draft.md'), `---
+id: spec-draft
+type: spec
+status: draft
+version: 0.1.0
+---
+<!-- aif:spec-mode:modular -->
+# Draft
+`);
+  const draftPolicyPlanRel = '.ai-factory/plans/draft-plan.md';
+  fs.writeFileSync(path.join(draftPolicyDir, draftPolicyPlanRel), '# Plan\n\n## Tasks\n- [ ] Task\n');
+  await assert.rejects(
+    pinPlanSpecContext(draftPolicyDir, draftPolicyPlanRel, { specs: ['.ai-factory/specs/01-draft.md'] }),
+    /Refusing to pin draft spec\(s\) under workflow\.spec_policy: required/,
+    'pin must reject draft specs under workflow.spec_policy: required',
+  );
+
+  // 34. Metadata cross-checks: orphan requirements, AC metadata, Contexts Map entries/status,
+  //     plan guardrails, pinned-token existence, nested spec directories, duplicate CAP rows.
+  const metadataGuardDir = path.join(TEMP_DIR, 'metadata-guard');
+  fs.mkdirSync(path.join(metadataGuardDir, '.ai-factory/specs/nested'), { recursive: true });
+  fs.mkdirSync(path.join(metadataGuardDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(metadataGuardDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`draft\` |
+| 02 | \`GHOST\` | [02-ghost.md](02-ghost.md) | Ghost | Standard | \`accepted\` |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+| \`SPEC-AUTH-CAP-002\` | \`AUTH\` | Magic link | \`[Backlog]\` | \`SPEC-AUTH-REQ-002\` | — | Backlog |
+| \`SPEC-AUTH-CAP-003\` | \`GHOSTY\` | Typo context | \`[Backlog]\` | — | — | Backlog |
+| \`SPEC-AUTH-CAP-004\` | \`AUTH\` | No milestone | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — |  |
+`);
+  fs.writeFileSync(path.join(metadataGuardDir, '.ai-factory/specs/01-auth.md'), `---
+id: spec-auth
+type: spec
+status: accepted
+version: "1.0"
+updated: 2026/12/08
+owners: [product]
+affects: [spec-auth, spec-overview, spec-overview]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+# Auth
+
+## 4. Layer 3 - Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Dup token |
+| \`SPEC-AUTH-CAP-001\` | Login again | \`[MVP]\` | \`SPEC-AUTH-REQ-001\` | — | Dup row |
+
+## 6. Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: WHEN login runs, THE SYSTEM SHALL verify.
+- \`SPEC-AUTH-REQ-002\` [Backlog]: Deferred.
+- \`SPEC-AUTH-REQ-003\` [MVP]: Covered only by an orphan AC.
+- \`SPEC-AUTH-REQ-004\` [MVP]: No AC covers this.
+- \`SPEC-AUTH-EXT-009\` [Backlog + extension point]: Reserved seam without an owning capability.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+| \`SPEC-AUTH-AC-002\` | \`SPEC-AUTH-REQ-001\` | \`Extention-Contract\` | **Given** d **When** e **Then** f | \`unit\` |
+| \`SPEC-AUTH-AC-009\` | \`SPEC-AUTH-REQ-003\` | \`Positive\` | **Given** g **When** h **Then** i | \`unit\` |
+`);
+  fs.writeFileSync(
+    path.join(metadataGuardDir, '.ai-factory/ROADMAP.md'),
+    '- [ ] **M1** — Login (Specs: `SPEC-GHOST-REQ-001`)\n',
+  );
+  fs.writeFileSync(path.join(metadataGuardDir, '.ai-factory/specs/nested/10-nested.md'), `---
+id: spec-nested
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Nested
+`);
+  fs.writeFileSync(path.join(metadataGuardDir, '.ai-factory/plans/guard-plan.md'), `# Guard Plan
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+In-Scope Requirements: SPEC-AUTH-CAP-001, SPEC-NOPE-REQ-999
+Extension Points Reserved: —
+Deferred (Backlog): SPEC-AUTH-CAP-001
+Excluded (Out of Scope): SPEC-AUTH-CAP-002
+
+## Tasks
+- [ ] Implement SPEC-AUTH-REQ-001
+`);
+  const metadataGuardCheck = await checkSpecs(metadataGuardDir);
+  const metadataGuardFindings = metadataGuardCheck.findings;
+  const hasFinding = (code, predicate = () => true) =>
+    metadataGuardFindings.some(f => f.code === code && predicate(f));
+  assert.ok(hasFinding('spec-orphan-requirement', f => f.id === 'SPEC-AUTH-REQ-004'),
+    `Requirement without AC must warn, got: ${JSON.stringify(metadataGuardFindings)}`);
+  assert.ok(!hasFinding('spec-orphan-requirement', f => f.id === 'SPEC-AUTH-REQ-002'),
+    'Deferred [Backlog] requirement must not be flagged as orphan');
+  assert.ok(hasFinding('spec-invalid-ac-metadata', f => f.id === 'SPEC-AUTH-AC-002'),
+    'Unknown AC Category must warn');
+  assert.ok(hasFinding('spec-broken-link', f => f.message.includes('02-ghost.md')),
+    'Contexts Map entry pointing at a missing file must fail');
+  assert.ok(hasFinding('spec-context-status-mismatch', f => f.file === '.ai-factory/specs/01-auth.md'),
+    'Contexts Map status disagreeing with frontmatter must warn');
+  assert.ok(hasFinding('spec-context-invalid', f => f.message.includes('SPEC-NOPE-REQ-999')),
+    'Undeclared In-Scope token must warn');
+  assert.ok(hasFinding('spec-context-invalid', f => f.message.includes('"SPEC-AUTH-CAP-001" (active)')),
+    'Deferring an active capability must warn');
+  assert.ok(hasFinding('spec-context-invalid', f => f.message.includes('"SPEC-AUTH-CAP-002" (backlog)')),
+    'Excluding a backlog capability must warn');
+  assert.ok(hasFinding('spec-unmarked-file', f => f.file?.includes('nested/10-nested.md')),
+    'Markdown in a specs subdirectory must warn instead of being silently ignored');
+  assert.ok(hasFinding('spec-duplicate-id', f => f.message.includes('Duplicate capability row')),
+    'Duplicate CAP row within one context must fail');
+  assert.ok(hasFinding('spec-orphan-extension', f => f.id === 'SPEC-AUTH-EXT-009'),
+    'An EXT contract not referenced by any capability must warn');
+  assert.ok(hasFinding('spec-missing-owner', f => f.id === 'spec-overview'),
+    'Missing frontmatter owners must warn');
+  assert.ok(hasFinding('spec-invalid-metadata', f => f.id === 'spec-auth' && f.message.includes('version')),
+    'Non-semver frontmatter version must warn');
+  assert.ok(hasFinding('spec-invalid-metadata', f => f.id === 'spec-auth' && f.message.includes('updated')),
+    'Non-date frontmatter updated must warn');
+  assert.ok(hasFinding('spec-invalid-affects', f => f.message.includes('references itself')),
+    'Self-referencing affects must fail');
+  assert.ok(hasFinding('spec-invalid-affects', f => f.message.includes('more than once')),
+    'Duplicate affects entries must warn');
+  assert.ok(hasFinding('spec-unknown-link', f => f.message.includes('ROADMAP.md') && f.message.includes('SPEC-GHOST-REQ-001')),
+    'ROADMAP.md references to undeclared SPEC IDs must warn');
+  assert.ok(hasFinding('spec-unknown-link', f => f.message.includes('unknown context "GHOSTY"')),
+    'Master Scope Register Context must be validated against the Contexts Map');
+  assert.ok(hasFinding('spec-roadmap-mismatch', f => f.id === 'SPEC-AUTH-CAP-004' && f.message.includes('no Target Milestone')),
+    '[MVP] row without Target Milestone must warn');
+
+  const findingKeys = metadataGuardFindings.map(f => ({
+    file: f.file ?? '',
+    line: f.line ?? 0,
+    code: f.code,
+    message: f.message,
+  }));
+  const compareFindingKeys = (a, b) =>
+    (a.file < b.file ? -1 : a.file > b.file ? 1 : 0) ||
+    a.line - b.line ||
+    (a.code < b.code ? -1 : a.code > b.code ? 1 : 0) ||
+    (a.message < b.message ? -1 : a.message > b.message ? 1 : 0);
+  assert.deepEqual(findingKeys, [...findingKeys].sort(compareFindingKeys),
+    'spec check findings must be deterministically sorted by file, line, code, and message');
+
+  const acDedupeRows = parseAcceptanceCriteriaRows(extractSectionsOutsideFences(`## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-X-AC-001\` | \`SPEC-X-REQ-001, SPEC-X-REQ-001\` | \`Positive\` | g | \`unit\` |
+`));
+  assert.deepEqual(acDedupeRows[0]?.linkedReqIds, ['SPEC-X-REQ-001'],
+    `AC Linked Req(s) must be deduplicated, got: ${JSON.stringify(acDedupeRows[0]?.linkedReqIds)}`);
+
+  await assert.rejects(
+    pinPlanSpecContext(metadataGuardDir, '.ai-factory/specs/01-auth.md'),
+    /Refusing to pin into the specification directory/,
+    'spec pin must refuse to write ## Spec Context into a specification',
+  );
+  await assert.rejects(
+    checkPlanSpecPins(metadataGuardDir, '.ai-factory/specs/01-auth.md'),
+    /Refusing to pin into the specification directory/,
+    'spec pin --check must refuse to treat a specification as a plan',
+  );
+
+  const badPathDir = path.join(TEMP_DIR, 'bad-config-path');
+  fs.mkdirSync(path.join(badPathDir, '.ai-factory'), { recursive: true });
+  fs.writeFileSync(path.join(badPathDir, '.ai-factory/config.yaml'), 'paths:\n  specs: .ai-factory/config.yaml\n');
+  await assert.rejects(
+    checkSpecs(badPathDir),
+    /Configured paths\.specs path ".+" must be a directory/,
+    'paths.specs pointing at a file must produce a clear configuration error',
+  );
+
+  const metadataGuardTrace = await traceSpecs(metadataGuardDir);
+  const dedupedCap = metadataGuardTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001');
+  assert.deepEqual(dedupedCap?.linkedReqs, ['SPEC-AUTH-REQ-001'],
+    `Linked Reqs must be deduplicated, got: ${JSON.stringify(dedupedCap?.linkedReqs)}`);
+
+  const hashDedupe = await runSpecCliInProcess(metadataGuardDir, [
+    'hash', '.ai-factory/specs/00-overview.md', '.ai-factory/specs/00-overview.md', '--json',
+  ]);
+  assert.equal(JSON.parse(hashDedupe.stdout).files.length, 1,
+    `spec hash must deduplicate repeated explicit files, got: ${hashDedupe.stdout}`);
+
+  const metadataGuardMd = await runSpecCliInProcess(metadataGuardDir, ['trace', '--format', 'markdown']);
+  assert.ok(
+    metadataGuardMd.stdout.includes('**Summary:**') &&
+      metadataGuardMd.stdout.includes('**Orphan ACs (global):**') &&
+      metadataGuardMd.stdout.includes('SPEC-AUTH-AC-009'),
+    `markdown trace must include the summary and global orphan ACs, got: ${metadataGuardMd.stdout}`,
+  );
+  const metadataGuardMilestone = await runSpecCliInProcess(metadataGuardDir, ['trace', '--milestone', 'M1']);
+  assert.ok(metadataGuardMilestone.stdout.includes('Orphan ACs (global):'),
+    `orphan ACs must stay explicitly global under --milestone, got: ${metadataGuardMilestone.stdout}`);
+  assert.ok(metadataGuardMilestone.stdout.includes('By milestone:'),
+    `text trace must show per-milestone aggregates, got: ${metadataGuardMilestone.stdout}`);
+
+  const implementSkill = read('skills/aif-implement/SKILL.md');
+  assert.ok(
+    implementSkill.includes('Bash(ai-factory spec *)') && implementSkill.includes('Bash(node *spec-hash.mjs*)'),
+    'aif-implement must authorize spec hashing (ai-factory spec / spec-hash.mjs)',
+  );
+
+  if (process.platform === 'win32') {
+    const specHashCliLower = path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs').toLowerCase();
+    const specHashCaseOut = JSON.parse(execFileSync(process.execPath, [
+      specHashCliLower, '--json', '.ai-factory/specs/00-overview.md',
+    ], { cwd: metadataGuardDir, encoding: 'utf8' }));
+    assert.equal(specHashCaseOut.status, 'ok',
+      'spec-hash.mjs must run when invoked through a differently-cased Windows path');
+  }
+
+  const statusPlainDir = path.join(TEMP_DIR, 'status-no-version');
+  fs.mkdirSync(path.join(statusPlainDir, '.ai-factory/specs'), { recursive: true });
+  fs.writeFileSync(path.join(statusPlainDir, '.ai-factory/specs/00-overview.md'), `---
+id: spec-overview
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  const statusNoVersion = await runSpecCliInProcess(statusPlainDir, ['status']);
+  assert.ok(statusNoVersion.stdout.includes('Overview: accepted') && !statusNoVersion.stdout.includes('vn/a'),
+    `spec status must not print "vn/a" without a version, got: ${statusNoVersion.stdout}`);
+
+  fs.mkdirSync(path.join(statusPlainDir, '.ai-factory/plans'), { recursive: true });
+  fs.writeFileSync(path.join(statusPlainDir, '.ai-factory/plans/pin-plan.md'), `# Pin Plan
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+`);
+  const statusPinCheck = await checkSpecs(statusPlainDir);
+  assert.ok(statusPinCheck.findings.some(f => f.code === 'spec-pin-missing-version'),
+    `spec check must surface pinned specs without a version, got: ${JSON.stringify(statusPinCheck.findings)}`);
 
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 } finally {

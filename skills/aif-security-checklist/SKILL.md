@@ -58,7 +58,7 @@ If config.yaml doesn't exist, use defaults:
 - SECURITY.md: `.ai-factory/SECURITY.md`
 - `paths.specs`: `.ai-factory/specs/`
 
-If active specs exist in `paths.specs` (`00-overview.md` with `<!-- aif:spec-mode:modular -->` and `type: spec`), read `00-overview.md` read-only (`Early Security Gate Trigger`, `SPEC-NFR-AUTH-*`, `SPEC-NFR-SEC-*`, `SPEC-NFR-RATE-*`) and prioritize contexts/endpoints marked for security gating.
+If active specs exist in `paths.specs` (`00-overview.md` with `<!-- aif:spec-mode:modular -->` and `type: spec`), read `00-overview.md` read-only (`Early Security Gate Trigger`, `SPEC-NFR-AUTH-*`, `SPEC-NFR-SEC-*`, `SPEC-NFR-RATE-*`) and prioritize contexts/endpoints marked for security gating. Ignore `status: superseded` specs and flag `status: draft` specs as provisional (`WARN [spec-draft]`; blocking under `workflow.spec_policy: required`).
 - `ui_language`: `en`
 - `artifact_language`: `en`
 - `technical_terms_policy`: `keep`

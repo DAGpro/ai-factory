@@ -24,7 +24,8 @@ When `spec_files_found = false`:
 Inspect `status` independently on `00-overview.md` and every selected `<NN>-<context>.md` (plus transitive `depends_on` contexts). Completeness (`Open Questions: None`) is distinct from approval — only specs explicitly confirmed by the user/owner carry `status: accepted`:
 - `accepted`: authoritative contract for planning.
 - `draft`: working draft, NOT yet an accepted contract:
-  - Under `workflow.spec_policy: required` (or in `HANDOFF_MODE=1` when `draft` leaves unresolved rules): emit `ERROR [spec-gap]` (`spec-draft`; `handoff_outcome: blocked_external` / `blocker: spec-gap` in `HANDOFF_MODE=1`) and STOP, directing the user to review and accept the spec via `/aif-roadmap ultra`.
+  - Under `workflow.spec_policy: required`: emit `ERROR [spec-gap]` (`spec-draft`; `handoff_outcome: blocked_external` / `blocker: spec-gap` in `HANDOFF_MODE=1`) and STOP regardless of whether `Open Questions` is empty, directing the user to review and accept the spec via `/aif-roadmap ultra`.
+  - In `HANDOFF_MODE=1` (any `workflow.spec_policy`): never treat a `draft` spec as an accepted contract without explicit caller/owner confirmation passed in the handoff context; otherwise emit `ERROR [spec-gap]` (`handoff_outcome: blocked_external` / `blocker: spec-gap`) and STOP even when `Open Questions` is empty.
   - Under `optional` / `recommended` in interactive mode: emit `WARN [spec-draft]` listing the draft file(s) and open questions, and ask the user for explicit confirmation before planning against draft rules (or suggest accepting them first via `/aif-roadmap ultra`).
 - `superseded`: historical only; ignore as an active requirement source and warn if explicitly referenced without its superseding replacement.
 
@@ -47,7 +48,7 @@ Inspect `status` independently on `00-overview.md` and every selected `<NN>-<con
 3. **Early security gate trigger:** When the spec/feature introduces user input, UI forms, file uploads, or auth/sessions on an early milestone, add an explicit reminder to run `/aif-security-checklist` after implementation.
 
 ### Canonical Spec Gate Blocker Enum (Autonomous / Subagents)
-When `HANDOFF_MODE=1` or a delegated subagent cannot proceed without a human/spec decision, stop without guessing and return `status: blocked_external` (or `blocked`) with one exact `blocker` value from the closed enum:
+When `HANDOFF_MODE=1` or a delegated subagent cannot proceed without a human/spec decision, stop without guessing and return `handoff_outcome: blocked_external` (or `blocked`) with one exact `blocker` value from the closed enum. The Handoff payload field is `handoff_outcome`; a human-readable `Status:` line may mirror it, and subagent results keep their own `status` field:
 - `spec-missing`: `workflow.spec_policy: required` and active specs in `paths.specs` are absent.
 - `spec-gap`: unresolved product/data/NFR rule, blocked `status: draft` spec under `workflow.spec_policy: required`, or `[Backlog]` / `[Out of Scope]` conflict.
 - `requirement-conflict`: direct contradiction between authoritative sources.
@@ -55,7 +56,7 @@ When `HANDOFF_MODE=1` or a delegated subagent cannot proceed without a human/spe
 ## 6. Normalized `SHA256` & Writing `## Spec Context`
 
 1. Compute the normalized `SHA256` digest of each pinned spec file (`00-overview.md`, relevant `<NN>-*.md`, and transitive `depends_on` contexts):
-   - Prefer `ai-factory spec pin <plan-path>` (to generate/refresh `## Spec Context` directly) or `ai-factory spec hash <file...>` when the CLI is available.
+   - Prefer `ai-factory spec pin <plan-path>` (to generate/refresh `## Spec Context` directly; add `--prune` only when intentionally dropping references to removed, superseded, or explicitly unselected specs) or `ai-factory spec hash <file...>` when the CLI is available.
    - Otherwise run the bundled zero-dependency helper `node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" <file...>` (or `references/spec-hash.mjs` in flat workflow installations).
    - Never normalize spec files "in memory" or guess digests. If neither `ai-factory spec hash` nor `node` is available in the runtime, record `SHA256: unverified` and note in the plan output that deterministic spec hashing could not run (`WARN [spec-unpinned]`).
 2. Write `## Spec Context` using `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` with exact compatibility keys:
