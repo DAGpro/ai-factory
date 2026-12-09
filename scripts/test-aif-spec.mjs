@@ -9,12 +9,12 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
 import { assertMatchesSchema, createSpecCliRunner } from './spec-test-helpers.mjs';
-import { runPart1 } from './spec-tests/part-01.mjs';
-import { runPart2 } from './spec-tests/part-02.mjs';
-import { runPart3 } from './spec-tests/part-03.mjs';
-import { runPart4 } from './spec-tests/part-04.mjs';
-import { runPart5 } from './spec-tests/part-05.mjs';
-import { runPart6 } from './spec-tests/part-06.mjs';
+import { runPart1 } from './spec-tests/01-structure-and-contracts.mjs';
+import { runPart2 } from './spec-tests/02-pin-and-trace.mjs';
+import { runPart3 } from './spec-tests/03-review-regressions.mjs';
+import { runPart4 } from './spec-tests/04-audit-fixes-and-impact.mjs';
+import { runPart5 } from './spec-tests/05-comprehensive-audit-fixes.mjs';
+import { runPart6 } from './spec-tests/06-scope-and-metadata-checks.mjs';
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_SPEC_PATH = path.join(ROOT_DIR, 'dist', 'core', 'spec.js');
 if (!fs.existsSync(DIST_SPEC_PATH)) {
