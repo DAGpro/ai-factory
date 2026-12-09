@@ -66,6 +66,43 @@ function read(relPath) {
 }
 
 try {
+  // 0. Public API snapshot: refactors must not silently drop exported symbols.
+  const expectedSpecBarrelExports = [
+    'SPEC_FINDING_CODES', 'SPEC_PIN_WARNING_CODES', 'SPEC_TRACE_WARNING_CODES', 'analyzeSpecImpact',
+    'checkPlanSpecPins', 'checkSpecs', 'compareCodePoints', 'computeSpecHash', 'detectDependencyCycles',
+    'getSpecStatus', 'hashSpecFiles', 'isActiveSpecContent', 'isInsideProject', 'normalizeSpecForHash',
+    'parsePlanSpecContext', 'parseSpecFrontmatter', 'pinPlanSpecContext', 'resolveSpecInputPath',
+    'resolveSpecPaths', 'resolveSpecProjectRoot', 'traceSpecs',
+  ].sort();
+  const expectedSpecSharedExports = [
+    'CAP_ID_RE', 'NFR_SPEC_ID_RE', 'REQ_LIKE_SPEC_ID_RE', 'SHA256_HEX_RE', 'SPEC_ID_EXACT_RE',
+    'SPEC_MODULAR_MARKER', 'TASK_HEADING_RE', 'TRACE_REQ_LIKE_SPEC_ID_RE', 'VALID_SPEC_STATUSES',
+    'assertBoundedPath', 'collectActivePlanFiles', 'collectScopeTokenBuckets', 'compareCodePoints',
+    'computeSpecHash', 'countMarkerOccurrences', 'countOpenQuestions', 'countScopeTagsFromRows',
+    'detectDependencyCycles', 'discoverSpecFiles', 'evaluatePlanSpecPinRef', 'extractDeclaredSpecIds',
+    'extractNormativeSpecBody', 'extractSectionsOutsideFences', 'extractSpecTokens', 'findLineNumber',
+    'findMalformedAcceptanceCriteriaRows', 'findPlanGuardrailMismatches', 'findPlanLeakLineInContent',
+    'findPlanLeakLocation', 'findPlanScopeLeaks', 'findSection', 'findSpecContextSectionLines',
+    'formatScopeLeakMessage', 'hashSpecFiles', 'isActiveSpecContent', 'isChangelogHeading',
+    'isContextsMapHeading', 'isInsideProject', 'logDebug', 'normalizeRelPath', 'normalizeSpecForHash',
+    'parseAcceptanceCriteriaRows', 'parseContextFileToIdMap', 'parseMarkdownTables',
+    'parsePlanSpecContext', 'parseScopeTableRows', 'parseSpecFrontmatter', 'readPlanAndPhaseTokens',
+    'readTextFilesMap', 'resolveColumnIndex', 'resolveExternalSpecFile', 'resolveScopeRowLinks',
+    'resolveSpecInputPath', 'resolveSpecPaths', 'resolveSpecProjectRoot', 'splitFencedSegments',
+    'stripBomAndNormalizeLf', 'stripFencedCodeBlocks', 'stripYamlInlineComment',
+    'tryResolveExternalSpec',
+  ].sort();
+  assert.deepEqual(
+    Object.keys(await import('../dist/core/spec.js')).sort(),
+    expectedSpecBarrelExports,
+    'src/core/spec.ts public exports changed',
+  );
+  assert.deepEqual(
+    Object.keys(await import('../dist/core/spec/shared.js')).sort(),
+    expectedSpecSharedExports,
+    'src/core/spec/shared.ts public exports changed',
+  );
+
   // 1. Package files, entrypoint structure, and reference uniqueness
   assert.ok(!fs.existsSync(path.join(ROOT_DIR, 'skills/aif-spec')),
     'standalone skills/aif-spec must be removed in favor of /aif-roadmap ultra');
