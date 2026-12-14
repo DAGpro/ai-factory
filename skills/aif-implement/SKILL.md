@@ -2,7 +2,7 @@
 name: aif-implement
 description: Execute implementation tasks from the current plan. Works through tasks sequentially, marks completion, and preserves progress for continuation across sessions. Use when user says "implement", "start coding", "execute plan", or "continue implementation".
 argument-hint: '[--list] [--without-plan <description>] [@plan-file-or-directory] [task-id or "status"]'
-allowed-tools: Read Write Edit Glob Grep Bash(ai-factory spec pin --check *) Bash(ai-factory spec hash *) Bash(node *spec-hash.mjs*) TaskList TaskGet TaskUpdate AskUserQuestion Questions mcp__handoff__handoff_sync_status mcp__handoff__handoff_push_plan mcp__handoff__handoff_get_task mcp__handoff__handoff_list_tasks mcp__handoff__handoff_update_task
+allowed-tools: Read Write Edit Glob Grep Bash(ai-factory spec pin --check *) Bash(ai-factory spec hash *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) Bash(node references/spec-hash.mjs *) TaskList TaskGet TaskUpdate AskUserQuestion Questions mcp__handoff__handoff_sync_status mcp__handoff__handoff_push_plan mcp__handoff__handoff_get_task mcp__handoff__handoff_list_tasks mcp__handoff__handoff_update_task
 disable-model-invocation: false
 ---
 
@@ -91,7 +91,7 @@ Handoff sync is handled inline — see **Step 0.2** (after reading the plan file
    - `language.ui`, `language.artifacts`
    - `git.enabled`, `git.base_branch`, `git.create_branches`
    - `workflow.spec_policy` (default: `optional`) - controls Spec Gate enforcement
-     (`optional` | `recommended` | `required`); unknown/invalid values fall back to `optional`.
+     (`optional` | `recommended` | `required`); unknown/invalid values fail closed with a configuration error.
    - `workflow.plan_id_format` (default: `slug`) - used by branch-based plan discovery.
      Active values: `slug` and `sequential`. Discovery treats a root `*.md` as
      a full plan unless it is the resolved `paths.plan` or `paths.fix_plan`.

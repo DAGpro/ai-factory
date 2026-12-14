@@ -206,9 +206,10 @@ async function collectMarkdownFiles(projectDir: string, targets: string[], isExp
     }
   }
 
+  const resolvedProjectDir = path.resolve(projectDir);
   for (const target of targets) {
     const absTarget = path.resolve(projectDir, target);
-    if (!isInsideProject(canonicalProjectDir, absTarget)) {
+    if (!isInsideProject(canonicalProjectDir, absTarget) && !isInsideProject(resolvedProjectDir, absTarget)) {
       findings.push({
         level: targetFindingLevel(isExplicit),
         file: target,

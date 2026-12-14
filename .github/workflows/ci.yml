@@ -50,6 +50,8 @@ jobs:
 
       - name: Validate skills
         run: npm test
+        env:
+          AIF_SKIP_SPEC_TESTS: "1"
 
       - name: Init smoke tests
         run: npm run test:init

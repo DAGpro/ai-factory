@@ -52,6 +52,7 @@ import {
   REQ_LIKE_SPEC_ID_RE,
   resolveColumnIndex,
   resolveSpecPaths,
+  scanMarkdownLines,
   SPEC_MODULAR_MARKER,
   stripBomAndNormalizeLf,
   stripYamlInlineComment,
@@ -146,6 +147,49 @@ function containsMilestoneToken(roadmapText: string, milestone: string): boolean
 
 function optionalLineProp(line: number | undefined): { line: number } | Record<string, never> {
   return line !== undefined ? { line } : {};
+}
+
+function findMisplacedChangelogMarkerLines(content: string): number[] {
+  const scanned = scanMarkdownLines(content);
+  const markerRe = /^\s*<!--\s*aif:section:changelog\s*-->\s*$/i;
+  const misplaced: number[] = [];
+
+  for (let i = 0; i < scanned.length; i += 1) {
+    const entry = scanned[i];
+    if (entry.inFence || !markerRe.test(entry.line)) continue;
+
+    let prevLine = '';
+    for (let j = i - 1; j >= 0; j -= 1) {
+      if (scanned[j].inFence) {
+        prevLine = scanned[j].line;
+        break;
+      }
+      const trimmed = scanned[j].line.trim();
+      if (trimmed === '' || /^<!--[\s\S]*-->$/.test(trimmed)) continue;
+      prevLine = trimmed;
+      break;
+    }
+
+    let nextLine = '';
+    for (let j = i + 1; j < scanned.length; j += 1) {
+      if (scanned[j].inFence) {
+        nextLine = scanned[j].line;
+        break;
+      }
+      const trimmed = scanned[j].line.trim();
+      if (trimmed === '' || /^<!--[\s\S]*-->$/.test(trimmed)) continue;
+      nextLine = trimmed;
+      break;
+    }
+
+    const attachedAfterH2 = /^##\s+/.test(prevLine) && !/^#{3,6}\s+/.test(nextLine);
+    const attachedBeforeH2 = /^##\s+/.test(nextLine);
+    if (!attachedAfterH2 && !attachedBeforeH2) {
+      misplaced.push(entry.lineNo);
+    }
+  }
+
+  return misplaced;
 }
 
 function findFrontmatterFieldLine(content: string, fieldName: string, value?: string): number | undefined {
@@ -478,7 +522,6 @@ async function checkSpecsWithContext(
     if (changelogSection) {
       const changelogBody = changelogSection.bodyLines.join('\n');
       const declaredInChangelog = extractDeclaredSpecIds(changelogBody, true);
-      let sawStructuredChangelog = false;
       let inChangelogListItem = false;
       let hasUnexpectedChangelogContent = declaredInChangelog.length > 0;
       for (const rawLine of changelogSection.bodyLines) {
@@ -492,12 +535,10 @@ async function checkSpecsWithContext(
           break;
         }
         if (trimmed.startsWith('|')) {
-          sawStructuredChangelog = true;
           inChangelogListItem = false;
           continue;
         }
         if (/^(?:[-*]|\d+[.)])\s+/.test(trimmed)) {
-          sawStructuredChangelog = true;
           inChangelogListItem = true;
           continue;
         }
@@ -505,10 +546,8 @@ async function checkSpecsWithContext(
           continue;
         }
         inChangelogListItem = false;
-        if (sawStructuredChangelog) {
-          hasUnexpectedChangelogContent = true;
-          break;
-        }
+        hasUnexpectedChangelogContent = true;
+        break;
       }
       if (hasUnexpectedChangelogContent) {
         const changelogLine =
@@ -525,7 +564,19 @@ async function checkSpecsWithContext(
           ...optionalLineProp(changelogLine),
           id: fm?.id,
           code: 'spec-changelog-unexpected-content',
-          message: 'Spec Changelog contains subsections, SPEC declarations, or trailing non-changelog content that is excluded from SHA-256 drift checks.',
+          message: 'Spec Changelog contains subsections, SPEC declarations, or non-changelog prose excluded from SHA-256 drift checks.',
+        });
+      }
+    }
+    if (normalizedStatus !== 'superseded') {
+      for (const markerLine of findMisplacedChangelogMarkerLines(content)) {
+        findings.push({
+          level: 'fail',
+          file: rel,
+          line: markerLine,
+          id: fm?.id,
+          code: 'spec-changelog-unexpected-content',
+          message: 'Misplaced <!-- aif:section:changelog --> marker outside a ## Changelog heading; place it immediately before or after a ## Changelog heading.',
         });
       }
     }
@@ -656,15 +707,33 @@ async function checkSpecsWithContext(
       if (normalizedStatus !== 'superseded') {
         for (const ac of parseAcceptanceCriteriaRows(sections)) {
           allAcRows.push({ file: rel, ...ac });
+          const missingCategory = ac.category === '';
+          const missingMethod = ac.verificationMethod === '';
           const invalidCategory =
-            ac.category !== '' && !VALID_AC_CATEGORIES.has(ac.category.toLowerCase());
+            !missingCategory && !VALID_AC_CATEGORIES.has(ac.category.toLowerCase());
           const invalidMethod =
-            ac.verificationMethod !== '' && !VALID_VERIFICATION_METHODS.has(ac.verificationMethod.toLowerCase());
+            !missingMethod && !VALID_VERIFICATION_METHODS.has(ac.verificationMethod.toLowerCase());
+          const acLineProp = optionalLineProp(findLineNumber(content, ac.acId));
+          if (missingCategory || missingMethod) {
+            findings.push({
+              level: 'fail',
+              file: rel,
+              ...acLineProp,
+              id: ac.acId,
+              code: 'spec-invalid-ac-metadata',
+              message:
+                missingCategory && missingMethod
+                  ? `Acceptance criterion ${ac.acId} is missing required Category and Verification Method.`
+                  : missingCategory
+                    ? `Acceptance criterion ${ac.acId} is missing required Category (expected Positive, Negative, Boundary, Concurrency, Security, or Extension-Contract).`
+                    : `Acceptance criterion ${ac.acId} is missing required Verification Method (expected unit, integration, e2e, qa-manual, qa-agent, security-audit, or static).`,
+            });
+          }
           if (invalidCategory || invalidMethod) {
             findings.push({
               level: 'warn',
               file: rel,
-              ...optionalLineProp(findLineNumber(content, ac.acId)),
+              ...acLineProp,
               id: ac.acId,
               code: 'spec-invalid-ac-metadata',
               message: invalidCategory
@@ -1156,6 +1225,9 @@ async function checkSpecsWithContext(
     }
   }
 
+  const hasActiveOverview = Boolean(
+    overviewContent && discovered.overviewPath && overviewStatus?.toLowerCase() !== 'superseded',
+  );
   // Validate context Layer 3 CAP references against 00-overview.md Master Scope Register.
   const contextCapOwners = checkContextLayerExtensions({
     canonicalRoot,
@@ -1163,6 +1235,7 @@ async function checkSpecsWithContext(
     fileHashes,
     parsedSectionsByRel,
     overviewCaps,
+    hasActiveOverview,
     referencedExtIds,
     findings,
   });
@@ -1369,6 +1442,7 @@ interface ContextLayerExtensionsContext {
   fileHashes: Map<string, SpecCheckFileState>;
   parsedSectionsByRel: Map<string, MarkdownSection[]>;
   overviewCaps: Map<string, OverviewCapEntry>;
+  hasActiveOverview: boolean;
   referencedExtIds: Set<string>;
   findings: SpecFinding[];
 }
@@ -1384,6 +1458,7 @@ function checkContextLayerExtensions(context: ContextLayerExtensionsContext): Ma
     fileHashes,
     parsedSectionsByRel,
     overviewCaps,
+    hasActiveOverview,
     referencedExtIds,
     findings,
   } = context;
@@ -1431,7 +1506,7 @@ function checkContextLayerExtensions(context: ContextLayerExtensionsContext): Ma
         });
       }
       const overviewCap = overviewCaps.get(row.capId);
-      if (overviewCaps.size > 0 && !overviewCap) {
+      if (hasActiveOverview && !overviewCap) {
         findings.push({
           level: 'fail',
           file: rel,

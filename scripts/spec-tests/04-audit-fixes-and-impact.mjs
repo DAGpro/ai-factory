@@ -230,13 +230,22 @@ version: 1.0.0
     'TS and spec-hash.mjs must match after editing section with inline changelog tag',
   );
 
-  // Invalid workflow.spec_policy falls back to optional with a WARN; malformed YAML still fails closed
+  // Invalid workflow.spec_policy (typo, wrong type, empty) and malformed YAML must fail closed
   const badPolicyDir = path.join(TEMP_DIR, 'bad-spec-policy');
   fs.mkdirSync(path.join(badPolicyDir, '.ai-factory'), { recursive: true });
-  writeConfig(badPolicyDir, 'workflow:\n  spec_policy: requierd\n');
-  const badPolicyReport = await checkSpecs(badPolicyDir);
-  assert.notEqual(badPolicyReport.status, 'fail',
-    'Invalid workflow.spec_policy typo must fall back to optional instead of failing');
+  for (const [label, policyYaml] of [
+    ['typo', 'workflow:\n  spec_policy: requierd\n'],
+    ['wrong type', 'workflow:\n  spec_policy: 123\n'],
+    ['empty string', 'workflow:\n  spec_policy: ""\n'],
+    ['null', 'workflow:\n  spec_policy:\n'],
+  ]) {
+    writeConfig(badPolicyDir, policyYaml);
+    await assert.rejects(
+      checkSpecs(badPolicyDir),
+      /Invalid "\.ai-factory\/config\.yaml":.*spec_policy/,
+      `checkSpecs must fail closed on invalid workflow.spec_policy (${label})`,
+    );
+  }
   writeConfig(badPolicyDir, 'workflow:\n  spec_policy: [unclosed\n');
   await assert.rejects(
     checkSpecs(badPolicyDir),

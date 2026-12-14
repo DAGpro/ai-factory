@@ -5,6 +5,7 @@ import type {
   MarkdownSection,
   ScopeRow,
   SpecFrontmatter,
+  SpecPaths,
   SpecPinCheckIssue,
   SpecPinCheckReport,
   SpecPinEntry,
@@ -146,7 +147,7 @@ function buildPlanSpecContextBlock(
 async function resolvePlanEntrypoint(
   canonicalRoot: string,
   planTarget: string,
-  specsDir: string,
+  paths: Pick<SpecPaths, 'specsDir' | 'planPath' | 'fixPlanPath' | 'plansDir'>,
 ): Promise<string> {
   let planAbs = await assertBoundedPath(canonicalRoot, planTarget, 'plan');
   if (!await fs.pathExists(planAbs)) {
@@ -162,11 +163,28 @@ async function resolvePlanEntrypoint(
     if (!isInsideProject(canonicalRoot, planAbs)) {
       throw new Error(`Plan entrypoint "${planTarget}" escapes project directory.`);
     }
+  } else if (!planStat.isFile()) {
+    throw new Error(`Plan target "${planTarget}" is not a markdown plan file.`);
   }
   // Specs are read-only contracts for pinning: never write ## Spec Context into them.
-  if (isInsideProject(specsDir, planAbs)) {
+  if (isInsideProject(paths.specsDir, planAbs)) {
     throw new Error(
       `Refusing to pin into the specification directory: "${normalizeRelPath(canonicalRoot, planAbs)}" is a spec path. Target a plan file instead.`,
+    );
+  }
+  const planRel = normalizeRelPath(canonicalRoot, planAbs);
+  if (path.extname(planAbs).toLowerCase() !== '.md') {
+    throw new Error(
+      `Refusing to target non-markdown file "${planRel}" as a plan entrypoint; target a .md plan file under configured plan paths.`,
+    );
+  }
+  const isConfiguredPlanPath =
+    planAbs === paths.planPath ||
+    planAbs === paths.fixPlanPath ||
+    isInsideProject(paths.plansDir, planAbs);
+  if (!isConfiguredPlanPath) {
+    throw new Error(
+      `Refusing to target "${planRel}": expected ${normalizeRelPath(canonicalRoot, paths.planPath)}, ${normalizeRelPath(canonicalRoot, paths.fixPlanPath)}, or a plan inside ${normalizeRelPath(canonicalRoot, paths.plansDir)}.`,
     );
   }
   return planAbs;
@@ -190,7 +208,7 @@ export async function pinPlanSpecContext(
   const canonicalRoot = await fs.realpath(projectDir);
   const paths = await resolveSpecPaths(canonicalRoot, options.specsDirOverride);
 
-  const planAbs = await resolvePlanEntrypoint(canonicalRoot, planTarget, paths.specsDir);
+  const planAbs = await resolvePlanEntrypoint(canonicalRoot, planTarget, paths);
 
   const planContent = await readTextFile(planAbs);
   if (planContent === null) {
@@ -810,7 +828,7 @@ export async function checkPlanSpecPins(
   if (options.allPlans) {
     targetPlans.push(...await collectActivePlanFiles(canonicalRoot, paths));
   } else if (planTarget) {
-    targetPlans.push(await resolvePlanEntrypoint(canonicalRoot, planTarget, paths.specsDir));
+    targetPlans.push(await resolvePlanEntrypoint(canonicalRoot, planTarget, paths));
   } else {
     throw new Error('Specify a <planPath> or pass --all-plans with --check.');
   }

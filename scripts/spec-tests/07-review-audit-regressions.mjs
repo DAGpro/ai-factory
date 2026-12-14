@@ -462,5 +462,204 @@ version: 1.0.0
     }
   }
 
+  // 9. Misplaced <!-- aif:section:changelog --> inside/at the end of a normative ## section
+  // and headings like `## Change log: audit requirements` must NOT strip requirements from SHA-256.
+  const misplacedMarkerDir = path.join(TEMP_DIR, 'misplaced-changelog-marker');
+  ensureSpecProject(misplacedMarkerDir);
+  writeSpecFile(misplacedMarkerDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+
+## Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+
+## Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+`);
+  const misplacedCtxA = `---
+id: spec-auth
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+
+## Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL require authentication.
+<!-- aif:section:changelog -->
+
+## Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** u **When** l **Then** ok | \`unit\` |
+`;
+  const misplacedCtxB = misplacedCtxA.replace('SHALL require authentication', 'SHALL NOT require authentication');
+  assert.notEqual(
+    computeSpecHash(misplacedCtxA),
+    computeSpecHash(misplacedCtxB),
+    'Misplaced <!-- aif:section:changelog --> after prose must not exclude normative ## Requirements from SHA-256',
+  );
+  assert.equal(computeRefSpecHash(misplacedCtxA), computeSpecHash(misplacedCtxA));
+  assert.equal(computeRefSpecHash(misplacedCtxB), computeSpecHash(misplacedCtxB));
+
+  const suffixedHeadingA = `---
+id: spec-colon-heading
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+
+## Change log: audit requirements
+Retention must be at least 90 days.
+`;
+  const suffixedHeadingB = suffixedHeadingA.replace('90 days', '365 days');
+  assert.notEqual(
+    computeSpecHash(suffixedHeadingA),
+    computeSpecHash(suffixedHeadingB),
+    '## Change log: audit requirements must remain hashed as a normative section',
+  );
+  assert.equal(computeRefSpecHash(suffixedHeadingA), computeSpecHash(suffixedHeadingA));
+
+  writeSpecFile(misplacedMarkerDir, '01-auth.md', misplacedCtxA);
+  const misplacedCheck = await checkSpecs(misplacedMarkerDir);
+  assert.ok(
+    misplacedCheck.findings.some(
+      f => f.code === 'spec-changelog-unexpected-content' && f.level === 'fail' && f.file?.endsWith('01-auth.md'),
+    ),
+    `Misplaced changelog marker must fail spec check, got: ${JSON.stringify(misplacedCheck.findings)}`,
+  );
+
+  // 10. spec pin and spec pin --check must reject non-markdown and non-plan targets (e.g. package.json, README.md).
+  fs.writeFileSync(path.join(misplacedMarkerDir, 'package.json'), '{"name":"demo"}\n');
+  fs.writeFileSync(path.join(misplacedMarkerDir, 'README.md'), '# Demo\n');
+  await assert.rejects(
+    pinPlanSpecContext(misplacedMarkerDir, 'package.json'),
+    /Refusing to target non-markdown file "package\.json"/,
+    'spec pin must refuse non-markdown files like package.json',
+  );
+  await assert.rejects(
+    pinPlanSpecContext(misplacedMarkerDir, 'README.md'),
+    /Refusing to target "README\.md"/,
+    'spec pin must refuse non-plan markdown files like README.md',
+  );
+  await assert.rejects(
+    checkPlanSpecPins(misplacedMarkerDir, 'package.json'),
+    /Refusing to target non-markdown file "package\.json"/,
+    'spec pin --check must refuse non-markdown files like package.json',
+  );
+
+  // 11. Empty Master Scope Register in an active 00-overview.md must still trigger spec-unknown-cap,
+  // and missing AC Category / Verification Method must fail spec-invalid-ac-metadata.
+  const emptyRegisterDir = path.join(TEMP_DIR, 'empty-scope-register-and-ac-meta');
+  ensureSpecProject(emptyRegisterDir);
+  writeSpecFile(emptyRegisterDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+
+## Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+
+## Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  writeSpecFile(emptyRegisterDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+
+## Layer 3 — Extensions & Scope Triage
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core |
+
+## Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL validate tokens.
+
+## Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` |  | **Given** u **When** l **Then** ok |  |
+`);
+  const emptyRegisterCheck = await checkSpecs(emptyRegisterDir);
+  assert.ok(
+    emptyRegisterCheck.findings.some(f => f.code === 'spec-unknown-cap' && f.id === 'SPEC-AUTH-CAP-001'),
+    `Active overview with empty Master Scope Register must report spec-unknown-cap, got: ${JSON.stringify(emptyRegisterCheck.findings)}`,
+  );
+  assert.ok(
+    emptyRegisterCheck.findings.some(
+      f => f.code === 'spec-invalid-ac-metadata' && f.level === 'fail' && f.id === 'SPEC-AUTH-AC-001',
+    ),
+    `Missing AC Category/Verification Method must fail spec-invalid-ac-metadata, got: ${JSON.stringify(emptyRegisterCheck.findings)}`,
+  );
+
+  // 12. audit-artifacts must accept targets when cwd is reached via a symlink.
+  const auditSymlinkTarget = path.join(TEMP_DIR, 'audit-symlink-real');
+  const auditSymlinkLink = path.join(TEMP_DIR, 'audit-symlink-alias');
+  fs.mkdirSync(path.join(auditSymlinkTarget, '.ai-factory'), { recursive: true });
+  fs.writeFileSync(path.join(auditSymlinkTarget, 'README.md'), '# Demo\n');
+  let auditLinkCreated = false;
+  try {
+    fs.symlinkSync(auditSymlinkTarget, auditSymlinkLink, process.platform === 'win32' ? 'junction' : 'dir');
+    auditLinkCreated = true;
+  } catch {
+    // Symlinks/junctions may be unavailable in restricted environments.
+  }
+  if (auditLinkCreated) {
+    const { auditArtifactsCommand } = await import('../../dist/cli/commands/audit-artifacts.js');
+    const prevCwd = process.cwd();
+    const prevExit = process.exitCode;
+    const prevLog = console.log;
+    let capturedJson = '';
+    try {
+      process.chdir(auditSymlinkLink);
+      process.exitCode = undefined;
+      console.log = (...parts) => {
+        capturedJson += `${parts.map(String).join(' ')}\n`;
+      };
+      await auditArtifactsCommand(['README.md'], { json: true });
+      const parsedAudit = JSON.parse(capturedJson);
+      assert.equal(process.exitCode ?? 0, 0, `audit-artifacts via symlinked cwd must pass, got: ${capturedJson}`);
+      assert.ok(
+        !parsedAudit.findings.some(f => f.message.includes('outside the project boundary')),
+        `Symlinked cwd must not trigger boundary error: ${capturedJson}`,
+      );
+    } finally {
+      process.chdir(prevCwd);
+      process.exitCode = prevExit;
+      console.log = prevLog;
+    }
+  }
+
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

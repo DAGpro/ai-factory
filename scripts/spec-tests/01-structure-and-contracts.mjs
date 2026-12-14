@@ -90,9 +90,9 @@ export async function runPart1(ctx) {
   assert.ok(roadmapEntrypoint.includes('Fast-Track Discovery') && roadmapEntrypoint.includes('spec-check') && roadmapEntrypoint.includes('audit') && roadmapEntrypoint.includes('promote') && roadmapEntrypoint.includes('accept') && roadmapEntrypoint.includes('roadmap-sync') && roadmapEntrypoint.includes('.drafts') && roadmapEntrypoint.includes('--dry-run'),
     'aif-roadmap must support adaptive fast-track discovery, spec-check/audit aliases, promote/accept/roadmap-sync subcommands, resumable .drafts checkpoints, --dry-run, and smart spec subcommand routing');
   assert.ok(roadmapEntrypoint.includes('Bash(ai-factory audit-artifacts *)')
-    && roadmapEntrypoint.includes('Bash(ai-factory spec *)')
-    && roadmapEntrypoint.includes('Bash(node *spec-hash.mjs*)'),
-    'aif-roadmap must authorize ai-factory audit-artifacts, spec CLI, and spec-hash.mjs');
+    && roadmapEntrypoint.includes('Bash(ai-factory spec *)'),
+    'aif-roadmap must authorize ai-factory audit-artifacts and spec CLI');
+  assertSkillAuthorizesSpecTooling('aif-roadmap', roadmapEntrypoint);
   assert.ok(roadmapEntrypoint.includes('is_active_spec') && roadmapEntrypoint.includes('Incremental checkpoint'),
     'aif-roadmap must define unified is_active_spec and U1 incremental draft checkpoints');
   assert.ok(roadmapEntrypoint.includes('ROADMAP.md` is the source of truth') && roadmapEntrypoint.includes('## Completed'),
@@ -197,6 +197,8 @@ export async function runPart1(ctx) {
 
   // 4. Cross-skill contracts and gate schema stability
   const planSkill = read('skills/aif-plan/SKILL.md');
+  assertSkillAuthorizesSpecTooling('aif-roadmap', read('skills/aif-roadmap/SKILL.md'));
+  assertSkillAuthorizesSpecTooling('aif-plan', planSkill);
   const planSpecGate = read('skills/aif-plan/references/PLAN-SPEC-GATE.md');
   assert.ok(planSkill.includes('workflow.spec_policy'), 'aif-plan must honor workflow.spec_policy');
   assert.ok(planSkill.includes('ERROR [spec-gap]'), 'aif-plan must enforce No-Silent-Assumptions Gate');

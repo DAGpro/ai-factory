@@ -63,9 +63,9 @@ function headingMatchesAliases(headingLine, aliases) {
   return aliases.some(alias => {
     if (!normalized.startsWith(alias)) return false;
     const rest = normalized.slice(alias.length);
-    // Only an exact heading or an explicit suffix separator counts: `## Changelog Policy`
-    // is a normative section, not the changelog, and must stay in the normalized hash.
-    return rest === '' || /^[:：(（\[]/.test(rest);
+    // Only an exact heading, a trailing colon, or a parenthesized/bracketed suffix counts:
+    // `## Changelog Policy` and `## Change log: audit requirements` are normative sections, not changelogs.
+    return rest === '' || /^[:：]\s*$/.test(rest) || /^[(（\[]/.test(rest);
   });
 }
 
@@ -508,11 +508,14 @@ function stripChangelogSectionsOutsideFences(body) {
       block.headingLine && isChangelogHeading(block.headingLine),
     );
     const inlineHeadingTags = block.headingLine ? extractInlineHeadingSectionTags(block.headingLine) : [];
-    // A marker directly above a `###` (or deeper) heading or inside a `###` subsection
-    // tags that subsection, not the whole `##` block: dropping the parent would hide
-    // normative content from the hash.
+    // A standalone section marker tags this `##` block only when it appears right after
+    // `## <Heading>` before any body content (or immediately before `## <Heading>` via
+    // `preHeadingLines`, or inline on the `##` line). Markers after prose or inside `###`
+    // subsections must never strip a normative `##` section from the hash.
     const markerBelongsToBlock = (idx) => {
-      // A marker immediately before a `###` heading tags that heading…
+      if (!block.headingLine || !/^##\s+/.test(block.headingLine)) {
+        return false;
+      }
       for (let j = idx + 1; j < block.lines.length; j += 1) {
         if (block.lines[j].inFence) break;
         const text = block.lines[j].text;
@@ -520,13 +523,18 @@ function stripChangelogSectionsOutsideFences(body) {
         if (/^#{3,6}\s+/.test(text)) return false;
         break;
       }
-      // …and a marker inside a `###` subsection (even after prose) belongs to that subsection.
-      for (let j = idx - 1; j >= 0; j -= 1) {
-        if (block.lines[j].inFence) continue;
-        const text = block.lines[j].text;
-        if (text.trim() === '') continue;
-        if (/^#{3,6}\s+/.test(text)) return false;
-        if (/^#{1,2}\s+/.test(text)) return true;
+      let inComment = false;
+      for (let j = 1; j < idx; j += 1) {
+        if (block.lines[j].inFence) return false;
+        const stripped = stripHtmlCommentsOutsideInlineCode(block.lines[j].text);
+        if (block.lines[j].text.includes('<!--') && !block.lines[j].text.includes('-->')) {
+          inComment = true;
+        } else if (inComment && block.lines[j].text.includes('-->')) {
+          inComment = false;
+          continue;
+        }
+        if (inComment) continue;
+        if (stripped.trim() !== '') return false;
       }
       return true;
     };

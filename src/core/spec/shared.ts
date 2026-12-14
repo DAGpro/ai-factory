@@ -250,17 +250,21 @@ export async function resolveSpecPaths(projectDir: string, specsDirOverride?: st
       if (typeof pathsCfg.fix_plan === 'string' && pathsCfg.fix_plan.trim()) fixPlanRel = pathsCfg.fix_plan.trim();
       if (typeof pathsCfg.plans === 'string' && pathsCfg.plans.trim()) plansRel = pathsCfg.plans.trim();
     }
-    const rawPolicy = parsed?.workflow?.spec_policy;
-    if (rawPolicy !== undefined && rawPolicy !== null) {
+    const workflowCfg = parsed?.workflow;
+    if (workflowCfg && typeof workflowCfg === 'object' && !Array.isArray(workflowCfg) && 'spec_policy' in workflowCfg) {
+      const rawPolicy = workflowCfg.spec_policy;
       if (typeof rawPolicy !== 'string') {
-        console.error(`WARN [config] invalid workflow.spec_policy (${typeof rawPolicy}); falling back to optional`);
+        throw new Error(
+          `Invalid ".ai-factory/config.yaml": workflow.spec_policy must be one of optional, recommended, or required (got ${rawPolicy === null ? 'null' : typeof rawPolicy}).`,
+        );
+      }
+      const normalizedPolicy = rawPolicy.trim().toLowerCase();
+      if (normalizedPolicy === 'optional' || normalizedPolicy === 'recommended' || normalizedPolicy === 'required') {
+        specPolicy = normalizedPolicy;
       } else {
-        const normalizedPolicy = rawPolicy.trim().toLowerCase();
-        if (normalizedPolicy === 'optional' || normalizedPolicy === 'recommended' || normalizedPolicy === 'required') {
-          specPolicy = normalizedPolicy;
-        } else {
-          console.error(`WARN [config] invalid workflow.spec_policy "${rawPolicy}"; falling back to optional`);
-        }
+        throw new Error(
+          `Invalid ".ai-factory/config.yaml": unknown workflow.spec_policy "${rawPolicy}" (expected optional, recommended, or required).`,
+        );
       }
     }
   }
