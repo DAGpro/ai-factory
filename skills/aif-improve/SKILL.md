@@ -54,7 +54,7 @@ enhanced plan with better tasks, correct dependencies, more detail
 - **Paths:** `paths.plan`, `paths.plans`, `paths.fix_plan`, `paths.research`, `paths.description`, `paths.architecture`, `paths.roadmap`, `paths.rules_file`, `paths.rules`, `paths.specs`, `paths.patches`, and `paths.archive`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
 - **Language:** `language.ui` for prompts and summaries, `language.artifacts` for plan artifact updates, and `language.technical_terms` for human-readable technical terminology in plan artifacts
 - **Git:** `git.enabled`, `git.base_branch`, `git.create_branches`
-- **Spec policy:** `workflow.spec_policy` (default: `optional`) - controls Spec Gate enforcement (`optional` | `recommended` | `required`; unknown/invalid values fall back to `optional`).
+- **Spec policy:** `workflow.spec_policy` (default: `optional`) - controls Spec Gate enforcement (`optional` | `recommended` | `required`; unknown/invalid values fail closed with a configuration error).
 - **Workflow:** `workflow.plan_id_format` (default: `slug`) - used by branch-based plan discovery.
   Active values: `slug` and `sequential`. A root `*.md` is a named full plan
   unless it is the resolved fast/fix path; a direct child `*/index.md` is an

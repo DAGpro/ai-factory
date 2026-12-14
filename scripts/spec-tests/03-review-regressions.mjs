@@ -265,6 +265,11 @@ Specs:
       fs.symlinkSync(path.join(outsidePlanDir, 'outside-plan.md'), path.join(symlinkPlanDir, '.ai-factory/specs/09-escape.md'));
       await assert.rejects(
         pinPlanSpecContext(symlinkPlanDir, 'shared-plans/linked-plan.md'),
+        /Refusing to target/,
+        'pinPlanSpecContext must reject plan files outside configured plan paths',
+      );
+      await assert.rejects(
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/linked.md'),
         /resolves via symlink outside project directory/,
         'pinPlanSpecContext must reject escaping symlink in specsDir',
       );

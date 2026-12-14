@@ -380,8 +380,7 @@ Executes the plan:
 - For ultra, reads `index.md` and the complete phase file for the active task;
   updates task progress only in `index.md`
 - Treats `## Original Request` as useful original scope context while executing the task list, committed `## Spec Context`, and committed `Research Context` as the executable plan inputs
-- Uses embedded `Research Context` and `## Spec Context` as committed scope, reads `paths.specs` read-only for contracts and `WARN [spec-drift]`, and blocks on missing product rules (`spec-gap`) or `[Out of Scope]` leakage rather than guessing
-- Uses embedded `Research Context` as committed scope and checks the exact legacy or bundled `RESEARCH.md` source only for revision drift
+- Uses embedded `Research Context` and `## Spec Context` as committed scope, reads `paths.specs` read-only for contracts and `WARN [spec-drift]`, checks the exact legacy or bundled `RESEARCH.md` source only for revision drift, and blocks on missing product rules (`spec-gap`) or `[Out of Scope]` leakage rather than guessing
 - `--list` mode is read-only: shows available plan files and exits
 - `--without-plan <description>` mode (inline):
   - Executes exactly one small task from the description — no plan file created, read, or updated

@@ -60,6 +60,12 @@ import {
   tryResolveExternalSpec,
   VALID_SPEC_STATUSES,
 } from './shared.js';
+import {
+  extractRoadmapMilestoneDependencies,
+  parseRoadmapMilestones,
+  resolveRoadmapMilestone,
+  type RoadmapMilestoneEntry,
+} from './roadmap.js';
 
 const VALID_AC_CATEGORIES = new Set([
   'positive',
@@ -149,10 +155,39 @@ function optionalLineProp(line: number | undefined): { line: number } | Record<s
   return line !== undefined ? { line } : {};
 }
 
+const KNOWN_NON_CHANGELOG_HEADING_RE =
+  /^##\s+(?:\d+[.)]\s*)?(?:Master Scope Register|Layer 3\s*[—–-]\s*Extensions|Acceptance Criteria|Open Questions|Behavioral Requirements|Cross-Cutting Non-Functional Requirements|Entity Lifecycles|Domain Glossary|Product Goal)(?=$|[\s:(/—–-])/i;
+const KNOWN_NON_CHANGELOG_TAGS = new Set([
+  'contexts-map',
+  'scope-register',
+  'extensions',
+  'acceptance-criteria',
+  'open-questions',
+]);
+
+function isNonChangelogSectionHeading(headingLine: string): boolean {
+  return isContextsMapHeading(headingLine) || KNOWN_NON_CHANGELOG_HEADING_RE.test(headingLine.trim());
+}
+
+function getSectionTags(section: MarkdownSection): string[] {
+  return [...new Set([...(section.tag ? [section.tag] : []), ...(section.tags ?? [])])];
+}
+
+function hasConflictingNonChangelogTag(section: MarkdownSection): boolean {
+  return getSectionTags(section).some(tag => KNOWN_NON_CHANGELOG_TAGS.has(tag));
+}
+
 function findMisplacedChangelogMarkerLines(content: string): number[] {
   const scanned = scanMarkdownLines(content);
   const markerRe = /^\s*<!--\s*aif:section:changelog\s*-->\s*$/i;
   const misplaced: number[] = [];
+
+  const conflictsWithChangelogHeading = (headingLine: string): boolean => {
+    if (isNonChangelogSectionHeading(headingLine)) return true;
+    return /<!--\s*aif:section:(contexts-map|scope-register|extensions|acceptance-criteria|open-questions)\s*-->/i.test(
+      headingLine,
+    );
+  };
 
   for (let i = 0; i < scanned.length; i += 1) {
     const entry = scanned[i];
@@ -182,8 +217,9 @@ function findMisplacedChangelogMarkerLines(content: string): number[] {
       break;
     }
 
-    const attachedAfterH2 = /^##\s+/.test(prevLine) && !/^#{3,6}\s+/.test(nextLine);
-    const attachedBeforeH2 = /^##\s+/.test(nextLine);
+    const attachedAfterH2 =
+      /^##\s+/.test(prevLine) && !/^#{3,6}\s+/.test(nextLine) && !conflictsWithChangelogHeading(prevLine);
+    const attachedBeforeH2 = /^##\s+/.test(nextLine) && !conflictsWithChangelogHeading(nextLine);
     if (!attachedAfterH2 && !attachedBeforeH2) {
       misplaced.push(entry.lineNo);
     }
@@ -197,7 +233,7 @@ function findFrontmatterFieldLine(content: string, fieldName: string, value?: st
   if (lines[0] !== '---') return undefined;
   let endIdx = -1;
   for (let i = 1; i < lines.length; i += 1) {
-    if (lines[i] === '---') {
+    if (/^---\s*$/.test(lines[i])) {
       endIdx = i;
       break;
     }
@@ -445,10 +481,11 @@ async function checkSpecsWithContext(
 
     const isOverview = absPath === discovered.overviewPath;
     const fm = parseSpecFrontmatter(content);
+    const normalizedStatus = fm?.status?.toLowerCase();
     const sha256 = computeSpecHash(content);
     fileHashes.set(rel, {
       sha256,
-      status: fm?.status,
+      status: normalizedStatus,
       id: fm?.id,
       version: fm?.version,
       dependsOn: fm?.depends_on,
@@ -464,7 +501,6 @@ async function checkSpecsWithContext(
       findings.push({ level: 'fail', file: rel, code: 'spec-missing-id', message: 'Missing frontmatter id.' });
     }
 
-    const normalizedStatus = fm?.status?.toLowerCase();
     if (!normalizedStatus || !VALID_SPEC_STATUSES.has(normalizedStatus)) {
       findings.push({
         level: 'fail',
@@ -516,10 +552,35 @@ async function checkSpecsWithContext(
 
     const sections = extractSectionsOutsideFences(content);
     parsedSectionsByRel.set(rel, sections);
-    const changelogSection = normalizedStatus !== 'superseded'
-      ? sections.find(sec => sec.tag === 'changelog' || sec.tags?.includes('changelog') || isChangelogHeading(sec.heading))
-      : undefined;
-    if (changelogSection) {
+    const changelogSections = normalizedStatus !== 'superseded'
+      ? sections.filter(sec => sec.tag === 'changelog' || sec.tags?.includes('changelog') || isChangelogHeading(sec.heading))
+      : [];
+    if (changelogSections.length > 1) {
+      const extraHeading = changelogSections[1].heading;
+      findings.push({
+        level: 'fail',
+        file: rel,
+        ...optionalLineProp(findLineNumber(content, extraHeading)),
+        id: fm?.id,
+        code: 'spec-changelog-unexpected-content',
+        message: `Multiple Spec Changelog sections found (${changelogSections.length}); keep a single changelog section.`,
+      });
+    }
+    for (const changelogSection of changelogSections) {
+      if (isNonChangelogSectionHeading(changelogSection.heading) || hasConflictingNonChangelogTag(changelogSection)) {
+        const changelogLine =
+          findLineNumber(content, changelogSection.heading) ??
+          findLineNumber(content, /^\s*<!--\s*aif:section:changelog\s*-->\s*$/i);
+        findings.push({
+          level: 'fail',
+          file: rel,
+          ...optionalLineProp(changelogLine),
+          id: fm?.id,
+          code: 'spec-changelog-unexpected-content',
+          message: `Spec Changelog marker cannot be attached to normative section "${changelogSection.heading.replace(/^##\s+/, '').trim()}".`,
+        });
+        continue;
+      }
       const changelogBody = changelogSection.bodyLines.join('\n');
       const declaredInChangelog = extractDeclaredSpecIds(changelogBody, true);
       let inChangelogListItem = false;
@@ -582,7 +643,7 @@ async function checkSpecsWithContext(
     }
 
     if (isOverview) {
-      overviewStatus = fm?.status;
+      overviewStatus = normalizedStatus;
       overviewVersion = fm?.version;
       overviewContent = content;
       const contextsMapSec =
@@ -702,7 +763,7 @@ async function checkSpecsWithContext(
       }
       const counts = countScopeTagsFromRows(parsedScope.rows);
       const openQuestionsCount = countOpenQuestions(sections);
-      const status = fm?.status ?? 'invalid';
+      const status = normalizedStatus && VALID_SPEC_STATUSES.has(normalizedStatus) ? normalizedStatus : 'invalid';
 
       if (normalizedStatus !== 'superseded') {
         for (const ac of parseAcceptanceCriteriaRows(sections)) {
@@ -810,7 +871,9 @@ async function checkSpecsWithContext(
           ...(headerLine !== undefined ? { line: headerLine } : {}),
           id: fm?.id,
           code: 'spec-unindexed-context',
-          message: `Context file "${path.basename(absPath)}" is not linked from 00-overview.md.`,
+          message: overviewHasContextsMapSection
+            ? `Context file "${path.basename(absPath)}" is not linked from 00-overview.md Bounded Contexts Map.`
+            : `Context file "${path.basename(absPath)}" is not linked from 00-overview.md.`,
         });
       }
     }
@@ -1009,6 +1072,7 @@ async function checkSpecsWithContext(
   if (overviewContent && discovered.overviewPath && overviewStatus?.toLowerCase() !== 'superseded') {
     const overviewRel = normalizeRelPath(canonicalRoot, discovered.overviewPath);
     const roadmapText = await readTextFile(paths.roadmapPath);
+    const roadmapMilestones: RoadmapMilestoneEntry[] = roadmapText ? parseRoadmapMilestones(roadmapText) : [];
     if (roadmapText) {
       const roadmapSpecTokens = [...new Set(extractSpecTokens(roadmapText))];
       const unknownRoadmapSpecTokens = roadmapSpecTokens.filter(token => !declaredIds.has(token));
@@ -1165,7 +1229,10 @@ async function checkSpecsWithContext(
               message: `[MVP] capability ${row.capId ?? '(unknown)'} has no Target Milestone.`,
             });
           } else if (roadmapText && !/^(TBD|Backlog|Excluded|\[.*\])$/i.test(cleanMilestone)) {
-            if (!containsMilestoneToken(roadmapText, cleanMilestone)) {
+            const foundInRoadmap = roadmapMilestones.length > 0
+              ? resolveRoadmapMilestone(roadmapMilestones, cleanMilestone) !== undefined
+              : containsMilestoneToken(roadmapText, cleanMilestone);
+            if (!foundInRoadmap) {
               findings.push({
                 level: 'warn',
                 file: overviewRel,
@@ -1221,7 +1288,7 @@ async function checkSpecsWithContext(
       }
     }
     if (roadmapText) {
-      checkRoadmapAlignment(canonicalRoot, paths.roadmapPath, roadmapText, overviewScopeRows, findings);
+      checkRoadmapAlignment(canonicalRoot, paths.roadmapPath, roadmapText, overviewScopeRows, findings, roadmapMilestones);
     }
   }
 
@@ -1308,31 +1375,10 @@ function checkRoadmapAlignment(
   roadmapText: string,
   overviewScopeRows: ScopeRow[],
   findings: SpecFinding[],
+  parsedMilestones?: RoadmapMilestoneEntry[],
 ): void {
-  type MilestoneEntry = { name: string; order: number; done: boolean; line: number };
   const roadmapLines = roadmapText.split(/\r?\n/);
-  const milestoneEntries: MilestoneEntry[] = [];
-  let inMilestonesSection = false;
-  for (let i = 0; i < roadmapLines.length; i += 1) {
-    const trimmed = roadmapLines[i].trim();
-    if (/^##\s+Milestones\b/i.test(trimmed)) {
-      inMilestonesSection = true;
-      continue;
-    }
-    if (/^##\s+/.test(trimmed)) {
-      inMilestonesSection = false;
-      continue;
-    }
-    if (!inMilestonesSection) continue;
-    const match = roadmapLines[i].match(/^\s*-\s*\[([ xX])\]\s*\*\*(.+?)\*\*\s*(?:[-–—:]\s*)?(.*)$/);
-    if (!match) continue;
-    milestoneEntries.push({
-      name: match[2].trim(),
-      order: milestoneEntries.length,
-      done: match[1].toLowerCase() === 'x',
-      line: i + 1,
-    });
-  }
+  const milestoneEntries = parsedMilestones ?? parseRoadmapMilestones(roadmapText);
 
   if (milestoneEntries.length === 0) {
     logDebug('No milestone entries found for dependency-order check', { roadmap: roadmapPath });
@@ -1340,7 +1386,7 @@ function checkRoadmapAlignment(
   }
 
   const roadmapRel = normalizeRelPath(canonicalRoot, roadmapPath);
-  const findMilestone = (text: string): MilestoneEntry | undefined => {
+  const findMilestoneExact = (text: string): RoadmapMilestoneEntry | undefined => {
     // Exact match only: a prefix match would resolve `depends on Auth Service` to a
     // shorter `Auth` milestone and hide a genuinely unknown dependency.
     const normalized = text.trim().replace(/[;.,:]+$/, '').toLowerCase();
@@ -1350,27 +1396,28 @@ function checkRoadmapAlignment(
   // An explicit `depends on <Milestone>` note must not point at a later active milestone.
   for (const entry of milestoneEntries) {
     if (entry.done) continue;
-    const depMatch = roadmapLines[entry.line - 1].match(/\bdepends on\s+(.+)$/i);
-    if (!depMatch) continue;
-    const dependency = findMilestone(depMatch[1]);
-    if (!dependency) {
-      findings.push({
-        level: 'warn',
-        file: roadmapRel,
-        line: entry.line,
-        code: 'spec-roadmap-mismatch',
-        message: `Milestone "${entry.name}" depends on an unknown milestone "${depMatch[1].trim().replace(/[;.]+$/, '')}".`,
-      });
-      continue;
-    }
-    if (!dependency.done && dependency.order > entry.order) {
-      findings.push({
-        level: 'warn',
-        file: roadmapRel,
-        line: entry.line,
-        code: 'spec-milestone-dependency-order',
-        message: `Milestone "${entry.name}" depends on "${dependency.name}", but "${dependency.name}" is listed later in ROADMAP.md. Reorder them, or confirm the dependency is intentionally delivered in parallel.`,
-      });
+    const depNames = extractRoadmapMilestoneDependencies(roadmapLines[entry.line - 1]);
+    for (const depName of depNames) {
+      const dependency = findMilestoneExact(depName);
+      if (!dependency) {
+        findings.push({
+          level: 'warn',
+          file: roadmapRel,
+          line: entry.line,
+          code: 'spec-roadmap-mismatch',
+          message: `Milestone "${entry.name}" depends on an unknown milestone "${depName}".`,
+        });
+        continue;
+      }
+      if (!dependency.done && dependency.order > entry.order) {
+        findings.push({
+          level: 'warn',
+          file: roadmapRel,
+          line: entry.line,
+          code: 'spec-milestone-dependency-order',
+          message: `Milestone "${entry.name}" depends on "${dependency.name}", but "${dependency.name}" is listed later in ROADMAP.md. Reorder them, or confirm the dependency is intentionally delivered in parallel.`,
+        });
+      }
     }
   }
 
@@ -1385,6 +1432,7 @@ function checkRoadmapAlignment(
     const specsMatch = roadmapLines[entry.line - 1].match(/\(Specs:([^)]*)\)/i);
     if (!specsMatch) continue;
     for (const token of extractSpecTokens(specsMatch[1])) {
+      if (!CAP_ID_RE.test(token)) continue;
       const previousMilestone = milestoneForCap.get(token);
       if (previousMilestone && previousMilestone !== entry.name) {
         findings.push({
@@ -1421,8 +1469,23 @@ function checkRoadmapAlignment(
       if (!row.capId) continue;
       const listedMilestone = milestoneForCap.get(row.capId);
       const targetMilestone = row.targetMilestone.replace(/`/g, '').trim();
-      if (!listedMilestone || !targetMilestone || /^(TBD|Backlog|Excluded|\[.*\])$/i.test(targetMilestone)) continue;
-      if (listedMilestone.toLowerCase() !== targetMilestone.toLowerCase()) {
+      if (!targetMilestone || /^(TBD|Backlog|Excluded|\[.*\])$/i.test(targetMilestone)) continue;
+      const resolvedTarget = resolveRoadmapMilestone(milestoneEntries, targetMilestone);
+      if (!listedMilestone) {
+        if (row.statusTag === 'mvp' && resolvedTarget) {
+          findings.push({
+            level: 'warn',
+            file: roadmapRel,
+            line: resolvedTarget.line,
+            id: row.capId,
+            code: 'spec-roadmap-mismatch',
+            message: `Capability "${row.capId}" has Target Milestone "${targetMilestone}" in 00-overview.md but is not listed under any milestone's (Specs: ...) in ROADMAP.md.`,
+          });
+        }
+        continue;
+      }
+      const expectedName = resolvedTarget ? resolvedTarget.name : targetMilestone;
+      if (listedMilestone.toLowerCase() !== expectedName.toLowerCase()) {
         findings.push({
           level: 'warn',
           file: roadmapRel,

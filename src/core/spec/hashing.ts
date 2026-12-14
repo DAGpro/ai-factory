@@ -10,6 +10,7 @@ import {
   splitMarkdownTableRow,
   stripBomAndNormalizeLf,
   stripFencedCodeBlocks,
+  stripHtmlCommentsFromLine,
   stripHtmlCommentsOutsideInlineCode,
 } from './markdown.js';
 
@@ -80,6 +81,21 @@ export function isChangelogHeading(headingLine: string): boolean {
 
 export function isContextsMapHeading(headingLine: string): boolean {
   return headingMatchesAliases(headingLine, CONTEXTS_MAP_HEADING_ALIASES);
+}
+
+const KNOWN_NON_CHANGELOG_TAGS = new Set([
+  'contexts-map',
+  'scope-register',
+  'extensions',
+  'acceptance-criteria',
+  'open-questions',
+]);
+
+function isKnownNonChangelogHeading(headingLine: string): boolean {
+  if (isContextsMapHeading(headingLine)) return true;
+  return /^##\s+(?:\d+[.)]\s*)?(?:Master Scope Register|Layer 3\s*[—–-]\s*Extensions|Acceptance Criteria|Open Questions|Behavioral Requirements|Cross-Cutting Non-Functional Requirements|Entity Lifecycles|Domain Glossary|Product Goal)(?=$|[\s:(/—–-])/i.test(
+    headingLine.trim(),
+  );
 }
 
 function normalizeContextsMapSectionLines(lines: string[]): string[] {
@@ -172,11 +188,20 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     const tail = block.lines[idx].text;
     const match = tail.match(SECTION_MARKER_RE);
     // Only a `##` section adopts a trailing marker: carrying it onto an H1 would drop
-    // unrelated top-level content from the hash.
+    // unrelated top-level content from the hash, and a changelog marker must never hijack
+    // a known normative section.
+    const nextHeading = blocks[i + 1].headingLine ?? '';
+    const nextInlineTags = nextHeading ? extractInlineHeadingSectionTags(nextHeading) : [];
+    const markerTag = match ? match[1].toLowerCase() : '';
+    const nextConflictsWithChangelog =
+      markerTag === 'changelog' &&
+      (isKnownNonChangelogHeading(nextHeading) ||
+        nextInlineTags.some(t => KNOWN_NON_CHANGELOG_TAGS.has(t)));
     if (
       match &&
-      (match[1].toLowerCase() === 'changelog' || match[1].toLowerCase() === 'contexts-map') &&
-      /^##\s+/.test(blocks[i + 1].headingLine ?? '')
+      (markerTag === 'changelog' || markerTag === 'contexts-map') &&
+      /^##\s+/.test(nextHeading) &&
+      !nextConflictsWithChangelog
     ) {
       const contentStart = block.headingLine ? 1 : 0;
       const hasBodyContentBeforeTail = block.lines
@@ -218,17 +243,11 @@ function stripChangelogSectionsOutsideFences(body: string): string {
       let inComment = false;
       for (let j = 1; j < idx; j += 1) {
         if (block.lines[j].inFence) return false;
-        const stripped = stripHtmlCommentsOutsideInlineCode(block.lines[j].text);
-        if (block.lines[j].text.includes('<!--') && !block.lines[j].text.includes('-->')) {
-          inComment = true;
-        } else if (inComment && block.lines[j].text.includes('-->')) {
-          inComment = false;
-          continue;
-        }
-        if (inComment) continue;
-        if (stripped.trim() !== '') return false;
+        const strippedLine = stripHtmlCommentsFromLine(block.lines[j].text, inComment);
+        inComment = strippedLine.inHtmlComment;
+        if (strippedLine.outside.trim() !== '') return false;
       }
-      return true;
+      return !inComment;
     };
     const hasSectionTag = (tag: string): boolean =>
       inlineHeadingTags.includes(tag) ||
@@ -242,7 +261,10 @@ function stripChangelogSectionsOutsideFences(body: string): string {
         return Boolean(m && m[1].toLowerCase() === tag && markerBelongsToBlock(idx));
       });
 
-    if (isChangelogHeadingBlock || hasSectionTag('changelog')) {
+    const isKnownNormativeBlock =
+      Boolean(block.headingLine && isKnownNonChangelogHeading(block.headingLine)) ||
+      [...KNOWN_NON_CHANGELOG_TAGS].some(tag => hasSectionTag(tag));
+    if (isChangelogHeadingBlock || (hasSectionTag('changelog') && !isKnownNormativeBlock)) {
       continue;
     }
 

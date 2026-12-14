@@ -149,6 +149,7 @@ async function resolvePlanEntrypoint(
   planTarget: string,
   paths: Pick<SpecPaths, 'specsDir' | 'planPath' | 'fixPlanPath' | 'plansDir'>,
 ): Promise<string> {
+  const rawPlanAbs = path.resolve(canonicalRoot, planTarget);
   let planAbs = await assertBoundedPath(canonicalRoot, planTarget, 'plan');
   if (!await fs.pathExists(planAbs)) {
     throw new Error(`Plan file not found: ${planTarget}`);
@@ -178,10 +179,15 @@ async function resolvePlanEntrypoint(
       `Refusing to target non-markdown file "${planRel}" as a plan entrypoint; target a .md plan file under configured plan paths.`,
     );
   }
+  // Allow an in-project symlink located under paths.plansDir (consistent with collectActivePlanFiles),
+  // while still rejecting arbitrary files outside configured plan locations.
   const isConfiguredPlanPath =
     planAbs === paths.planPath ||
     planAbs === paths.fixPlanPath ||
-    isInsideProject(paths.plansDir, planAbs);
+    isInsideProject(paths.plansDir, planAbs) ||
+    rawPlanAbs === paths.planPath ||
+    rawPlanAbs === paths.fixPlanPath ||
+    isInsideProject(paths.plansDir, rawPlanAbs);
   if (!isConfiguredPlanPath) {
     throw new Error(
       `Refusing to target "${planRel}": expected ${normalizeRelPath(canonicalRoot, paths.planPath)}, ${normalizeRelPath(canonicalRoot, paths.fixPlanPath)}, or a plan inside ${normalizeRelPath(canonicalRoot, paths.plansDir)}.`,

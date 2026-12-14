@@ -14,6 +14,7 @@ export async function runPart7(ctx) {
     ensureSpecProject,
     ensureSpecsDir,
     extractSectionsOutsideFences,
+    extractSpecTokens,
     fs,
     getSpecStatus,
     normalizeRefSpecForHash,
@@ -23,8 +24,10 @@ export async function runPart7(ctx) {
     pinPlanSpecContext,
     readPlanAndPhaseTokens,
     runSpecCliInProcess,
+    SPEC_ID_EXACT_RE,
     traceSpecs,
     writePlanFile,
+    writeRoadmap,
     writeSpecFile,
   } = ctx;
   if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
@@ -660,6 +663,212 @@ depends_on: [spec-overview]
       console.log = prevLog;
     }
   }
+
+  // 13. Hijacked <!-- aif:section:changelog --> before a normative section (e.g. Bounded Contexts Map)
+  // must NOT strip that section from SHA-256 and must fail spec check, while localized changelogs stay supported.
+  const hijackDir = path.join(TEMP_DIR, 'hijacked-changelog-marker');
+  ensureSpecProject(hijackDir);
+  const hijackedOverviewA = `---
+id: spec-overview
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+
+<!-- aif:section:changelog -->
+## Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+
+## Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+
+## Spec Changelog
+<!-- aif:section:changelog -->
+| Version | Date | Author | Summary |
+|---|---|---|---|
+| 1.0.0 | 2026-12-01 | init | Initial |
+`;
+  const hijackedOverviewB = hijackedOverviewA.replace('| Auth |', '| Identity & Auth |');
+  assert.notEqual(
+    computeSpecHash(hijackedOverviewA),
+    computeSpecHash(hijackedOverviewB),
+    'Hijacked <!-- aif:section:changelog --> before Bounded Contexts Map must not strip map rows from SHA-256',
+  );
+  assert.equal(computeRefSpecHash(hijackedOverviewA), computeSpecHash(hijackedOverviewA));
+  assert.equal(computeRefSpecHash(hijackedOverviewB), computeSpecHash(hijackedOverviewB));
+
+  writeSpecFile(hijackDir, '00-overview.md', hijackedOverviewA);
+  writeSpecFile(hijackDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+
+## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core |
+
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL authenticate.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** u **When** l **Then** ok | \`unit\` |
+`);
+  const hijackCheck = await checkSpecs(hijackDir);
+  assert.ok(
+    hijackCheck.findings.some(
+      f => f.code === 'spec-changelog-unexpected-content' && f.level === 'fail' && f.file?.endsWith('00-overview.md'),
+    ),
+    `Hijacked changelog marker on Bounded Contexts Map must fail spec check, got: ${JSON.stringify(hijackCheck.findings)}`,
+  );
+
+  // Inline-code comment syntax before changelog marker must NOT bypass prose guard in markerBelongsToBlock.
+  const inlineCommentBeforeMarkerA = `---
+id: spec-inline-comment
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+## 1. Custom Section
+\`<!--\` normative text
+<!-- aif:section:changelog -->
+Normative sentence must stay hashed.
+`;
+  const inlineCommentBeforeMarkerB = inlineCommentBeforeMarkerA.replace('Normative sentence', 'Updated sentence');
+  assert.notEqual(
+    computeSpecHash(inlineCommentBeforeMarkerA),
+    computeSpecHash(inlineCommentBeforeMarkerB),
+    'Inline code `<!--` before changelog marker must not trick markerBelongsToBlock into dropping section',
+  );
+  assert.equal(computeRefSpecHash(inlineCommentBeforeMarkerA), computeSpecHash(inlineCommentBeforeMarkerA));
+
+  // 14. Roadmap alignment regressions (M1 depends on + Specs suffix, M2 unified milestone matching, M3 unmentioned CAP).
+  const roadmapSyncDir = path.join(TEMP_DIR, 'roadmap-milestone-alignment');
+  ensureSpecProject(roadmapSyncDir);
+  writeSpecFile(roadmapSyncDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+---   
+<!-- aif:spec-mode:modular -->
+
+## Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+
+## Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+| \`SPEC-AUTH-CAP-002\` | \`AUTH\` | Logout | \`[MVP]\` | \`SPEC-AUTH-REQ-002, SPEC-AUTH-AC-002\` | — | M2 |
+`);
+  writeSpecFile(roadmapSyncDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+
+## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core |
+| \`SPEC-AUTH-CAP-002\` | Logout | \`[MVP]\` | \`SPEC-AUTH-REQ-002, SPEC-AUTH-AC-002\` | — | Core |
+
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL log in.
+- \`SPEC-AUTH-REQ-002\` [MVP]: THE SYSTEM SHALL log out.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** u **When** l **Then** ok | \`unit\` |
+| \`SPEC-AUTH-AC-002\` | \`SPEC-AUTH-REQ-002\` | \`Positive\` | **Given** u **When** o **Then** ok | \`unit\` |
+`);
+  writeRoadmap(roadmapSyncDir, `# Project Roadmap
+
+## Milestones
+
+- [ ] **M1 Foundation** — Core login (Specs: \`SPEC-AUTH-CAP-001\`)
+- [ ] **M2 Data** — Session management; depends on M1 Foundation (Specs: \`SPEC-AUTH-CAP-002\`)
+`);
+  const cleanMilestoneCheck = await checkSpecs(roadmapSyncDir);
+  assert.ok(
+    !cleanMilestoneCheck.findings.some(f => f.code === 'spec-roadmap-mismatch' || f.code === 'spec-milestone-dependency-order'),
+    `depends on + (Specs:) and M1 -> M1 Foundation resolution must not produce false mismatch findings, got: ${JSON.stringify(cleanMilestoneCheck.findings)}`,
+  );
+
+  // Unified milestone matching in traceSpecs (--milestone M1 Foundation matches Target Milestone M1 and vice versa).
+  const traceByFullName = await traceSpecs(roadmapSyncDir, undefined, { milestones: ['M1 Foundation'] });
+  assert.deepEqual(
+    traceByFullName.capabilities.map(c => c.capId),
+    ['SPEC-AUTH-CAP-001'],
+    `spec trace --milestone "M1 Foundation" must resolve Target Milestone M1, got: ${JSON.stringify(traceByFullName.capabilities)}`,
+  );
+  const traceByShortCode = await traceSpecs(roadmapSyncDir, undefined, { milestones: ['M1'] });
+  assert.deepEqual(
+    traceByShortCode.capabilities.map(c => c.capId),
+    ['SPEC-AUTH-CAP-001'],
+  );
+
+  // M3: Omitting an [MVP] CAP with a valid Target Milestone from all (Specs: ...) annotations must warn.
+  writeRoadmap(roadmapSyncDir, `# Project Roadmap
+
+## Milestones
+
+- [ ] **M1 Foundation** — Core login (Specs: \`SPEC-AUTH-CAP-001\`)
+- [ ] **M2 Data** — Session management; depends on M1 Foundation
+`);
+  const missingSpecsAnnotationCheck = await checkSpecs(roadmapSyncDir);
+  assert.ok(
+    missingSpecsAnnotationCheck.findings.some(
+      f => f.code === 'spec-roadmap-mismatch' && f.id === 'SPEC-AUTH-CAP-002' && f.message.includes('not listed under any milestone'),
+    ),
+    `[MVP] CAP omitted from (Specs: ...) when ultra annotations are present must warn spec-roadmap-mismatch, got: ${JSON.stringify(missingSpecsAnnotationCheck.findings)}`,
+  );
+
+  // 15. Linear-time extractSpecTokens (ReDoS guard) and consistent context segment requirement.
+  const adversarialInput = `SPEC-${'A-'.repeat(16000)}A`;
+  const t0 = Date.now();
+  const adversarialTokens = extractSpecTokens(adversarialInput);
+  const elapsedMs = Date.now() - t0;
+  assert.deepEqual(adversarialTokens, []);
+  assert.ok(elapsedMs < 250, `extractSpecTokens must stay linear-time on adversarial input (took ${elapsedMs}ms)`);
+  assert.deepEqual(
+    extractSpecTokens('SPEC-AC-001 SPEC-REQ-001 SPEC-NFR-001 SPEC-NFR-AUTH-001 SPEC-AUTH-AC-001'),
+    ['SPEC-NFR-001', 'SPEC-NFR-AUTH-001', 'SPEC-AUTH-AC-001'],
+    'Context-less non-NFR IDs (SPEC-AC-001/SPEC-REQ-001) must be rejected consistently across token extraction and consumers',
+  );
+  assert.equal(SPEC_ID_EXACT_RE.test('SPEC-AC-001'), false);
+  assert.equal(SPEC_ID_EXACT_RE.test('SPEC-AUTH-AC-001'), true);
+  assert.equal(SPEC_ID_EXACT_RE.test('SPEC-NFR-001'), true);
 
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

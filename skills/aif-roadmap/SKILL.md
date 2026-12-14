@@ -1,7 +1,7 @@
 ---
 name: aif-roadmap
 description: Create or update a project roadmap with milestones, or run ultra mode to build domain-driven product specifications and sequence ROADMAP.md from them. Use when user says "roadmap", "project plan", "milestones", "what to build next", or "specify requirements".
-argument-hint: "[regular | ultra | init | context <slug> | update [<target>] | promote | accept [<target>] | roadmap-sync | spec-check | audit | status | check | topic]"
+argument-hint: "[regular | ultra | init | context <slug> | update [<target>] | promote | accept [<target>] | roadmap-sync | spec-check | audit | status | check | vision]"
 allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory audit-artifacts *) Bash(ai-factory spec *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) Bash(node references/spec-hash.mjs *) WebSearch WebFetch AskUserQuestion Questions
 disable-model-invocation: true
 ---
@@ -79,7 +79,7 @@ Parse leading mode and subcommand from `$ARGUMENTS`:
 - Leading `regular` token → strip `regular` and enter **Regular Mode** (overrides `workflow.roadmap_mode: ultra` for this run).
 - Leading `ultra` token → strip `ultra` and enter **Ultra Mode** (overrides `workflow.roadmap_mode: regular` for this run).
 - Exact `check` (without leading `ultra`) → enter **Regular Mode 3: Check Progress** (codebase scan against `ROADMAP.md` milestones; when active `paths.specs` exists, note `/aif-roadmap spec-check` if spec audit is also desired).
-- Leading spec subcommand without `ultra` (`context <slug>`, `update`, `promote`, `spec-check`, `audit`, `accept [<target>]`, `roadmap-sync`, `status`) → automatically route into **Ultra Mode** when `is_active_spec` is true (`<paths.specs>/00-overview.md` exists with BOTH `<!-- aif:spec-mode:modular -->` once AND valid YAML frontmatter `type: spec`) or `workflow.roadmap_mode: ultra`. When `is_active_spec` is false and `workflow.roadmap_mode: regular`:
+- Leading spec subcommand without `ultra` (`context <slug>`, `update`, `promote`, `spec-check`, `audit`, `accept [<target>]`, `roadmap-sync`, `status`) → automatically route into **Ultra Mode** when `is_active_spec` is true (`<paths.specs>/00-overview.md` exists with BOTH `<!-- aif:spec-mode:modular -->` once outside fenced code blocks AND valid YAML frontmatter `type: spec`) or `workflow.roadmap_mode: ultra`. When `is_active_spec` is false and `workflow.roadmap_mode: regular`:
   - `spec-check`, `audit`, `promote`, `context`, `accept`, `roadmap-sync`, `status` → report that no active specs exist in `paths.specs` and offer `/aif-roadmap ultra init` (or stop without mutating files);
   - `update` → fall back to **Regular Mode** (Mode 1 if `paths.roadmap` is missing, Mode 2 otherwise) and treat the remainder as the requested `ROADMAP.md` changes, preserving pre-ultra behavior; ultra updates require `ultra update` or active specs;
   - `init` without leading `ultra` → treat as free-text vision in **Regular Mode** unless `workflow.roadmap_mode: ultra` (or ask if the user meant `/aif-roadmap ultra init`).
@@ -161,7 +161,7 @@ Read in full before starting:
 4. [Spec file templates](references/SPEC-TEMPLATES.md)
 
 Workflow:
-0. **Resume check:** if `<paths.specs>/.drafts/<slug>.json` exists from an interrupted session, show its confirmed layer decisions and ask whether to resume from the first unresolved layer, restart, or discard it. `.drafts/` is internal non-markdown checkpoint state (ignored by spec discovery, which only surfaces `.md`, and by the legacy safety check).
+0. **Resume check:** if `<paths.specs>/.drafts/<slug>.json` exists from an interrupted session, show its confirmed layer decisions and ask whether to resume from the first unresolved layer, restart, or discard it. `.drafts/` stores internal `.json` checkpoint state (do not place `.md` files there; spec discovery flags nested markdown files).
 1. Run the Legacy `paths.specs` Safety Check. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `ultra init` or confirm creating overview first). Read `00-overview.md` and only sibling `<NN>-*.md` files linked via `depends_on` or `Cross-Context Interactions` (avoid loading unrelated context files) to detect cross-context dependencies.
 2. **Layer 1 (Work Model & Presets):** Present 2–4 business modes/presets from basic to advanced and get user selection. After confirmation, checkpoint confirmed decisions to `<paths.specs>/.drafts/<slug>.json` (`layer`, `decisions`, `open_questions`, `updated`).
 3. **Layer 2 (Core Functionality & Domino Effect):** Present implementation options with pros/limitations and **cross-context domino impact** on sibling contexts; confirm choices, then update the checkpoint.

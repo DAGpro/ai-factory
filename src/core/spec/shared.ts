@@ -11,7 +11,7 @@ import type {
   SpecPolicy,
 } from './types.js';
 import { computeSpecHash, isContextsMapHeading, SPEC_HASH_NORMALIZATION_VERSION, toScalarString, toStringArray } from './hashing.js';
-import { SPEC_ID_BODY_PATTERN } from './ids.js';
+import { isValidSpecId } from './ids.js';
 import { logDebug } from './log.js';
 import {
   compareCodePoints,
@@ -87,7 +87,7 @@ export const VALID_SPEC_STATUSES = new Set(['draft', 'accepted', 'superseded']);
 // Section anchors are the language-independent contract; these heading aliases are a best-effort
 // fallback for specs whose human-readable headings were translated and whose anchor was lost.
 // Mirrored byte-for-byte in skills/aif-roadmap/references/spec-hash.mjs (see hash parity tests).
-const DECLARED_SPEC_ID_RE = new RegExp(`^(?:\\s*(?:[-*]|\\d+[.)])|\\|)\\s*\`(${SPEC_ID_BODY_PATTERN})\``, 'gm');
+const DECLARED_SPEC_ID_RE = /^(?:\s*(?:[-*]|\d+[.)])|\|)\s*`([A-Z0-9-]+)`/gm;
 export function detectDependencyCycles(adjacency: Map<string, string[]>): string[][] {
   const cycles: string[][] = [];
   const visiting = new Set<string>();
@@ -622,6 +622,7 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
   let match: RegExpExecArray | null;
   while ((match = DECLARED_SPEC_ID_RE.exec(stripped)) !== null) {
     const id = match[1];
+    if (!isValidSpecId(id)) continue;
     const isCap = /^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id);
     // CAPs are declared canonically in 00-overview.md Master Scope Register and referenced in context Layer 3.
     if (!isOverview && isCap) {

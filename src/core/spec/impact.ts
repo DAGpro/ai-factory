@@ -297,7 +297,8 @@ export async function analyzeSpecImpact(
     matchedArtifacts.length > 0 ||
     affectedCaps.size > 0 ||
     affectedReqs.size > 0 ||
-    affectedAcs.size > 0;
+    affectedAcs.size > 0 ||
+    affectedPlans.size > 0;
 
   logDebug('Completed spec downstream impact analysis', {
     target: cleanTarget,

@@ -77,6 +77,21 @@ function isContextsMapHeading(headingLine) {
   return headingMatchesAliases(headingLine, CONTEXTS_MAP_HEADING_ALIASES);
 }
 
+const KNOWN_NON_CHANGELOG_TAGS = new Set([
+  'contexts-map',
+  'scope-register',
+  'extensions',
+  'acceptance-criteria',
+  'open-questions',
+]);
+
+function isKnownNonChangelogHeading(headingLine) {
+  if (isContextsMapHeading(headingLine)) return true;
+  return /^##\s+(?:\d+[.)]\s*)?(?:Master Scope Register|Layer 3\s*[—–-]\s*Extensions|Acceptance Criteria|Open Questions|Behavioral Requirements|Cross-Cutting Non-Functional Requirements|Entity Lifecycles|Domain Glossary|Product Goal)(?=$|[\s:(/—–-])/i.test(
+    headingLine.trim(),
+  );
+}
+
 function compareCodePoints(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -485,10 +500,18 @@ function stripChangelogSectionsOutsideFences(body) {
     const match = tail.match(SECTION_MARKER_RE);
     // Only a `##` section adopts a trailing marker: carrying it onto an H1 would drop
     // unrelated top-level content from the hash.
+    const nextHeading = blocks[i + 1].headingLine ?? '';
+    const nextInlineTags = nextHeading ? extractInlineHeadingSectionTags(nextHeading) : [];
+    const markerTag = match ? match[1].toLowerCase() : '';
+    const nextConflictsWithChangelog =
+      markerTag === 'changelog' &&
+      (isKnownNonChangelogHeading(nextHeading) ||
+        nextInlineTags.some(t => KNOWN_NON_CHANGELOG_TAGS.has(t)));
     if (
       match &&
-      (match[1].toLowerCase() === 'changelog' || match[1].toLowerCase() === 'contexts-map') &&
-      /^##\s+/.test(blocks[i + 1].headingLine ?? '')
+      (markerTag === 'changelog' || markerTag === 'contexts-map') &&
+      /^##\s+/.test(nextHeading) &&
+      !nextConflictsWithChangelog
     ) {
       const contentStart = block.headingLine ? 1 : 0;
       const hasBodyContentBeforeTail = block.lines
@@ -526,17 +549,11 @@ function stripChangelogSectionsOutsideFences(body) {
       let inComment = false;
       for (let j = 1; j < idx; j += 1) {
         if (block.lines[j].inFence) return false;
-        const stripped = stripHtmlCommentsOutsideInlineCode(block.lines[j].text);
-        if (block.lines[j].text.includes('<!--') && !block.lines[j].text.includes('-->')) {
-          inComment = true;
-        } else if (inComment && block.lines[j].text.includes('-->')) {
-          inComment = false;
-          continue;
-        }
-        if (inComment) continue;
-        if (stripped.trim() !== '') return false;
+        const strippedLine = stripHtmlCommentsFromLine(block.lines[j].text, inComment);
+        inComment = strippedLine.inHtmlComment;
+        if (strippedLine.outside.trim() !== '') return false;
       }
-      return true;
+      return !inComment;
     };
     const hasSectionTag = (tag) =>
       inlineHeadingTags.includes(tag) ||
@@ -550,7 +567,10 @@ function stripChangelogSectionsOutsideFences(body) {
         return Boolean(m && m[1].toLowerCase() === tag && markerBelongsToBlock(idx));
       });
 
-    if (isChangelogHeadingBlock || hasSectionTag('changelog')) {
+    const isKnownNormativeBlock =
+      Boolean(block.headingLine && isKnownNonChangelogHeading(block.headingLine)) ||
+      [...KNOWN_NON_CHANGELOG_TAGS].some(tag => hasSectionTag(tag));
+    if (isChangelogHeadingBlock || (hasSectionTag('changelog') && !isKnownNormativeBlock)) {
       continue;
     }
 
@@ -568,6 +588,51 @@ function stripChangelogSectionsOutsideFences(body) {
   return splitFencedSegments(reassembled)
     .map(seg => (seg.inFence ? seg.lines.join('\n') : stripHtmlCommentsOutsideInlineCode(seg.lines.join('\n'))))
     .join('\n');
+}
+
+function stripHtmlCommentsFromLine(line, startInComment) {
+  let outside = '';
+  let inComment = startInComment;
+  let i = 0;
+
+  while (i < line.length) {
+    if (inComment) {
+      const end = line.indexOf('-->', i);
+      if (end < 0) {
+        return { outside, inHtmlComment: true };
+      }
+      i = end + 3;
+      inComment = false;
+      continue;
+    }
+
+    if (line[i] === '`') {
+      let runLen = 0;
+      while (i + runLen < line.length && line[i + runLen] === '`') {
+        runLen += 1;
+      }
+      const closedAt = findClosingBacktickRunOnLine(line, i + runLen, runLen);
+      if (closedAt >= 0) {
+        outside += line.slice(i, closedAt);
+        i = closedAt;
+        continue;
+      }
+      outside += line.slice(i, i + runLen);
+      i += runLen;
+      continue;
+    }
+
+    if (line.startsWith('<!--', i)) {
+      inComment = true;
+      i += 4;
+      continue;
+    }
+
+    outside += line[i];
+    i += 1;
+  }
+
+  return { outside, inHtmlComment: inComment };
 }
 
 function findClosingBacktickRunInParagraph(text, start, runLen) {
