@@ -185,15 +185,23 @@ version: 1.0.0
 
   //     (d) CLI --format invalid --json rejects invalid format; already-up-to-date pin reports cleanly
   let badFormatExit = 0;
+  let badFormatStderr = '';
   try {
     execFileSync(process.execPath, [cliPath, 'spec', 'check', '--format', 'invalid', '--json'], {
       cwd: scopedDir,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (err) {
     badFormatExit = exitCodeFromError(err);
+    badFormatStderr = String(err.stderr ?? '');
   }
   assert.equal(badFormatExit, 1, 'spec check --format invalid --json must reject invalid --format');
+  assert.match(
+    JSON.parse(badFormatStderr).error,
+    /Unsupported --format "invalid"/,
+    'JSON-mode errors must be reported on stderr',
+  );
 
   const noopPinOut = execFileSync(process.execPath, [
     cliPath, 'spec', 'pin', identityPlanRel,
@@ -976,8 +984,9 @@ Specs:
 `);
   const blockedRefreshRes = await runSpecCliInProcess(scopedDir, ['pin', partialRefreshPlanRel, '--json']);
   assert.equal(blockedRefreshRes.status, 1, 'Flagless spec pin refresh must refuse to drop unresolved refs');
+  const blockedRefreshError = JSON.parse(blockedRefreshRes.stderr.slice(blockedRefreshRes.stderr.indexOf('{')));
   assert.match(
-    JSON.parse(blockedRefreshRes.stdout).error,
+    blockedRefreshError.error,
     /Refusing to drop 2 spec reference\(s\)/,
     'Flagless spec pin refresh must explain the dropped refs and point to --prune',
   );

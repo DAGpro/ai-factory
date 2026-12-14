@@ -1,0 +1,466 @@
+// Regression coverage for the four external reviews of feat/roadmap-ultra-specs:
+// pin content preservation, pin --check path validation, dependency pin completeness,
+// Contexts Map link validation, hash alias precision, and comment-aware counting.
+export async function runPart7(ctx) {
+  const {
+    TEMP_DIR,
+    analyzeSpecImpact,
+    assert,
+    checkPlanSpecPins,
+    checkSpecs,
+    computeRefSpecHash,
+    computeSpecHash,
+    countOpenQuestions,
+    ensureSpecProject,
+    ensureSpecsDir,
+    extractSectionsOutsideFences,
+    fs,
+    getSpecStatus,
+    normalizeRefSpecForHash,
+    normalizeSpecForHash,
+    parsePlanSpecContext,
+    path,
+    pinPlanSpecContext,
+    readPlanAndPhaseTokens,
+    runSpecCliInProcess,
+    traceSpecs,
+    writePlanFile,
+    writeSpecFile,
+  } = ctx;
+  if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
+  if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
+  if (ctx.checkPlanSpecPins === undefined) throw new Error('spec split: missing context value checkPlanSpecPins');
+  if (ctx.checkSpecs === undefined) throw new Error('spec split: missing context value checkSpecs');
+  if (ctx.computeRefSpecHash === undefined) throw new Error('spec split: missing context value computeRefSpecHash');
+  if (ctx.computeSpecHash === undefined) throw new Error('spec split: missing context value computeSpecHash');
+  if (ctx.countOpenQuestions === undefined) throw new Error('spec split: missing context value countOpenQuestions');
+  if (ctx.ensureSpecProject === undefined) throw new Error('spec split: missing context value ensureSpecProject');
+  if (ctx.extractSectionsOutsideFences === undefined) throw new Error('spec split: missing context value extractSectionsOutsideFences');
+  if (ctx.fs === undefined) throw new Error('spec split: missing context value fs');
+  if (ctx.path === undefined) throw new Error('spec split: missing context value path');
+  if (ctx.pinPlanSpecContext === undefined) throw new Error('spec split: missing context value pinPlanSpecContext');
+  if (ctx.runSpecCliInProcess === undefined) throw new Error('spec split: missing context value runSpecCliInProcess');
+  if (ctx.writePlanFile === undefined) throw new Error('spec split: missing context value writePlanFile');
+  if (ctx.writeSpecFile === undefined) throw new Error('spec split: missing context value writeSpecFile');
+
+  const writeOverview = (dir) => writeSpecFile(dir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Preset | Status |
+|---|---|---|---|---|---|
+| 1 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  const writeContext = (dir, fileName, id, dependsOn = []) =>
+    writeSpecFile(dir, fileName, `---
+id: ${id}
+type: spec
+status: accepted
+version: 1.0.0
+${dependsOn.length > 0 ? `depends_on: [${dependsOn.join(', ')}]\n` : ''}---
+<!-- aif:spec-mode:modular -->
+# ${id}
+
+## 6. Requirements
+- \`${id.toUpperCase()}-REQ-001\` [MVP]: THE SYSTEM SHALL behave.
+`);
+
+  // 1. Pin regenerates only canonical lines: tasks, subsections, and H1 appendices survive.
+  const preserveDir = path.join(TEMP_DIR, 'pin-preserves-content');
+  ensureSpecProject(preserveDir);
+  writeOverview(preserveDir);
+  writeContext(preserveDir, '01-auth.md', 'spec-auth');
+  const preservePlanRel = '.ai-factory/plans/preserve-plan.md';
+  writePlanFile(preserveDir, 'preserve-plan.md', `# Preserve Plan
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified) trailing note
+- .ai-factory/specs/01-auth.md
+Reviewer note that must survive.
+
+### Phase 1: Setup
+- [ ] Task 1: must survive pinning
+
+# Appendix
+Appendix prose must survive pinning.
+`);
+  await pinPlanSpecContext(preserveDir, preservePlanRel);
+  const preservedPlan = fs.readFileSync(path.join(preserveDir, preservePlanRel), 'utf8');
+  for (const fragment of [
+    'Reviewer note that must survive.',
+    '### Phase 1: Setup',
+    '- [ ] Task 1: must survive pinning',
+    '# Appendix',
+    'Appendix prose must survive pinning.',
+  ]) {
+    assert.ok(preservedPlan.includes(fragment), `spec pin must preserve "${fragment}", got:\n${preservedPlan}`);
+  }
+  assert.equal(
+    (preservedPlan.match(/^##\s+Spec Context(?:\s|$)/gim) ?? []).length,
+    1,
+    'spec pin must keep exactly one ## Spec Context section',
+  );
+  assert.equal(
+    (preservedPlan.match(/01-auth\.md` \(Version/g) ?? []).length,
+    1,
+    `spec pin must not duplicate a malformed pin bullet alongside its canonical replacement:\n${preservedPlan}`,
+  );
+  assert.equal(
+    (preservedPlan.match(/^\s*[-*+]\s+.*01-auth\.md/gm) ?? []).length,
+    1,
+    `spec pin must not keep a lenient no-backtick pin bullet next to the canonical one:\n${preservedPlan}`,
+  );
+  const preserveCheck = await checkSpecs(preserveDir);
+  assert.ok(
+    !preserveCheck.findings.some(f => f.message.includes('2 ## Spec Context')),
+    `Preserved plan must not report a duplicate Spec Context: ${JSON.stringify(preserveCheck.findings)}`,
+  );
+
+  // H1 `# Appendix` after `## Spec Context` closes the section for readers too, so
+  // appendix `.md` bullets and `In-Scope Requirements:` prose do not leak into pin parsing.
+  const h1BoundaryPlanRel = '.ai-factory/plans/h1-boundary-plan.md';
+  writePlanFile(preserveDir, 'h1-boundary-plan.md', `# H1 Boundary Plan
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+
+# Appendix
+In-Scope Requirements: SPEC-APP-REQ-999
+- \`docs/appendix-notes.md\` (Version: 1.0.0)
+`);
+  const parsedH1Refs = parsePlanSpecContext(fs.readFileSync(path.join(preserveDir, h1BoundaryPlanRel), 'utf8'));
+  assert.equal(parsedH1Refs.length, 1, 'parsePlanSpecContext must stop at an H1 heading');
+  assert.equal(parsedH1Refs[0].specFile, '.ai-factory/specs/01-auth.md');
+  const h1Tokens = await readPlanAndPhaseTokens(preserveDir, path.join(preserveDir, h1BoundaryPlanRel));
+  assert.ok(
+    !h1Tokens.inScopeTokens.has('SPEC-APP-REQ-999'),
+    'In-Scope Requirements under an H1 appendix must not be read as ## Spec Context',
+  );
+  await pinPlanSpecContext(preserveDir, h1BoundaryPlanRel);
+  const h1PinCheck = await checkPlanSpecPins(preserveDir, h1BoundaryPlanRel);
+  assert.equal(h1PinCheck.status, 'pass', `H1 appendix bullets must not fail pin --check: ${JSON.stringify(h1PinCheck.issues)}`);
+
+  // 2. A commented-out stale Spec Context above the real one must not create a second block.
+  const commentedDir = path.join(TEMP_DIR, 'pin-commented-duplicate');
+  ensureSpecProject(commentedDir);
+  writeOverview(commentedDir);
+  writeContext(commentedDir, '01-auth.md', 'spec-auth');
+  const commentedPlanRel = '.ai-factory/plans/commented-plan.md';
+  writePlanFile(commentedDir, 'commented-plan.md', `# Commented Plan
+
+<!--
+## Spec Context
+Specs:
+- \`.ai-factory/specs/99-stale.md\` (Version: 0.0.1, Status: draft, SHA256: deadbeef)
+-->
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+
+## Tasks
+- [ ] Task 1
+`);
+  await pinPlanSpecContext(commentedDir, commentedPlanRel);
+  // The old code re-inserted a live block, then refused to fix the duplicate on the next run.
+  await pinPlanSpecContext(commentedDir, commentedPlanRel);
+  const commentedPlan = fs.readFileSync(path.join(commentedDir, commentedPlanRel), 'utf8');
+  assert.ok(commentedPlan.includes('99-stale'), 'Commented-out stale pin content must be preserved');
+  const commentedCheck = await checkSpecs(commentedDir);
+  assert.ok(
+    !commentedCheck.findings.some(f => f.message.includes('2 ## Spec Context')),
+    `Commented duplicate must not become a live duplicate: ${JSON.stringify(commentedCheck.findings)}`,
+  );
+
+  // 3. An explicit --dir that does not exist is a typo and must never PASS.
+  const dirTypoDir = path.join(TEMP_DIR, 'pin-dir-typo');
+  ensureSpecProject(dirTypoDir);
+  const dirTypoRes = await runSpecCliInProcess(dirTypoDir, ['check', '--dir', 'missing-specs']);
+  assert.equal(dirTypoRes.status, 1, 'spec check --dir <missing> must exit 1');
+  assert.ok(
+    dirTypoRes.stderr.includes('Specification directory not found'),
+    `spec check --dir <missing> must explain the missing directory, got: ${dirTypoRes.stderr}`,
+  );
+  const dirTypoPinRes = await runSpecCliInProcess(dirTypoDir, [
+    'pin',
+    '--check',
+    '--all-plans',
+    '--dir',
+    'missing-specs',
+  ]);
+  assert.equal(dirTypoPinRes.status, 1, 'spec pin --check --dir <missing> must exit 1');
+  await assert.rejects(
+    checkPlanSpecPins(dirTypoDir, '.ai-factory/plans/any.md', { specsDirOverride: 'missing-specs' }),
+    /Specification directory not found/,
+    'checkPlanSpecPins must reject a nonexistent --dir override',
+  );
+
+  // 4. Pinned Spec Context must contain the transitive depends_on closure.
+  const depsDir = path.join(TEMP_DIR, 'pin-transitive-deps');
+  ensureSpecProject(depsDir);
+  writeOverview(depsDir);
+  writeContext(depsDir, '01-auth.md', 'spec-auth', ['spec-security']);
+  writeContext(depsDir, '02-security.md', 'spec-security');
+  const depsPlanRel = '.ai-factory/plans/deps-plan.md';
+  writePlanFile(depsDir, 'deps-plan.md', `# Deps Plan
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+`);
+  const depsBefore = await checkPlanSpecPins(depsDir, depsPlanRel);
+  assert.ok(
+    depsBefore.issues.some(issue => issue.state === 'dependency-pin-missing' && issue.message.includes('spec-security')),
+    `pin --check must flag a missing transitive dependency, got: ${JSON.stringify(depsBefore.issues)}`,
+  );
+  const depsCheckBefore = await checkSpecs(depsDir);
+  assert.ok(
+    depsCheckBefore.findings.some(f => f.code === 'spec-context-invalid' && f.message.includes('transitive dependency')),
+    `spec check must flag a missing transitive dependency, got: ${JSON.stringify(depsCheckBefore.findings)}`,
+  );
+  const depsPin = await pinPlanSpecContext(depsDir, depsPlanRel);
+  assert.ok(
+    depsPin.pinned.some(entry => entry.file.endsWith('02-security.md')),
+    `spec pin must follow depends_on transitively, got: ${JSON.stringify(depsPin.pinned)}`,
+  );
+  const depsAfter = await checkPlanSpecPins(depsDir, depsPlanRel);
+  assert.ok(
+    !depsAfter.issues.some(issue => issue.state === 'dependency-pin-missing'),
+    `Re-pinned plan must satisfy dependency closure, got: ${JSON.stringify(depsAfter.issues)}`,
+  );
+
+  // External specs outside paths.specs also enforce transitive depends_on closure.
+  const extDepsDir = path.join(TEMP_DIR, 'external-spec-transitive-deps');
+  ensureSpecProject(extDepsDir);
+  writeOverview(extDepsDir);
+  writeContext(extDepsDir, '02-security.md', 'spec-security');
+  fs.mkdirSync(path.join(extDepsDir, 'docs', 'specs'), { recursive: true });
+  fs.writeFileSync(path.join(extDepsDir, 'docs', 'specs', 'ext-auth.md'), `---
+id: spec-ext-auth
+type: spec
+status: accepted
+version: 1.0.0
+depends_on: [spec-security]
+---
+<!-- aif:spec-mode:modular -->
+# External Auth
+`);
+  const extPlanRel = '.ai-factory/plans/ext-deps-plan.md';
+  writePlanFile(extDepsDir, 'ext-deps-plan.md', `# External Deps Plan
+
+## Spec Context
+Specs:
+- \`docs/specs/ext-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+`);
+  const extPinCheck = await checkPlanSpecPins(extDepsDir, extPlanRel);
+  assert.ok(
+    extPinCheck.issues.some(issue => issue.state === 'dependency-pin-missing' && issue.message.includes('spec-security')),
+    `pin --check must enforce transitive dependencies on external specs too, got: ${JSON.stringify(extPinCheck.issues)}`,
+  );
+
+  // 5. Bounded Contexts Map may only link discovered active specs.
+  const mapDir = path.join(TEMP_DIR, 'contexts-map-link-validation');
+  ensureSpecsDir(mapDir);
+  fs.writeFileSync(path.join(mapDir, 'README.md'), '# Readme\n');
+  writeSpecFile(mapDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Preset | Status |
+|---|---|---|---|---|---|
+| 1 | \`AUTH\` | [Authentication](01-auth.md) | Auth | Standard | accepted |
+| 2 | \`README\` | [Readme](../README.md) | Readme | Standard | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-README-CAP-001\` | \`README\` | Bogus | \`[MVP]\` | - | - | M1 |
+`);
+  writeContext(mapDir, '01-auth.md', 'spec-auth');
+  writeSpecFile(mapDir, '02-legacy.md', `# Legacy markdown without spec metadata\n`);
+  const mapCheck = await checkSpecs(mapDir);
+  assert.ok(
+    mapCheck.findings.some(f => f.code === 'spec-broken-link' && f.message.includes('README.md')),
+    `Contexts Map must reject links outside the spec set, got: ${JSON.stringify(mapCheck.findings)}`,
+  );
+  assert.ok(
+    mapCheck.findings.some(f => f.code === 'spec-unknown-link' && f.message.includes('unknown context "README"')),
+    `Rejected Contexts Map links must not register known context names, got: ${JSON.stringify(mapCheck.findings)}`,
+  );
+
+  const inactiveMapDir = path.join(TEMP_DIR, 'contexts-map-inactive-link');
+  ensureSpecsDir(inactiveMapDir);
+  writeSpecFile(inactiveMapDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Preset | Status |
+|---|---|---|---|---|---|
+| 1 | \`LEGACY\` | [02-legacy.md](02-legacy.md) | Legacy | Standard | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  writeSpecFile(inactiveMapDir, '02-legacy.md', `# Legacy markdown without spec metadata\n`);
+  const inactiveMapCheck = await checkSpecs(inactiveMapDir);
+  assert.ok(
+    inactiveMapCheck.findings.some(f => f.code === 'spec-broken-link' && f.message.includes('not an active modular specification')),
+    `Contexts Map must reject inactive markdown, got: ${JSON.stringify(inactiveMapCheck.findings)}`,
+  );
+
+  // 6. Heading aliases are exact: `## Changelog Policy` is normative and must be hashed.
+  const policySpec = `---\nid: spec-policy\ntype: spec\nstatus: accepted\n---\n<!-- aif:spec-mode:modular -->\n# Policy\n\n## Changelog Policy\nRetention: 30 days.\n`;
+  assert.notEqual(
+    computeSpecHash(policySpec),
+    computeSpecHash(policySpec.replace('30 days', '90 days')),
+    '## Changelog Policy is a normative section and must affect the hash',
+  );
+  assert.equal(
+    computeRefSpecHash(policySpec),
+    computeSpecHash(policySpec),
+    'CLI and standalone hashing must agree on ## Changelog Policy',
+  );
+  const changelogSpec = `${policySpec}\n## Changelog\n- v1\n`;
+  assert.equal(
+    computeSpecHash(changelogSpec),
+    computeSpecHash(changelogSpec.replace('- v1', '- v2')),
+    '## Changelog remains excluded from the hash',
+  );
+  assert.equal(normalizeRefSpecForHash(changelogSpec), normalizeSpecForHash(changelogSpec));
+
+  // A changelog marker inside a `###` subsection (even after prose/fences) must not exclude
+  // its normative `##` parent, and an H1 after a changelog block must stay hashed.
+  const markerSpec = `---\nid: spec-marker\ntype: spec\nstatus: accepted\n---\n# Marker\n\n## Requirements\nRule A.\n\n### History\n<!-- aif:section:changelog -->\nold note\n`;
+  assert.notEqual(
+    computeSpecHash(markerSpec),
+    computeSpecHash(markerSpec.replace('old note', 'new note')),
+    'A changelog marker under ### must not exclude the normative ## section',
+  );
+  assert.equal(computeRefSpecHash(markerSpec), computeSpecHash(markerSpec));
+  const proseBeforeMarkerSpec = `---\nid: spec-prose-marker\ntype: spec\nstatus: accepted\n---\n# Prose Marker\n\n## Requirements\nRule A.\n\n### History\nNotes before marker:\n\`\`\`\n# fenced\n\`\`\`\n<!-- aif:section:changelog -->\nold note\n`;
+  assert.notEqual(
+    computeSpecHash(proseBeforeMarkerSpec),
+    computeSpecHash(proseBeforeMarkerSpec.replace('Rule A.', 'Rule B.')),
+    'A changelog marker after prose/fence inside ### must not exclude the normative ## section',
+  );
+  assert.equal(computeRefSpecHash(proseBeforeMarkerSpec), computeSpecHash(proseBeforeMarkerSpec));
+  const appendixSpec = `---\nid: spec-appendix\ntype: spec\nstatus: accepted\n---\n# Appendix Spec\n\n## Changelog\n- v1\n\n# Appendix\nnormative appendix\n`;
+  assert.notEqual(
+    computeSpecHash(appendixSpec),
+    computeSpecHash(appendixSpec.replace('normative appendix', 'normative appendix changed')),
+    'Text under an H1 after a changelog must stay hashed',
+  );
+  assert.equal(computeRefSpecHash(appendixSpec), computeSpecHash(appendixSpec));
+  const trailingMarkerSpec = `---\nid: spec-trailing-marker\ntype: spec\nstatus: accepted\n---\n# Trailing Marker\n\n## Changelog\n- v1\n<!-- aif:section:changelog -->\n\n# Appendix\nnormative appendix\n`;
+  assert.notEqual(
+    computeSpecHash(trailingMarkerSpec),
+    computeSpecHash(trailingMarkerSpec.replace('normative appendix', 'normative appendix changed')),
+    'A redundant changelog marker must not be carried onto a following H1',
+  );
+  assert.equal(computeRefSpecHash(trailingMarkerSpec), computeSpecHash(trailingMarkerSpec));
+
+  // 7. Open Questions ignore HTML comments (resolved/commented items are not open).
+  const openQuestionSections = extractSectionsOutsideFences(`# X
+
+## Open Questions
+- [ ] Real question
+<!--
+- [ ] Commented-out old question
+-->
+- [x] Resolved question
+`);
+  assert.equal(
+    countOpenQuestions(openQuestionSections),
+    1,
+    'countOpenQuestions must ignore HTML comments and resolved checkboxes',
+  );
+
+  // 8. An existing but unreadable spec is reported instead of silently vanishing.
+  if (process.platform !== 'win32' && process.getuid?.() !== 0) {
+    const unreadableDir = path.join(TEMP_DIR, 'unreadable-spec');
+    ensureSpecProject(unreadableDir);
+    writeOverview(unreadableDir);
+    writeContext(unreadableDir, '01-auth.md', 'spec-auth');
+    const unreadableFile = writeSpecFile(unreadableDir, '02-secret.md', `---
+id: spec-secret
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Secret
+`);
+    fs.chmodSync(unreadableFile, 0o000);
+    try {
+      const unreadableCheck = await checkSpecs(unreadableDir);
+      assert.ok(
+        unreadableCheck.findings.some(
+          f => f.code === 'spec-unreadable-file' && f.file.endsWith('02-secret.md'),
+        ),
+        `Unreadable spec must be reported, got: ${JSON.stringify(unreadableCheck.findings)}`,
+      );
+      writePlanFile(unreadableDir, 'unreadable-plan.md', '# Unreadable Plan\n');
+      await assert.rejects(
+        getSpecStatus(unreadableDir),
+        /Unable to read spec file/,
+        'getSpecStatus must reject unreadable spec files',
+      );
+      await assert.rejects(
+        pinPlanSpecContext(unreadableDir, '.ai-factory/plans/unreadable-plan.md'),
+        /Unable to read spec file/,
+        'pinPlanSpecContext must reject unreadable spec files',
+      );
+      await assert.rejects(
+        checkPlanSpecPins(unreadableDir, undefined, { allPlans: true }),
+        /Unable to read spec file/,
+        'checkPlanSpecPins must reject unreadable spec files',
+      );
+      await assert.rejects(
+        traceSpecs(unreadableDir),
+        /Unable to read spec file/,
+        'traceSpecs must reject unreadable spec files',
+      );
+      await assert.rejects(
+        analyzeSpecImpact(unreadableDir, 'spec-auth'),
+        /Unable to read spec file/,
+        'analyzeSpecImpact must reject unreadable spec files',
+      );
+    } finally {
+      fs.chmodSync(unreadableFile, 0o644);
+    }
+  }
+
+  console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
+}

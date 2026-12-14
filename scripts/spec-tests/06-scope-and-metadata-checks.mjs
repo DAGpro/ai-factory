@@ -629,10 +629,11 @@ Specs:
     'spec impact must reject targets outside the project',
   );
 
-  const unknownFailOn = await runSpecCliInProcess(parseGuardDir, ['check', '--fail-on', 'not-a-code', '--json']);
+  const unknownFailOn = await runSpecCliInProcess(parseGuardDir, ['check', '--fail-on', 'not-a-code']);
+  assert.equal(unknownFailOn.status, 1, 'Unknown --fail-on codes must be rejected, not silently ignored');
   assert.ok(
-    unknownFailOn.stderr.includes('unknown --fail-on finding code'),
-    `Unknown --fail-on codes must warn on stderr, got: ${unknownFailOn.stderr}`,
+    unknownFailOn.stderr.includes('Unknown --fail-on finding code'),
+    `Unknown --fail-on codes must error on stderr, got: ${unknownFailOn.stderr}`,
   );
 
   // An existing but empty Bounded Contexts Map must not fall back to the whole overview.
@@ -1205,6 +1206,4 @@ depends_on: [spec-overview]
     ),
     `A dependency must not prefix-match a shorter milestone name, got: ${JSON.stringify(milestoneOrderCheck.findings)}`,
   );
-
-  console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

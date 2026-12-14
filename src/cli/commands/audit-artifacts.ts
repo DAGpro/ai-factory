@@ -2,7 +2,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import chalk from 'chalk';
 import { readTextFile } from '../../utils/fs.js';
-import { parseFrontmatterObject } from '../../utils/frontmatter.js';
+import { inspectFrontmatterObject } from '../../utils/frontmatter.js';
 import {
   compareCodePoints,
   detectDependencyCycles,
@@ -92,17 +92,17 @@ function toFieldValues(value: unknown): string[] {
   return [];
 }
 
-function parseFrontmatter(content: string): Record<string, string[]> | null {
-  const parsed = parseFrontmatterObject(content);
-  if (!parsed) {
-    return null;
+function inspectFrontmatter(content: string): { kind: 'none' | 'invalid' } | { kind: 'valid'; fields: Record<string, string[]> } {
+  const inspected = inspectFrontmatterObject(content);
+  if (inspected.kind !== 'valid') {
+    return { kind: inspected.kind };
   }
 
   const fields: Record<string, string[]> = {};
-  for (const [key, value] of Object.entries(parsed)) {
+  for (const [key, value] of Object.entries(inspected.fields)) {
     fields[key] = toFieldValues(value);
   }
-  return fields;
+  return { kind: 'valid', fields };
 }
 
 function first(fields: Record<string, string[]>, key: string): string | undefined {
@@ -171,12 +171,13 @@ async function collectMarkdownFiles(projectDir: string, targets: string[], isExp
     }
 
     const stats = await fs.lstat(currentPath);
-    const statTarget = stats.isSymbolicLink() ? canonicalPath : currentPath;
     const targetStats = stats.isSymbolicLink() ? await fs.stat(canonicalPath) : stats;
 
     if (targetStats.isFile()) {
-      if (statTarget.endsWith('.md')) {
-        files.add(statTarget);
+      if (canonicalPath.endsWith('.md')) {
+        // Always record the canonical path: a cwd reached through a symlink must not
+        // leak into artifact.file and break relation matching.
+        files.add(canonicalPath);
       }
       return;
     }
@@ -388,6 +389,7 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
   const { files: markdownFiles, findings: collectionFindings } = await collectMarkdownFiles(projectDir, targets, explicitTargets);
   const artifacts: ArtifactRecord[] = [];
   const implicitSpecRefs = new Set<string>();
+  const frontmatterFindings: Finding[] = [];
   let markdownWithoutMetadata = 0;
 
   // Only real plan artifacts may implicitly reference specs: documentation examples of
@@ -411,7 +413,8 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
     const content = await readTextFile(file);
     if (!content) continue;
 
-    const fields = parseFrontmatter(content);
+    const inspected = inspectFrontmatter(content);
+    const fields = inspected.kind === 'valid' ? inspected.fields : null;
     const artifactType = fields ? first(fields, 'type')?.toLowerCase() : undefined;
     if (
       isPlanLikeFile(file) &&
@@ -425,7 +428,15 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
     }
 
     if (!fields) {
-      markdownWithoutMetadata += 1;
+      if (inspected.kind === 'invalid') {
+        frontmatterFindings.push({
+          level: 'fail',
+          file: normalizeRelPath(canonicalProjectDir, file),
+          message: 'Frontmatter is present but is not a valid YAML mapping; the artifact cannot be audited.',
+        });
+      } else {
+        markdownWithoutMetadata += 1;
+      }
       continue;
     }
 
@@ -437,7 +448,11 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
     }
   }
 
-  const findings = [...collectionFindings, ...auditRecords(artifacts, markdownWithoutMetadata, implicitSpecRefs)];
+  const findings = [
+    ...collectionFindings,
+    ...frontmatterFindings,
+    ...auditRecords(artifacts, markdownWithoutMetadata, implicitSpecRefs),
+  ];
   const failCount = findings.filter(finding => finding.level === 'fail').length;
   const warnCount = findings.filter(finding => finding.level === 'warn').length;
   const shouldFail = options.strict ? failCount + warnCount > 0 : failCount > 0;

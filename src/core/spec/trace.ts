@@ -9,6 +9,7 @@ import type {
   TraceImplementationState,
 } from './types.js';
 import {
+  assertDiscoveredSpecsReadable,
   collectActivePlanFiles,
   collectScopeTokenBuckets,
   compareCodePoints,
@@ -39,11 +40,7 @@ export async function traceSpecs(
   const paths = await resolveSpecPaths(canonicalRoot, specsDirOverride);
   const specsDirRel = normalizeRelPath(canonicalRoot, paths.specsDir);
   const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
-  if (discovered.escapedFiles.length > 0) {
-    const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
-    logDebug('Escaping spec symlink rejected in traceSpecs', { file: escapedRel });
-    throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
-  }
+  assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'traceSpecs');
 
   const overviewRaw = discovered.overviewPath
     ? (discovered.contentsByPath.get(discovered.overviewPath) ?? await readTextFile(discovered.overviewPath))

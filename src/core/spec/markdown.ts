@@ -62,6 +62,59 @@ export function stripBomAndNormalizeLf(text: string): string {
   return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 }
 
+export interface ScannedMarkdownLine {
+  line: string;
+  lineNo: number;
+  inFence: boolean;
+  /** The line with HTML comments removed (inline code spans preserved). */
+  outside: string;
+}
+
+/**
+ * Walk markdown lines once, tracking fenced code blocks and multi-line HTML comments.
+ * Shared by plan scanning and pin rewriting so both agree on what is real content.
+ */
+export function scanMarkdownLines(content: string): ScannedMarkdownLine[] {
+  const lines = stripBomAndNormalizeLf(content).split('\n');
+  const scanned: ScannedMarkdownLine[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let inHtmlComment = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!inFence) {
+      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const ch = marker[0];
+        const rest = line.slice(openMatch[0].length);
+        if (ch !== '`' || !rest.includes('`')) {
+          inFence = true;
+          fenceChar = ch;
+          fenceLen = marker.length;
+          inHtmlComment = false;
+          scanned.push({ line, lineNo: i + 1, inFence: true, outside: line });
+          continue;
+        }
+      }
+      const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment);
+      inHtmlComment = commentStripped.inHtmlComment;
+      scanned.push({ line, lineNo: i + 1, inFence: false, outside: commentStripped.outside });
+    } else {
+      scanned.push({ line, lineNo: i + 1, inFence: true, outside: line });
+      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+    }
+  }
+  return scanned;
+}
+
 function findClosingBacktickRunOnLine(line: string, start: number, runLen: number): number {
   let j = start;
   while (j < line.length) {

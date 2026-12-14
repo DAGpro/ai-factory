@@ -7,6 +7,7 @@ import {
   compareCodePoints,
   countMarkerOccurrences,
   extractInlineHeadingSectionTags,
+  scanMarkdownLines,
   SECTION_MARKER_RE,
   splitFencedSegments,
   stripBomAndNormalizeLf,
@@ -18,65 +19,13 @@ import { isInsideProject, normalizeRelPath } from './paths.js';
 export const TASK_HEADING_RE =
   /^##\s+(?:\d+\.\s*)?(?:Tasks?|Задач[аи]?|Fix Checklist|Aufgaben|Tâches|Tareas|任务)(?=\s|$|:)/i;
 
-interface ScannedPlanLine {
-  line: string;
-  lineNo: number;
-  inFence: boolean;
-  outside: string;
-}
-
-/**
- * Walk plan lines once, tracking fenced code blocks and multi-line HTML comments.
- * `outside` is the line with HTML comments removed (inline code spans preserved).
- */
-function scanPlanLines(content: string): ScannedPlanLine[] {
-  const lines = stripBomAndNormalizeLf(content).split('\n');
-  const scanned: ScannedPlanLine[] = [];
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-  let inHtmlComment = false;
-
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (!inFence) {
-      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const ch = marker[0];
-        const rest = line.slice(openMatch[0].length);
-        if (ch !== '`' || !rest.includes('`')) {
-          inFence = true;
-          fenceChar = ch;
-          fenceLen = marker.length;
-          inHtmlComment = false;
-          scanned.push({ line, lineNo: i + 1, inFence: true, outside: line });
-          continue;
-        }
-      }
-      const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment);
-      inHtmlComment = commentStripped.inHtmlComment;
-      scanned.push({ line, lineNo: i + 1, inFence: false, outside: commentStripped.outside });
-    } else {
-      scanned.push({ line, lineNo: i + 1, inFence: true, outside: line });
-      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
-      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
-        inFence = false;
-        fenceChar = '';
-        fenceLen = 0;
-      }
-    }
-  }
-  return scanned;
-}
-
 /**
  * Locate the 1-based line numbers of `## Spec Context` headings outside fenced code blocks and HTML comments.
  * More than one section is ambiguous: readers parse only the first, so a stale commented-out duplicate
  * must not count.
  */
 export function findSpecContextSectionLines(planContent: string): number[] {
-  return scanPlanLines(planContent)
+  return scanMarkdownLines(planContent)
     .filter(entry => !entry.inFence && /^##\s+Spec Context(?:\s|$)/i.test(entry.outside))
     .map(entry => entry.lineNo);
 }
@@ -85,7 +34,7 @@ export function findSpecContextSectionLines(planContent: string): number[] {
  * Parse pinned `## Spec Context` references from a plan markdown file (ignoring fenced code blocks and HTML comments).
  */
 export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
-  const scanned = scanPlanLines(planContent);
+  const scanned = scanMarkdownLines(planContent);
   const headingIndex = scanned.findIndex(
     entry => !entry.inFence && /^##\s+Spec Context(?:\s|$)/i.test(entry.outside),
   );
@@ -94,13 +43,14 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
   const refs: ParsedPlanSpecRef[] = [];
   for (let i = headingIndex + 1; i < scanned.length; i += 1) {
     const entry = scanned[i];
-    if (!entry.inFence && /^##\s+/.test(entry.outside)) break;
+    // H1 closes ## Spec Context just like ## does, matching pinPlanSpecContext.
+    if (!entry.inFence && /^#{1,2}\s+/.test(entry.outside)) break;
     if (entry.inFence) continue;
     const line = entry.outside;
     const bullet =
-      line.match(/^\s*-\s+`([^`]+\.md)`(?:\s*\(([^)]*)\))?/) ??
+      line.match(/^\s*[-*+]\s+`([^`]+\.md)`(?:\s*\(([^)]*)\))?/) ??
       // Lenient fallback for hand-written entries without backticks (`- path/to/spec.md (Version: …)`).
-      line.match(/^\s*-\s+([^\s`]+\.md)\s*(?:\(([^)]*)\))?\s*$/);
+      line.match(/^\s*[-*+]\s+([^\s`]+\.md)\s*(?:\(([^)]*)\))?\s*$/);
     if (!bullet) continue;
     const specFile = bullet[1].replaceAll('\\', '/');
     const meta = bullet[2] ?? '';
@@ -374,6 +324,22 @@ function scanPositivePlanContent(
 
       const markerMatch = !state.inHtmlComment ? line.match(SECTION_MARKER_RE) : null;
 
+      if (!state.inHtmlComment && /^#\s+/.test(trimmed)) {
+        // An H1 (e.g. `# Appendix`) closes any preceding `##` section such as `## Spec Context`.
+        state.seenH2 = false;
+        state.inSpecContext = false;
+        state.inTaskSection = false;
+        state.inSkippedH2 = false;
+        state.currentH2HasTag = false;
+        state.currentH2HasBodyContent = false;
+        state.inNegativeSubheading = false;
+        state.negativeBulletIndent = null;
+        state.currentTaskState = null;
+        state.outOfSectionCheckboxIndent = null;
+        state.pendingTaskTag = false;
+        continue;
+      }
+
       if (!state.inHtmlComment && /^##\s+/.test(trimmed)) {
         if (applyPlanH2Heading(state, line, trimmed, lineNo, onMatch)) {
           return;
@@ -504,7 +470,7 @@ export async function readPlanAndPhaseTokens(
     const canonicalBundleDir = await fs.realpath(bundleDir);
     // Only the Phase Index registry is authoritative: HTML-commented entries must not pull a
     // phase back into coverage, and links elsewhere in index.md are prose, not a phase list.
-    const indexText = scanPlanLines(content)
+    const indexText = scanMarkdownLines(content)
       .filter(entry => !entry.inFence)
       .map(entry => entry.outside)
       .join('\n');

@@ -19,6 +19,7 @@ import {
   findSection,
   parseMarkdownTables,
   stripFencedCodeBlocks,
+  stripHtmlCommentsFromLine,
 } from './markdown.js';
 import { assertBoundedPath, isInsideProject, normalizeRelPath, resolveNearestCanonicalPath } from './paths.js';
 import { resolveColumnIndex } from './scope.js';
@@ -33,6 +34,7 @@ export {
   findLineNumber,
   findSection,
   parseMarkdownTables,
+  scanMarkdownLines,
   splitFencedSegments,
   stripBomAndNormalizeLf,
   stripFencedCodeBlocks,
@@ -276,6 +278,11 @@ export async function resolveSpecPaths(projectDir: string, specsDirOverride?: st
     specPolicy,
   };
 
+  // An explicit --dir pointing nowhere is a typo, not an empty project: never let it PASS.
+  if (specsDirOverride !== undefined && !await fs.pathExists(resolved.specsDir)) {
+    throw new Error(`Specification directory not found: ${chosenSpecs}`);
+  }
+
   // Fail with a clear configuration error instead of a raw ENOTDIR/EISDIR later.
   const assertKind = async (absPath: string, kind: 'file' | 'directory', label: string, raw: string): Promise<void> => {
     if (!await fs.pathExists(absPath)) return;
@@ -302,6 +309,7 @@ export async function discoverSpecFiles(
   unmarkedFiles: string[];
   escapedFiles: string[];
   brokenSymlinks: string[];
+  unreadableFiles: string[];
   nestedMarkdownFiles: string[];
   contentsByPath: Map<string, string>;
 }> {
@@ -311,6 +319,7 @@ export async function discoverSpecFiles(
       unmarkedFiles: [],
       escapedFiles: [],
       brokenSymlinks: [],
+      unreadableFiles: [],
       nestedMarkdownFiles: [],
       contentsByPath: new Map(),
     };
@@ -328,6 +337,7 @@ export async function discoverSpecFiles(
   const unmarkedFiles: string[] = [];
   const escapedFiles: string[] = [];
   const brokenSymlinks: string[] = [];
+  const unreadableFiles: string[] = [];
   const nestedMarkdownFiles: string[] = [];
   const contentsByPath = new Map<string, string>();
 
@@ -390,7 +400,11 @@ export async function discoverSpecFiles(
     if (!stat.isFile()) continue;
 
     const content = await readTextFile(canonicalFile);
-    if (content === null) continue;
+    if (content === null) {
+      // An existing spec file that cannot be read must never silently disappear from checks.
+      unreadableFiles.push(absPath);
+      continue;
+    }
 
     const active = isActiveSpecContent(content);
     if (name === '00-overview.md') {
@@ -417,6 +431,7 @@ export async function discoverSpecFiles(
     unmarkedFiles,
     escapedFiles,
     brokenSymlinks,
+    unreadableFiles,
     nestedMarkdownFiles: nestedMarkdownFiles.sort(compareCodePoints),
     contentsByPath,
   };
@@ -425,6 +440,27 @@ export async function discoverSpecFiles(
 /**
  * Compute normalized SHA-256 digests for explicit spec files or all active specs in `paths.specs`.
  */
+/**
+ * Reject escaping symlinks and unreadable spec files in `discoverSpecFiles` results so
+ * commands that compute hashes, pins, traces, or impacts never silently omit a spec file.
+ */
+export function assertDiscoveredSpecsReadable(
+  canonicalRoot: string,
+  discovered: { escapedFiles: string[]; unreadableFiles: string[] },
+  caller: string,
+): void {
+  if (discovered.escapedFiles.length > 0) {
+    const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
+    logDebug(`Escaping spec symlink rejected in ${caller}`, { file: escapedRel });
+    throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
+  }
+  if (discovered.unreadableFiles.length > 0) {
+    const unreadableRel = normalizeRelPath(canonicalRoot, discovered.unreadableFiles[0]);
+    logDebug(`Unreadable spec file rejected in ${caller}`, { file: unreadableRel });
+    throw new Error(`Unable to read spec file: ${unreadableRel}`);
+  }
+}
+
 export async function hashSpecFiles(
   projectDir: string,
   requestedFiles: string[] = [],
@@ -454,11 +490,7 @@ export async function hashSpecFiles(
     }
   } else {
     const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
-    if (discovered.escapedFiles.length > 0) {
-      const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
-      logDebug('Escaping spec symlink rejected in hashSpecFiles', { file: escapedRel });
-      throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
-    }
+    assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'hashSpecFiles');
     if (discovered.overviewPath) targets.push(discovered.overviewPath);
     targets.push(...discovered.contextPaths);
     cachedContents = discovered.contentsByPath;
@@ -490,8 +522,17 @@ export function countOpenQuestions(sections: MarkdownSection[]): number {
   const section = findSection(sections, 'open-questions', /^##\s+(?:\d+\.\s*)?Open Questions\b/i);
   if (!section) return 0;
 
-  let count = 0;
+  // Commented-out questions are not open: strip HTML comments before counting.
+  let inHtmlComment = false;
+  const visibleLines: string[] = [];
   for (const raw of section.bodyLines) {
+    const stripped = stripHtmlCommentsFromLine(raw, inHtmlComment);
+    inHtmlComment = stripped.inHtmlComment;
+    visibleLines.push(stripped.outside);
+  }
+
+  let count = 0;
+  for (const raw of visibleLines) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
     // Ignore Markdown horizontal rules (`---`, `***`).
@@ -511,7 +552,7 @@ export function countOpenQuestions(sections: MarkdownSection[]): number {
 
   // Table-form open questions (`| Question | Owner |`) count too; header and separator
   // rows are already excluded by parseMarkdownTables.
-  for (const table of parseMarkdownTables(section.bodyLines)) {
+  for (const table of parseMarkdownTables(visibleLines)) {
     for (const cells of table.rows) {
       const joined = cells.join(' ').replace(/[`*]/g, '').trim();
       if (!joined) continue;
@@ -521,6 +562,53 @@ export function countOpenQuestions(sections: MarkdownSection[]): number {
     }
   }
   return count;
+}
+
+export interface UnpinnedSpecDependency {
+  /** Declared `depends_on` id that is not pinned. */
+  dependency: string;
+  /** Resolved file of that dependency. */
+  dependencyFile: string;
+  /** Pinned spec file whose dependency closure requires it. */
+  requiredBy: string;
+}
+
+/**
+ * Walk the transitive `depends_on` closure of pinned spec files and report every dependency
+ * that is not itself pinned. `## Spec Context` is only complete when the closure is pinned:
+ * otherwise a change to a dependency's invariants never shows up as pin drift.
+ */
+export function findUnpinnedTransitiveDependencies(
+  pinnedRels: Iterable<string>,
+  specs: Map<string, { id?: string; dependsOn?: string[] }>,
+): UnpinnedSpecDependency[] {
+  const relById = new Map<string, string>();
+  for (const [rel, info] of specs) {
+    if (info.id && !relById.has(info.id)) relById.set(info.id, rel);
+  }
+  const pinned = new Set([...pinnedRels].map(rel => rel.replace(/^\.\//, '')));
+  const visited = new Set(pinned);
+  const queue: Array<{ rel: string; root: string }> = [...pinned].map(rel => ({ rel, root: rel }));
+  const missing: UnpinnedSpecDependency[] = [];
+  const reported = new Set<string>();
+
+  while (queue.length > 0) {
+    const { rel, root } = queue.shift()!;
+    for (const depId of specs.get(rel)?.dependsOn ?? []) {
+      const depRel = relById.get(depId);
+      if (!depRel) continue; // unknown dependencies are reported by the graph checks
+      if (!pinned.has(depRel) && !reported.has(depRel)) {
+        reported.add(depRel);
+        // Attribute to the pinned root so the message never claims an unpinned spec is pinned.
+        missing.push({ dependency: depId, dependencyFile: depRel, requiredBy: root });
+      }
+      if (!visited.has(depRel)) {
+        visited.add(depRel);
+        queue.push({ rel: depRel, root });
+      }
+    }
+  }
+  return missing;
 }
 
 export function extractDeclaredSpecIds(content: string, isOverview: boolean): string[] {
@@ -618,7 +706,7 @@ export async function tryResolveExternalSpec(
   canonicalRoot: string,
   normalizedRef: string,
 ): Promise<
-  | { ok: true; entry: { sha256: string; status?: string; id?: string; version?: string; content: string } }
+  | { ok: true; entry: { sha256: string; status?: string; id?: string; version?: string; dependsOn?: string[]; content: string } }
   | { ok: false; escaped: boolean }
 > {
   const resolved = await resolveExternalSpecFile(canonicalRoot, normalizedRef);
@@ -632,6 +720,7 @@ export async function tryResolveExternalSpec(
       status: resolved.frontmatter?.status,
       id: resolved.frontmatter?.id,
       version: resolved.frontmatter?.version,
+      dependsOn: resolved.frontmatter?.depends_on,
       content: resolved.content,
     },
   };

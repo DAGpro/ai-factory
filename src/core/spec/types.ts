@@ -34,6 +34,7 @@ export const SPEC_FINDING_CODES = [
   'spec-missing',
   'spec-path-escape',
   'spec-broken-symlink',
+  'spec-unreadable-file',
   'spec-invalid-overview',
   'spec-invalid-frontmatter',
   'spec-unmarked-file',
@@ -237,7 +238,16 @@ export interface SpecPinCheckIssue {
   planFile: string;
   line?: number;
   specFile?: string;
-  state: 'missing-context' | 'drift' | 'missing' | 'draft' | 'superseded' | 'unpinned' | 'invalid' | 'version-stale';
+  state:
+    | 'missing-context'
+    | 'drift'
+    | 'missing'
+    | 'draft'
+    | 'superseded'
+    | 'unpinned'
+    | 'invalid'
+    | 'version-stale'
+    | 'dependency-pin-missing';
   message: string;
 }
 

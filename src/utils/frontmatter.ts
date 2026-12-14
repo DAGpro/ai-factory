@@ -29,19 +29,34 @@ export function splitFrontmatter(content: string): FrontmatterSplit | null {
   return null;
 }
 
+export type FrontmatterInspection =
+  | { kind: 'none' }
+  | { kind: 'valid'; fields: Record<string, unknown> }
+  | { kind: 'invalid' };
+
+/**
+ * Inspect leading YAML frontmatter, distinguishing absent/empty blocks (`none`),
+ * valid YAML mappings (`valid`), and malformed or non-mapping blocks (`invalid`).
+ */
+export function inspectFrontmatterObject(content: string): FrontmatterInspection {
+  const split = splitFrontmatter(content);
+  if (!split) return { kind: 'none' };
+  try {
+    const parsed: unknown = parseYaml(split.rawYaml, { schema: 'failsafe' });
+    if (parsed === null || parsed === undefined) return { kind: 'none' };
+    if (typeof parsed !== 'object' || Array.isArray(parsed)) return { kind: 'invalid' };
+    return { kind: 'valid', fields: parsed as Record<string, unknown> };
+  } catch {
+    return { kind: 'invalid' };
+  }
+}
+
 /**
  * Parse frontmatter into a mapping with the YAML `failsafe` schema, which keeps every
  * scalar as written (`on` stays "on", `1.10` stays "1.10" instead of becoming 1.1).
  * Returns null when the document has no frontmatter or it is not a mapping.
  */
 export function parseFrontmatterObject(content: string): Record<string, unknown> | null {
-  const split = splitFrontmatter(content);
-  if (!split) return null;
-  try {
-    const parsed = parseYaml(split.rawYaml, { schema: 'failsafe' });
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return parsed as Record<string, unknown>;
-  } catch {
-    return null;
-  }
+  const inspected = inspectFrontmatterObject(content);
+  return inspected.kind === 'valid' ? inspected.fields : null;
 }

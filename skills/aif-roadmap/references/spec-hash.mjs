@@ -63,7 +63,9 @@ function headingMatchesAliases(headingLine, aliases) {
   return aliases.some(alias => {
     if (!normalized.startsWith(alias)) return false;
     const rest = normalized.slice(alias.length);
-    return rest === '' || /^[\s:：(（\[]/.test(rest);
+    // Only an exact heading or an explicit suffix separator counts: `## Changelog Policy`
+    // is a normative section, not the changelog, and must stay in the normalized hash.
+    return rest === '' || /^[:：(（\[]/.test(rest);
   });
 }
 
@@ -460,7 +462,9 @@ function stripChangelogSectionsOutsideFences(body) {
       continue;
     }
     for (const line of seg.lines) {
-      if (/^##\s+/.test(line)) {
+      // H1 is a section boundary too: text after a changelog `##` block under `# Appendix`
+      // is not changelog and must stay in the hash.
+      if (/^#{1,2}\s+/.test(line)) {
         blocks.push(currentBlock);
         currentBlock = { headingLine: line, lines: [{ text: line, inFence: false }], preHeadingLines: [] };
       } else {
@@ -479,7 +483,13 @@ function stripChangelogSectionsOutsideFences(body) {
     if (idx < 0 || block.lines[idx].inFence) continue;
     const tail = block.lines[idx].text;
     const match = tail.match(SECTION_MARKER_RE);
-    if (match && (match[1].toLowerCase() === 'changelog' || match[1].toLowerCase() === 'contexts-map')) {
+    // Only a `##` section adopts a trailing marker: carrying it onto an H1 would drop
+    // unrelated top-level content from the hash.
+    if (
+      match &&
+      (match[1].toLowerCase() === 'changelog' || match[1].toLowerCase() === 'contexts-map') &&
+      /^##\s+/.test(blocks[i + 1].headingLine ?? '')
+    ) {
       const contentStart = block.headingLine ? 1 : 0;
       const hasBodyContentBeforeTail = block.lines
         .slice(contentStart, idx)
@@ -498,16 +508,38 @@ function stripChangelogSectionsOutsideFences(body) {
       block.headingLine && isChangelogHeading(block.headingLine),
     );
     const inlineHeadingTags = block.headingLine ? extractInlineHeadingSectionTags(block.headingLine) : [];
+    // A marker directly above a `###` (or deeper) heading or inside a `###` subsection
+    // tags that subsection, not the whole `##` block: dropping the parent would hide
+    // normative content from the hash.
+    const markerBelongsToBlock = (idx) => {
+      // A marker immediately before a `###` heading tags that heading…
+      for (let j = idx + 1; j < block.lines.length; j += 1) {
+        if (block.lines[j].inFence) break;
+        const text = block.lines[j].text;
+        if (text.trim() === '') continue;
+        if (/^#{3,6}\s+/.test(text)) return false;
+        break;
+      }
+      // …and a marker inside a `###` subsection (even after prose) belongs to that subsection.
+      for (let j = idx - 1; j >= 0; j -= 1) {
+        if (block.lines[j].inFence) continue;
+        const text = block.lines[j].text;
+        if (text.trim() === '') continue;
+        if (/^#{3,6}\s+/.test(text)) return false;
+        if (/^#{1,2}\s+/.test(text)) return true;
+      }
+      return true;
+    };
     const hasSectionTag = (tag) =>
       inlineHeadingTags.includes(tag) ||
       block.preHeadingLines.some(line => {
         const m = line.match(SECTION_MARKER_RE);
         return Boolean(m && m[1].toLowerCase() === tag);
       }) ||
-      block.lines.some(entry => {
+      block.lines.some((entry, idx) => {
         if (entry.inFence) return false;
         const m = entry.text.match(SECTION_MARKER_RE);
-        return Boolean(m && m[1].toLowerCase() === tag);
+        return Boolean(m && m[1].toLowerCase() === tag && markerBelongsToBlock(idx));
       });
 
     if (isChangelogHeadingBlock || hasSectionTag('changelog')) {

@@ -35,7 +35,10 @@ export async function runPart4(ctx) {
   );
   const pruneCheckRes = await runSpecCliInProcess(scopedDir, ['pin', '--check', '--all-plans', '--prune', '--json']);
   assert.equal(pruneCheckRes.status, 1, '--prune must be rejected together with --check');
-  assert.match(JSON.parse(pruneCheckRes.stdout).error, /cannot be combined with --check/);
+  assert.match(
+    JSON.parse(pruneCheckRes.stderr.slice(pruneCheckRes.stderr.indexOf('{'))).error,
+    /cannot be combined with --check/,
+  );
 
   const singularPlanDir = path.join(TEMP_DIR, 'singular-task-plan-trace');
   ensureSpecProject(singularPlanDir);

@@ -13,6 +13,7 @@ import type {
   SpecStatusReport,
 } from './types.js';
 import {
+  assertDiscoveredSpecsReadable,
   CAP_ID_RE,
   collectActivePlanFiles,
   collectScopeTokenBuckets,
@@ -34,6 +35,7 @@ import {
   findPlanScopeLeaks,
   findSection,
   findSpecContextSectionLines,
+  findUnpinnedTransitiveDependencies,
   formatScopeLeakMessage,
   isChangelogHeading,
   isContextsMapHeading,
@@ -85,6 +87,7 @@ interface SpecCheckFileState {
   status?: string;
   id?: string;
   version?: string;
+  dependsOn?: string[];
   content: string;
 }
 
@@ -124,6 +127,7 @@ interface DiscoveredSpecFiles {
   unmarkedFiles: string[];
   escapedFiles: string[];
   brokenSymlinks: string[];
+  unreadableFiles: string[];
   nestedMarkdownFiles: string[];
   contentsByPath: Map<string, string>;
 }
@@ -281,6 +285,17 @@ async function checkSpecsWithContext(
     });
   }
 
+  for (const unreadable of discovered.unreadableFiles) {
+    const unreadableRel = normalizeRelPath(canonicalRoot, unreadable);
+    logDebug('Recording unreadable spec file finding in checkSpecs', { file: unreadableRel });
+    findings.push({
+      level: 'fail',
+      file: unreadableRel,
+      code: 'spec-unreadable-file',
+      message: 'Specification file exists but could not be read; it is excluded from every check.',
+    });
+  }
+
   for (const nested of discovered.nestedMarkdownFiles) {
     findings.push({
       level: 'warn',
@@ -355,6 +370,10 @@ async function checkSpecsWithContext(
   }
 
   const allSpecPaths = [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths];
+  const activeSpecCanonicalPaths = new Set<string>();
+  for (const activeSpecPath of allSpecPaths) {
+    activeSpecCanonicalPaths.add(await fs.realpath(activeSpecPath).catch(() => activeSpecPath));
+  }
   const fileHashes = new Map<string, SpecCheckFileState>();
   // Contexts Map links resolve to canonical paths while `fileHashes` is keyed by discovered
   // (possibly symlinked) paths; keep a canonical -> discovered key map so status checks still run.
@@ -383,7 +402,14 @@ async function checkSpecsWithContext(
     const isOverview = absPath === discovered.overviewPath;
     const fm = parseSpecFrontmatter(content);
     const sha256 = computeSpecHash(content);
-    fileHashes.set(rel, { sha256, status: fm?.status, id: fm?.id, version: fm?.version, content });
+    fileHashes.set(rel, {
+      sha256,
+      status: fm?.status,
+      id: fm?.id,
+      version: fm?.version,
+      dependsOn: fm?.depends_on,
+      content,
+    });
     const canonicalRel = normalizeRelPath(canonicalRoot, await fs.realpath(absPath).catch(() => absPath));
     fileHashRelByCanonical.set(canonicalRel, rel);
 
@@ -522,21 +548,26 @@ async function checkSpecsWithContext(
           const statusCol = resolveColumnIndex(mapTable.headers, /^Status$/i, 5, 6);
           const contextIdCol = resolveColumnIndex(mapTable.headers, /^Context\s*ID$/i, 1, 3);
           for (const cells of mapTable.rows) {
-            if (contextIdCol >= 0 && cells.length > contextIdCol) {
-              const contextId = cells[contextIdCol].replace(/`/g, '').trim().toLowerCase();
-              if (contextId && contextId !== '-') knownContextNames.add(contextId);
+            const contextId =
+              contextIdCol >= 0 && cells.length > contextIdCol
+                ? cells[contextIdCol].replace(/`/g, '').trim().toLowerCase()
+                : '';
+            const rowContextName = contextId && contextId !== '-' ? contextId : undefined;
+            if (fileCol < 0 || cells.length <= fileCol) {
+              // No file column: the declared context ID is all we can trust.
+              if (rowContextName) knownContextNames.add(rowContextName);
+              continue;
             }
-            if (fileCol < 0 || cells.length <= fileCol) continue;
             const linkMatch =
               cells[fileCol].match(/\(([^)#]+\.md)(?:#[^)]*)?\)/) ?? cells[fileCol].match(/([^\s`()]+\.md)/);
-            if (!linkMatch) continue;
+            if (!linkMatch) {
+              if (rowContextName) knownContextNames.add(rowContextName);
+              continue;
+            }
             const targetRel = linkMatch[1].replaceAll('\\', '/');
             const targetAbs = path.resolve(paths.specsDir, targetRel);
             const canonicalTarget = await fs.realpath(targetAbs).catch(() => null);
             const fileRel = normalizeRelPath(canonicalRoot, canonicalTarget ?? targetAbs);
-            const fileBase = path.basename(targetRel, '.md').toLowerCase();
-            knownContextNames.add(fileBase);
-            knownContextNames.add(fileBase.replace(/^\d+-/, ''));
             if (!canonicalTarget || !isInsideProject(canonicalRoot, canonicalTarget)) {
               findings.push({
                 level: 'fail',
@@ -547,6 +578,21 @@ async function checkSpecsWithContext(
               });
               continue;
             }
+            // The link must point at a discovered active spec, not any readable markdown file.
+            if (!activeSpecCanonicalPaths.has(canonicalTarget)) {
+              findings.push({
+                level: 'fail',
+                file: rel,
+                ...optionalLineProp(findLineNumber(content, path.basename(targetRel))),
+                code: 'spec-broken-link',
+                message: `Bounded Contexts Map references "${targetRel}", which is not an active modular specification (requires <!-- aif:spec-mode:modular --> and type: spec frontmatter).`,
+              });
+              continue;
+            }
+            if (rowContextName) knownContextNames.add(rowContextName);
+            const fileBase = path.basename(targetRel, '.md').toLowerCase();
+            knownContextNames.add(fileBase);
+            knownContextNames.add(fileBase.replace(/^\d+-/, ''));
             if (statusCol >= 0 && cells.length > statusCol) {
               const mapStatus = cells[statusCol].replace(/`/g, '').trim().toLowerCase();
               if (mapStatus && mapStatus !== '-') {
@@ -1712,6 +1758,7 @@ async function checkPlanSpecIntegrity(
       continue;
     }
 
+    const resolvedPinnedRels = new Set<string>();
     for (const ref of refs) {
       const refLine =
         findLineNumber(planContent, ref.specFile, { startAfterHeading: /^##\s+Spec Context\b/i, isFilename: true }) ??
@@ -1749,6 +1796,7 @@ async function checkPlanSpecIntegrity(
           continue;
         }
       }
+      resolvedPinnedRels.add(normalizedRef);
 
       const currentStatus = current.status?.toLowerCase();
       const {
@@ -1829,6 +1877,20 @@ async function checkPlanSpecIntegrity(
         state,
       });
     }
+
+    for (const dep of findUnpinnedTransitiveDependencies(resolvedPinnedRels, fileHashes)) {
+      findings.push({
+        level: policyGateLevel,
+        file: planRel,
+        code: 'spec-context-invalid',
+        message: `Plan pins "${dep.requiredBy}" but not its transitive dependency "${dep.dependency}" (${dep.dependencyFile}); pin the dependency so its changes are detected as drift.`,
+      });
+      plans.push({
+        planFile: planRel,
+        specFile: dep.dependencyFile,
+        state: 'unpinned',
+      });
+    }
   }
   return plans;
 }
@@ -1852,6 +1914,7 @@ async function loadSpecCheckContext(
         unmarkedFiles: [],
         escapedFiles: [],
         brokenSymlinks: [],
+        unreadableFiles: [],
         nestedMarkdownFiles: [],
         contentsByPath: new Map(),
       };
@@ -1872,18 +1935,15 @@ export async function checkSpecs(projectDir: string, specsDirOverride?: string):
 /**
  * Produce a read-only scope & plan-drift summary for `paths.specs`.
  * Unlike `checkSpecs`, which reports escaping symlinks as `spec-path-escape` findings,
- * this summary throws because trustworthy counts cannot be produced from an escaped tree.
+ * this summary throws because trustworthy counts cannot be produced from an escaped tree
+ * or from spec files that cannot be read.
  */
 export async function getSpecStatus(projectDir: string, specsDirOverride?: string): Promise<SpecStatusReport> {
   const { canonicalRoot, paths, specsDirExists, discovered } = await loadSpecCheckContext(
     projectDir,
     specsDirOverride,
   );
-  if (discovered.escapedFiles.length > 0) {
-    const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
-    logDebug('Escaping spec symlink rejected in getSpecStatus', { file: escapedRel });
-    throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
-  }
+  assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'getSpecStatus');
   const check = await checkSpecsWithContext(canonicalRoot, paths, specsDirExists, discovered);
 
   let overviewId: string | undefined;

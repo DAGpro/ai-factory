@@ -48,7 +48,8 @@ function handleSpecCommandError(
 ): void {
   const message = err instanceof Error ? err.message : String(err);
   if (format === 'json') {
-    console.log(JSON.stringify({ status: 'error', error: message }, null, 2));
+    // Keep stdout reserved for machine-readable reports: the error envelope goes to stderr.
+    console.error(JSON.stringify({ status: 'error', error: message }, null, 2));
   } else if (format === 'github') {
     console.log(`::error title=${escapeGithubAnnotation(githubTitle ?? `${commandLabel.replace(/\s+/g, '-')}-error`, true)}::${escapeGithubAnnotation(message)}`);
   } else {
@@ -251,7 +252,8 @@ export function registerSpecCommands(program: Command): void {
         const knownFindingCodes = new Set<string>(SPEC_FINDING_CODES);
         for (const code of failOnCodes) {
           if (!knownFindingCodes.has(code)) {
-            console.error(chalk.yellow(`WARN [config] unknown --fail-on finding code "${code}"; it will never match.`));
+            // A typo in a CI gate must not silently keep the gate green.
+            throw new Error(`Unknown --fail-on finding code "${code}" (see \`ai-factory spec check --help\` or docs/specs.md for the full list).`);
           }
         }
         const report = await checkSpecs(projectRoot, specsDirOverride);
@@ -261,9 +263,15 @@ export function registerSpecCommands(program: Command): void {
         const shouldFail = options.strict ? failCount + warnCount > 0 : failCount > 0 || failOnHit;
 
         if (format === 'json') {
+          // `status` stays the core audit verdict; strict/--fail-on promotion is exposed separately
+          // so a consumer can tell an actual finding from a gate override.
           console.log(JSON.stringify({
             ...report,
-            status: shouldFail ? 'fail' : warnCount > 0 ? 'warn' : 'pass',
+            gate: {
+              strict: Boolean(options.strict),
+              failOn: [...failOnCodes].sort(),
+              exitCode: shouldFail ? 1 : 0,
+            },
           }, null, 2));
         } else if (format === 'github') {
           for (const f of report.findings) {
@@ -379,7 +387,7 @@ export function registerSpecCommands(program: Command): void {
           console.log(chalk.bold(`Spec Traceability Matrix (${report.specsDir})`));
           if (!report.active) {
             if (missingRequiredSpecs) {
-              const label = options.strict ? chalk.red('FAIL') : chalk.yellow('WARN');
+              const label = report.status === 'fail' ? chalk.red('FAIL') : chalk.yellow('WARN');
               console.log(
                 `${label} [spec-missing] Active modular specifications are required by workflow.spec_policy: required.`,
               );
@@ -426,7 +434,8 @@ export function registerSpecCommands(program: Command): void {
           console.log(`Status: ${report.status}`);
         }
 
-        if (options.strict && (report.hasGaps || (report.warnings?.length ?? 0) > 0)) {
+        // report.status already applies strict semantics in traceSpecs: keep one source of truth.
+        if (report.status === 'fail') {
           process.exitCode = 1;
         }
       } catch (err) {
@@ -448,6 +457,9 @@ export function registerSpecCommands(program: Command): void {
     .option('--json', 'Print machine-readable JSON')
     .action(async (planPath: string | undefined, options: SpecCommandOptions) => {
       try {
+        if (options.strict && !options.check) {
+          throw new Error('--strict is supported only with --check.');
+        }
         const { cwd, projectRoot, specsDirOverride } = await resolveSpecCliContext(options);
         const resolvedPlanPath = planPath ? await resolveSpecInputPath(cwd, projectRoot, planPath) : undefined;
         if (options.check) {
@@ -533,11 +545,15 @@ export function registerSpecCommands(program: Command): void {
     .option('--json', 'Print machine-readable JSON')
     .action(async (target: string, options: SpecCommandOptions) => {
       try {
+        const trimmedTarget = target.trim();
+        if (trimmedTarget === '') {
+          throw new Error('Target must be a non-empty SPEC ID, artifact ID, context slug, or file path.');
+        }
         const { cwd, projectRoot, specsDirOverride } = await resolveSpecCliContext(options);
         const normalizedTarget =
-          target.includes('/') || target.includes('\\')
-            ? await resolveSpecInputPath(cwd, projectRoot, target)
-            : target;
+          trimmedTarget.includes('/') || trimmedTarget.includes('\\')
+            ? await resolveSpecInputPath(cwd, projectRoot, trimmedTarget)
+            : trimmedTarget;
         const report = await analyzeSpecImpact(projectRoot, normalizedTarget, specsDirOverride);
         if (options.json) {
           console.log(JSON.stringify(report, null, 2));

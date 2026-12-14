@@ -7,11 +7,22 @@
     "SpecPolicy": {
       "enum": ["optional", "recommended", "required"]
     },
+    "SpecCommandError": {
+      "description": "JSON error envelope emitted by every spec subcommand on stderr (stdout stays reserved for reports).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["status", "error"],
+      "properties": {
+        "status": { "enum": ["error"] },
+        "error": { "type": "string" }
+      }
+    },
     "SpecFindingCode": {
       "enum": [
         "spec-missing",
         "spec-path-escape",
         "spec-broken-symlink",
+        "spec-unreadable-file",
         "spec-invalid-overview",
         "spec-invalid-frontmatter",
         "spec-unmarked-file",
@@ -145,6 +156,17 @@
         "specsDir": { "type": "string" },
         "overviewStatus": { "type": "string" },
         "overviewVersion": { "type": "string" },
+        "gate": {
+          "description": "CLI gate result. `status` above is the core audit verdict; this object records strict/--fail-on promotion and the process exit code.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["strict", "failOn", "exitCode"],
+          "properties": {
+            "strict": { "type": "boolean" },
+            "failOn": { "type": "array", "items": { "type": "string" } },
+            "exitCode": { "enum": [0, 1] }
+          }
+        },
         "contexts": {
           "type": "array",
           "items": { "$ref": "#/$defs/SpecContextSummary" }
@@ -316,7 +338,7 @@
       "additionalProperties": false,
       "required": ["planFile", "dryRun", "updated", "pinned", "skipped", "specContextBlock"],
       "properties": {
-        "status": { "type": "string" },
+        "status": { "enum": ["ok"] },
         "planFile": { "type": "string" },
         "dryRun": { "type": "boolean" },
         "updated": { "type": "boolean" },
@@ -343,7 +365,7 @@
         "planFile": { "type": "string" },
         "line": { "type": "integer", "minimum": 1 },
         "specFile": { "type": "string" },
-        "state": { "enum": ["missing-context", "drift", "missing", "draft", "superseded", "unpinned", "invalid", "version-stale"] },
+        "state": { "enum": ["missing-context", "drift", "missing", "draft", "superseded", "unpinned", "invalid", "version-stale", "dependency-pin-missing"] },
         "message": { "type": "string" }
       }
     },
