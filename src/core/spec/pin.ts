@@ -66,6 +66,7 @@ function buildPlanSpecContextBlock(
   overviewScopeRows: ScopeRow[] = [],
   inScopeOverviewRows: ScopeRow[] = overviewScopeRows,
   preserveExistingScope = true,
+  extraInScopeIds: string[] = [],
 ): string {
   const existingLines = new Map<string, string>();
   if (existingBody) {
@@ -92,6 +93,13 @@ function buildPlanSpecContextBlock(
       }
     }
   }
+  // When only external specs are pinned, the overview register cannot supply scope:
+  // fall back to the [MVP] IDs declared by the pinned specs themselves.
+  for (const id of extraInScopeIds) {
+    if (mvpInScopeSeen.has(id)) continue;
+    mvpInScopeSeen.add(id);
+    mvpInScopeIds.push(id);
+  }
 
   const extItems: string[] = [];
   const extSeen = new Set<string>();
@@ -108,7 +116,14 @@ function buildPlanSpecContextBlock(
   const backlogIds = [...new Set(overviewScopeRows.filter(r => r.statusTag === 'backlog' && r.capId).map(r => r.capId!))];
   const excludedIds = [...new Set(overviewScopeRows.filter(r => r.statusTag === 'out_of_scope' && r.capId).map(r => r.capId!))];
 
-  const sanitizeInline = (value: string): string => value.replace(/[\r\n]+/g, ' ').trim();
+  const sanitizeInline = (value: string): string =>
+    value
+      .replace(/[\r\n]+/g, ' ')
+      // Version/status are echoed into plan markdown read by agents: drop delimiters that
+      // could turn the value into a link, code span, HTML tag, or heading.
+      .replace(/[`[\]()<>]/g, '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+      .trim();
   const specsList = pinned
     .map(p => `- \`${p.file.replace(/`/g, '')}\` (Version: ${sanitizeInline(p.version)}, Status: ${sanitizeInline(p.status)}, SHA256: ${p.sha256}, Norm: ${SPEC_HASH_NORMALIZATION_VERSION})`)
     .join('\n');
@@ -580,6 +595,35 @@ export async function pinPlanSpecContext(
     : [];
   const overviewScopeRows = includeOverviewScope ? allOverviewScopeRows : [];
 
+  // With no pinned overview there are no scope rows to derive In-Scope from; collect the
+  // [MVP] IDs declared by the pinned specs so an external-only pin still lists its scope.
+  const externalInScopeIds: string[] = [];
+  if (!includeOverviewScope) {
+    const seenInScope = new Set<string>();
+    for (const pinnedEntry of pinned) {
+      if (path.basename(pinnedEntry.file) === '00-overview.md') continue;
+      const content = specByRel.get(pinnedEntry.file)?.content;
+      if (!content) continue;
+      for (const scanned of scanMarkdownLines(content)) {
+        if (scanned.inFence) continue;
+        const mvpIndex = scanned.outside.indexOf('[MVP]');
+        if (mvpIndex < 0) continue;
+        const backlogIndex = scanned.outside.search(/\[Backlog/);
+        if (backlogIndex >= 0 && backlogIndex < mvpIndex) continue;
+        for (const token of extractSpecTokens(scanned.outside)) {
+          if (
+            seenInScope.has(token) ||
+            (!/^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(token) && !REQ_LIKE_SPEC_ID_RE.test(token))
+          ) {
+            continue;
+          }
+          seenInScope.add(token);
+          externalInScopeIds.push(token);
+        }
+      }
+    }
+  }
+
   const parsedSectionsByRel = new Map<string, MarkdownSection[]>();
   const getParsedSections = (rel: string, content: string): MarkdownSection[] => {
     let sections = parsedSectionsByRel.get(rel);
@@ -630,7 +674,7 @@ export async function pinPlanSpecContext(
   const scannedLines = scanMarkdownLines(lfPlan);
 
   const specCtxStartLine = scannedLines.findIndex(
-    entry => !entry.inFence && /^##\s+Spec Context(?:\s|$)/i.test(entry.outside),
+    entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$)/i.test(entry.outside),
   );
   let specCtxEndLine = -1;
   let existingSpecBody: string | undefined;
@@ -638,7 +682,7 @@ export async function pinPlanSpecContext(
   if (specCtxStartLine >= 0) {
     // A level-1 or level-2 heading closes the section; `###` subsections stay inside it.
     specCtxEndLine = scannedLines.findIndex(
-      entry => entry.lineNo - 1 > specCtxStartLine && !entry.inFence && /^#{1,2}\s+/.test(entry.outside),
+      entry => entry.lineNo - 1 > specCtxStartLine && !entry.inFence && /^ {0,3}#{1,2}\s+/.test(entry.outside),
     );
     if (specCtxEndLine < 0) specCtxEndLine = lines.length;
     existingSpecBody = lines.slice(specCtxStartLine + 1, specCtxEndLine).join('\n');
@@ -709,6 +753,7 @@ export async function pinPlanSpecContext(
     overviewScopeRows,
     inScopeOverviewRows,
     !hasExplicitSelector,
+    externalInScopeIds,
   );
   const specContextBlock = preservedSpecContextLines.length > 0
     ? `${canonicalSpecContextBlock}\n\n${preservedSpecContextLines.join('\n')}`
@@ -944,9 +989,9 @@ export async function checkPlanSpecPins(
     const resolvedPinnedRels = new Set<string>();
     for (const ref of refs) {
       const refLine =
-        findLineNumber(planContent, ref.specFile, { startAfterHeading: /^##\s+Spec Context\b/i, isFilename: true }) ??
+        findLineNumber(planContent, ref.specFile, { startAfterHeading: /^ {0,3}##\s+Spec Context\b/i, isFilename: true }) ??
         findLineNumber(planContent, ref.specFile, { isFilename: true }) ??
-        findLineNumber(planContent, /^##\s+Spec Context\b/i);
+        findLineNumber(planContent, /^ {0,3}##\s+Spec Context\b/i);
       const lineProp = refLine !== undefined ? { line: refLine } : {};
       const normalizedRef = ref.specFile.replace(/^\.\//, '');
       let current = currentSpecs.get(normalizedRef);

@@ -19,6 +19,10 @@ import {
 // bump to `v2` only when normalization rules change post-release so existing pins explain `spec-drift`.
 // Mirrored as NORMALIZATION_VERSION in spec-hash.mjs.
 export const SPEC_HASH_NORMALIZATION_VERSION = 'v1';
+// A changelog section is excluded from the hash, so requirement-shaped text hidden inside one
+// would be invisible to pin drift. Keep such a section in the hash (and fail it in spec check).
+// Mirrored byte-for-byte in spec-hash.mjs.
+export const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b/i;
 const CHANGELOG_HEADING_ALIASES = [
   'spec changelog',
   'changelog',
@@ -107,7 +111,7 @@ function normalizeContextsMapSectionLines(lines: string[]): string[] {
     if (trimmed.includes('|') && i + 1 < out.length && isMarkdownSeparatorRow(out[i + 1])) {
       const headers = splitMarkdownTableRow(trimmed);
       const explicitStatusCol = headers.findIndex(h => /^Status$/i.test(h));
-      const statusCol = explicitStatusCol >= 0 ? explicitStatusCol : headers.length >= 6 ? headers.length - 1 : -1;
+      const statusCol = explicitStatusCol >= 0 ? explicitStatusCol : headers.length >= 6 ? 5 : -1;
       i += 2;
       while (i < out.length && out[i].trim().includes('|')) {
         if (statusCol >= 0) {
@@ -272,7 +276,17 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     const isKnownNormativeBlock =
       Boolean(block.headingLine && isKnownNonChangelogHeading(block.headingLine)) ||
       [...KNOWN_NON_CHANGELOG_TAGS].some(tag => hasSectionTag(tag));
-    if (isChangelogHeadingBlock || (hasSectionTag('changelog') && !isKnownNormativeBlock)) {
+    // Fail closed: only exclude a changelog-looking section when it does not contain
+    // requirement-shaped text. Otherwise the exclusion would hide normative edits from pins.
+    const hasNormativeChangelogContent =
+      (isChangelogHeadingBlock || hasSectionTag('changelog')) &&
+      NORMATIVE_CHANGELOG_CONTENT_RE.test(block.lines.map(entry => entry.text).join('\n'));
+    if (hasNormativeChangelogContent) {
+      logDebug('[FIX] Keeping normative-looking changelog section in normalized hash', {
+        heading: block.headingLine ?? '(preamble)',
+      });
+    }
+    if (!hasNormativeChangelogContent && (isChangelogHeadingBlock || (hasSectionTag('changelog') && !isKnownNormativeBlock))) {
       continue;
     }
 

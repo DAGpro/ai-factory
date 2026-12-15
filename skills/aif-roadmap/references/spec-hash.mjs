@@ -85,6 +85,11 @@ const KNOWN_NON_CHANGELOG_TAGS = new Set([
   'open-questions',
 ]);
 
+// A changelog section is excluded from the hash, so requirement-shaped text hidden inside one
+// would be invisible to pin drift. Keep such a section in the hash (and fail it in spec check).
+// Mirrored byte-for-byte from src/core/spec/hashing.ts.
+const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b/i;
+
 function isKnownNonChangelogHeading(headingLine) {
   if (isContextsMapHeading(headingLine)) return true;
   return /^ {0,3}##\s+(?:\d+[.)]\s*)?(?:Product Goal|Domain Glossary|Cross-Context Interactions|Master Scope Register|Cross-Cutting Non-Functional Requirements|Purpose and Boundaries|Layer 1|Layer 2|Layer 3\s*[—–-]\s*Extensions|Entity Lifecycles|Behavioral Requirements|Acceptance Criteria|Open Questions|Цель продукта|Глоссарий|Взаимодействие контекстов|Мастер-реестр границ|Нефункциональные требования|Назначение и границы|Уровень 1|Уровень 2|Уровень 3|Жизненные циклы|Поведенческие требования|Критерии при[её]мки|Открытые вопросы|Produktziel|Domänenglossar|Kontextübergreifende Interaktionen|Master-Scope-Register|Übergreifende nicht-funktionale Anforderungen|Zweck und Grenzen|Ebene 1|Ebene 2|Ebene 3|Entitätslebenszyklen|Verhaltensanforderungen|Akzeptanzkriterien|Offene Fragen|Objectif produit|Glossaire du domaine|Interactions inter-contextes|Registre de portée|Exigences non fonctionnelles|Objectif et limites|Couche 1|Couche 2|Couche 3|Cycles de vie|Exigences comportementales|Critères d['’]acceptation|Questions ouvertes|Objetivo del producto|Glosario del dominio|Interacciones entre contextos|Registro maestro de alcance|Requisitos no funcionales|Propósito y límites|Capa 1|Capa 2|Capa 3|Ciclos de vida|Requisitos de comportamiento|Criterios de aceptación|Preguntas abiertas|产品目标|领域词汇表|跨上下文交互|主范围登记表|非功能性需求|目的与边界|第1层|第2层|第3层|实体生命周期|行为需求|验收标准|未决问题)(?=$|[\s,:(/—–-])/i.test(
@@ -334,26 +339,15 @@ function normalizeFrontmatterForHash(rawYaml) {
     : '---\n---\n';
 }
 
-function findClosingBacktickRunOnLine(line, start, runLen) {
-  let j = start;
-  while (j < line.length) {
-    if (line[j] !== '`') {
-      j += 1;
-      continue;
-    }
-    let closeLen = 0;
-    while (j + closeLen < line.length && line[j + closeLen] === '`') {
-      closeLen += 1;
-    }
-    if (closeLen === runLen) {
-      return j + closeLen;
-    }
-    j += closeLen;
-  }
-  return -1;
+function findClosingBacktickRunOnLine(index, start, runLen) {
+  const positions = index.positionsByLen.get(runLen);
+  if (!positions) return -1;
+  const pos = positions[lowerBound(positions, start)];
+  return pos !== undefined ? pos + runLen : -1;
 }
 
 function stripInlineCodeSpans(line) {
+  const backtickIndex = indexBacktickRuns(line);
   let out = '';
   let i = 0;
   while (i < line.length) {
@@ -366,7 +360,7 @@ function stripInlineCodeSpans(line) {
     while (i + runLen < line.length && line[i + runLen] === '`') {
       runLen += 1;
     }
-    const closedAt = findClosingBacktickRunOnLine(line, i + runLen, runLen);
+    const closedAt = findClosingBacktickRunOnLine(backtickIndex, i + runLen, runLen);
     if (closedAt >= 0) {
       i = closedAt;
     } else {
@@ -390,6 +384,7 @@ function splitMarkdownTableRow(line) {
   let current = '';
   let i = 0;
   let backtickFence = 0;
+  const backtickIndex = indexBacktickRuns(inner);
 
   while (i < inner.length) {
     const ch = inner[i];
@@ -405,7 +400,7 @@ function splitMarkdownTableRow(line) {
       }
       current += inner.slice(i, i + run);
       if (backtickFence === 0) {
-        if (findClosingBacktickRunOnLine(inner, i + run, run) >= 0) {
+        if (findClosingBacktickRunOnLine(backtickIndex, i + run, run) >= 0) {
           backtickFence = run;
         }
       } else if (backtickFence === run) {
@@ -445,7 +440,7 @@ function normalizeContextsMapSectionLines(lines) {
     if (trimmed.includes('|') && i + 1 < out.length && isMarkdownSeparatorRow(out[i + 1])) {
       const headers = splitMarkdownTableRow(trimmed);
       const explicitStatusCol = headers.findIndex(h => /^Status$/i.test(h));
-      const statusCol = explicitStatusCol >= 0 ? explicitStatusCol : headers.length >= 6 ? headers.length - 1 : -1;
+      const statusCol = explicitStatusCol >= 0 ? explicitStatusCol : headers.length >= 6 ? 5 : -1;
       i += 2;
       while (i < out.length && out[i].trim().includes('|')) {
         if (statusCol >= 0) {
@@ -589,7 +584,12 @@ function stripChangelogSectionsOutsideFences(body) {
     const isKnownNormativeBlock =
       Boolean(block.headingLine && isKnownNonChangelogHeading(block.headingLine)) ||
       [...KNOWN_NON_CHANGELOG_TAGS].some(tag => hasSectionTag(tag));
-    if (isChangelogHeadingBlock || (hasSectionTag('changelog') && !isKnownNormativeBlock)) {
+    // Fail closed: only exclude a changelog-looking section when it does not contain
+    // requirement-shaped text. Otherwise the exclusion would hide normative edits from pins.
+    const hasNormativeChangelogContent =
+      (isChangelogHeadingBlock || hasSectionTag('changelog')) &&
+      NORMATIVE_CHANGELOG_CONTENT_RE.test(block.lines.map(entry => entry.text).join('\n'));
+    if (!hasNormativeChangelogContent && (isChangelogHeadingBlock || (hasSectionTag('changelog') && !isKnownNormativeBlock))) {
       continue;
     }
 
@@ -613,6 +613,7 @@ function stripHtmlCommentsFromLine(line, startInComment) {
   let outside = '';
   let inComment = startInComment;
   let i = 0;
+  const backtickIndex = indexBacktickRuns(line);
 
   while (i < line.length) {
     if (inComment) {
@@ -630,7 +631,7 @@ function stripHtmlCommentsFromLine(line, startInComment) {
       while (i + runLen < line.length && line[i + runLen] === '`') {
         runLen += 1;
       }
-      const closedAt = findClosingBacktickRunOnLine(line, i + runLen, runLen);
+      const closedAt = findClosingBacktickRunOnLine(backtickIndex, i + runLen, runLen);
       if (closedAt >= 0) {
         outside += line.slice(i, closedAt);
         i = closedAt;
@@ -654,32 +655,55 @@ function stripHtmlCommentsFromLine(line, startInComment) {
   return { outside, inHtmlComment: inComment };
 }
 
-function findClosingBacktickRunInParagraph(text, start, runLen) {
-  let j = start;
-  while (j < text.length) {
-    if (text[j] === '\n') {
-      let k = j + 1;
-      while (k < text.length && (text[k] === ' ' || text[k] === '\t')) {
-        k += 1;
-      }
-      if (k < text.length && text[k] === '\n') {
-        return -1;
-      }
-    }
-    if (text[j] !== '`') {
-      j += 1;
+function lowerBound(values, target) {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (values[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Index backtick runs by length once so matching a closing run is a binary search instead of a
+ * rescan of the paragraph (adversarial backtick inputs were superlinear).
+ * Mirrored from src/core/spec/markdown.ts.
+ */
+function indexBacktickRuns(text) {
+  const positionsByLen = new Map();
+  const paragraphBreaks = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '\n') {
+      let k = i + 1;
+      while (k < text.length && (text[k] === ' ' || text[k] === '\t')) k += 1;
+      if (k < text.length && text[k] === '\n') paragraphBreaks.push(i);
+      i += 1;
       continue;
     }
-    let closeLen = 0;
-    while (j + closeLen < text.length && text[j + closeLen] === '`') {
-      closeLen += 1;
+    if (text[i] !== '`') {
+      i += 1;
+      continue;
     }
-    if (closeLen === runLen) {
-      return j + closeLen;
-    }
-    j += closeLen;
+    let runLen = 0;
+    while (i + runLen < text.length && text[i + runLen] === '`') runLen += 1;
+    const positions = positionsByLen.get(runLen);
+    if (positions) positions.push(i);
+    else positionsByLen.set(runLen, [i]);
+    i += runLen;
   }
-  return -1;
+  return { positionsByLen, paragraphBreaks };
+}
+
+function findClosingBacktickRunInParagraph(index, text, start, runLen) {
+  const positions = index.positionsByLen.get(runLen);
+  if (!positions) return -1;
+  const breakIdx = lowerBound(index.paragraphBreaks, start);
+  const limit = breakIdx < index.paragraphBreaks.length ? index.paragraphBreaks[breakIdx] : text.length;
+  const pos = positions[lowerBound(positions, start)];
+  return pos !== undefined && pos < limit ? pos + runLen : -1;
 }
 
 function stripHtmlCommentsOutsideInlineCode(text) {
@@ -688,13 +712,15 @@ function stripHtmlCommentsOutsideInlineCode(text) {
   // Cache the next `-->` index. -2 = unknown, -1 = none in the remaining suffix.
   // Without the cache, every unterminated `<!--` rescans the rest of the file (O(n^2)).
   let nextCommentEnd = -2;
+  let backtickIndex;
   while (i < text.length) {
     if (text[i] === '`') {
       let runLen = 0;
       while (i + runLen < text.length && text[i + runLen] === '`') {
         runLen += 1;
       }
-      const closedAt = findClosingBacktickRunInParagraph(text, i + runLen, runLen);
+      backtickIndex ??= indexBacktickRuns(text);
+      const closedAt = findClosingBacktickRunInParagraph(backtickIndex, text, i + runLen, runLen);
       if (closedAt >= 0) {
         out += text.slice(i, closedAt);
         i = closedAt;

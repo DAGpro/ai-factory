@@ -243,12 +243,19 @@ export async function resolveSpecPaths(projectDir: string, specsDirOverride?: st
       workflow?: Record<string, unknown>;
     } | null | undefined;
     const pathsCfg = parsed?.paths;
+    const readPathSetting = (key: string, value: unknown, fallback: string): string => {
+      if (value === undefined) return fallback;
+      if (typeof value !== 'string' || value.trim() === '') {
+        throw new Error(`Invalid ".ai-factory/config.yaml": paths.${key} must be a non-empty string.`);
+      }
+      return value.trim();
+    };
     if (pathsCfg && typeof pathsCfg === 'object' && !Array.isArray(pathsCfg)) {
-      if (typeof pathsCfg.specs === 'string' && pathsCfg.specs.trim()) specsRel = pathsCfg.specs.trim();
-      if (typeof pathsCfg.roadmap === 'string' && pathsCfg.roadmap.trim()) roadmapRel = pathsCfg.roadmap.trim();
-      if (typeof pathsCfg.plan === 'string' && pathsCfg.plan.trim()) planRel = pathsCfg.plan.trim();
-      if (typeof pathsCfg.fix_plan === 'string' && pathsCfg.fix_plan.trim()) fixPlanRel = pathsCfg.fix_plan.trim();
-      if (typeof pathsCfg.plans === 'string' && pathsCfg.plans.trim()) plansRel = pathsCfg.plans.trim();
+      specsRel = readPathSetting('specs', pathsCfg.specs, specsRel);
+      roadmapRel = readPathSetting('roadmap', pathsCfg.roadmap, roadmapRel);
+      planRel = readPathSetting('plan', pathsCfg.plan, planRel);
+      fixPlanRel = readPathSetting('fix_plan', pathsCfg.fix_plan, fixPlanRel);
+      plansRel = readPathSetting('plans', pathsCfg.plans, plansRel);
     }
     const workflowCfg = parsed?.workflow;
     if (workflowCfg && typeof workflowCfg === 'object' && !Array.isArray(workflowCfg) && 'spec_policy' in workflowCfg) {

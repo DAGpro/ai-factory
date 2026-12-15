@@ -31,12 +31,19 @@ interface SpecCommandOptions {
 
 type SpecOutputFormat = 'text' | 'json' | 'github';
 
+// Findings echo spec/plan-controlled paths and IDs: strip terminal escape sequences before
+// they reach a TTY or a GitHub annotation, while leaving chalk's own styling intact.
+function stripControlChars(value: string): string {
+  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '');
+}
+
 function formatFileLocation(file?: string, line?: number): string | undefined {
-  return file && line !== undefined ? `${file}:${line}` : file;
+  const clean = file ? stripControlChars(file) : undefined;
+  return clean && line !== undefined ? `${clean}:${line}` : clean;
 }
 
 function escapeGithubAnnotation(text: string, isProperty = false): string {
-  const escaped = text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  const escaped = stripControlChars(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
   return isProperty ? escaped.replace(/:/g, '%3A').replace(/,/g, '%2C') : escaped;
 }
 
@@ -109,7 +116,7 @@ async function resolveSpecCliContext(
 }
 
 function formatTraceMarkdown(report: Awaited<ReturnType<typeof traceSpecs>>): string {
-  const escapeMdCell = (value: string): string => value.replace(/\|/g, '\\|');
+  const escapeMdCell = (value: string): string => stripControlChars(value).replace(/\|/g, '\\|');
   const lines: string[] = [
     `| Cap ID | Context | Status | Milestone | Coverage | Impl | Reqs | ACs | Plans | Missing |`,
     `|---|---|---|---|---|---|---|---|---|---|`,
@@ -136,7 +143,7 @@ function formatTraceMarkdown(report: Awaited<ReturnType<typeof traceSpecs>>): st
     lines.push('');
     lines.push('**Warnings:**');
     for (const warning of report.warnings ?? []) {
-      lines.push(`- \`${warning.code}\`: ${warning.message}`);
+      lines.push(`- \`${warning.code}\`: ${stripControlChars(warning.message)}`);
     }
   }
   return lines.join('\n');
@@ -159,7 +166,7 @@ function formatTraceMermaid(report: Awaited<ReturnType<typeof traceSpecs>>): str
     usedIds.set(candidate, raw);
     return candidate;
   };
-  const safeLabel = (raw: string): string => raw.replace(/"/g, '&quot;');
+  const safeLabel = (raw: string): string => stripControlChars(raw).replace(/"/g, '&quot;');
   const lines: string[] = ['flowchart LR'];
   for (let idx = 0; idx < report.capabilities.length; idx += 1) {
     const cap = report.capabilities[idx];
@@ -185,7 +192,7 @@ function formatTraceMermaid(report: Awaited<ReturnType<typeof traceSpecs>>): str
     }
   }
   for (const warning of report.warnings ?? []) {
-    lines.push(`  %% WARN [${warning.code}] ${warning.message.replace(/\r?\n/g, ' ')}`);
+    lines.push(`  %% WARN [${warning.code}] ${stripControlChars(warning.message).replace(/\r?\n/g, ' ')}`);
   }
   return lines.join('\n');
 }
@@ -299,7 +306,7 @@ export function registerSpecCommands(program: Command): void {
             const label = f.level === 'fail' || promoted ? chalk.red('FAIL') : chalk.yellow('WARN');
             const fileLoc = formatFileLocation(f.file, f.line);
             const loc = [fileLoc, f.id].filter(Boolean).join(' ');
-            console.log(`${label} [${f.code}] ${loc ? `${loc}: ` : ''}${f.message}`);
+            console.log(`${label} [${f.code}] ${loc ? `${loc}: ` : ''}${stripControlChars(f.message)}`);
           }
           if (report.findings.length === 0) {
             console.log(chalk.green('PASS No deterministic spec issues found.'));
@@ -381,7 +388,7 @@ export function registerSpecCommands(program: Command): void {
         } else if (traceFormat === 'markdown' || traceFormat === 'mermaid') {
           console.log(traceFormat === 'markdown' ? formatTraceMarkdown(report) : formatTraceMermaid(report));
           for (const warning of report.warnings ?? []) {
-            console.error(chalk.yellow(`WARN [${warning.code}] ${warning.message}`));
+            console.error(chalk.yellow(`WARN [${warning.code}] ${stripControlChars(warning.message)}`));
           }
         } else {
           console.log(chalk.bold(`Spec Traceability Matrix (${report.specsDir})`));
@@ -428,7 +435,7 @@ export function registerSpecCommands(program: Command): void {
               console.log(chalk.yellow(`Orphan ACs (global): ${report.orphanAcs.join(', ')}`));
             }
             for (const warning of report.warnings ?? []) {
-              console.log(chalk.yellow(`WARN [${warning.code}] ${warning.message}`));
+              console.log(chalk.yellow(`WARN [${warning.code}] ${stripControlChars(warning.message)}`));
             }
           }
           console.log(`Status: ${report.status}`);
@@ -486,7 +493,7 @@ export function registerSpecCommands(program: Command): void {
           } else {
             for (const issue of checkReport.issues) {
               const planLoc = formatFileLocation(issue.planFile, issue.line) ?? issue.planFile;
-              console.log(chalk.red(`FAIL [${issue.state}] ${planLoc}${issue.specFile ? ` (${issue.specFile})` : ''}: ${issue.message}`));
+              console.log(chalk.red(`FAIL [${issue.state}] ${planLoc}${issue.specFile ? ` (${stripControlChars(issue.specFile)})` : ''}: ${stripControlChars(issue.message)}`));
             }
           }
           if (checkReport.status === 'fail') {
@@ -531,7 +538,7 @@ export function registerSpecCommands(program: Command): void {
         }
         for (const warning of report.warnings ?? []) {
           const fileLoc = formatFileLocation(warning.file, warning.line);
-          console.log(chalk.yellow(`WARN [${warning.code}] ${fileLoc ? `${fileLoc}: ` : ''}${warning.message}`));
+          console.log(chalk.yellow(`WARN [${warning.code}] ${fileLoc ? `${fileLoc}: ` : ''}${stripControlChars(warning.message)}`));
         }
       } catch (err) {
         handleSpecCommandError('spec pin', options.json ? 'json' : 'text', err);
@@ -563,8 +570,10 @@ export function registerSpecCommands(program: Command): void {
           console.log(chalk.yellow(`No matching specification artifact or SPEC ID found for "${report.target}".`));
           return;
         }
-        const formatImpactArtifact = (artifact: { file: string; status?: string }): string =>
-          artifact.status?.toLowerCase() === 'superseded' ? `${artifact.file} (superseded)` : artifact.file;
+        const formatImpactArtifact = (artifact: { file: string; status?: string }): string => {
+          const file = stripControlChars(artifact.file);
+          return artifact.status?.toLowerCase() === 'superseded' ? `${file} (superseded)` : file;
+        };
         console.log(chalk.bold(`Impact Analysis for ${report.target} (${report.specsDir})`));
         console.log(`Matched specs: ${report.matchedArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);
         console.log(`Dependent specs: ${report.dependentArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);

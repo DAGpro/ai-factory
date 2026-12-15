@@ -117,26 +117,15 @@ export function scanMarkdownLines(content: string): ScannedMarkdownLine[] {
   return scanned;
 }
 
-function findClosingBacktickRunOnLine(line: string, start: number, runLen: number): number {
-  let j = start;
-  while (j < line.length) {
-    if (line[j] !== '`') {
-      j += 1;
-      continue;
-    }
-    let closeLen = 0;
-    while (j + closeLen < line.length && line[j + closeLen] === '`') {
-      closeLen += 1;
-    }
-    if (closeLen === runLen) {
-      return j + closeLen;
-    }
-    j += closeLen;
-  }
-  return -1;
+function findClosingBacktickRunOnLine(index: BacktickRunIndex, start: number, runLen: number): number {
+  const positions = index.positionsByLen.get(runLen);
+  if (!positions) return -1;
+  const pos = positions[lowerBound(positions, start)];
+  return pos !== undefined ? pos + runLen : -1;
 }
 
 function stripInlineCodeSpans(line: string): string {
+  const backtickIndex = indexBacktickRuns(line);
   let out = '';
   let i = 0;
   while (i < line.length) {
@@ -149,7 +138,7 @@ function stripInlineCodeSpans(line: string): string {
     while (i + runLen < line.length && line[i + runLen] === '`') {
       runLen += 1;
     }
-    const closedAt = findClosingBacktickRunOnLine(line, i + runLen, runLen);
+    const closedAt = findClosingBacktickRunOnLine(backtickIndex, i + runLen, runLen);
     if (closedAt >= 0) {
       i = closedAt;
     } else {
@@ -183,32 +172,64 @@ export function countMarkerOccurrences(content: string, marker: string): number 
   return count;
 }
 
-function findClosingBacktickRunInParagraph(text: string, start: number, runLen: number): number {
-  let j = start;
-  while (j < text.length) {
-    if (text[j] === '\n') {
-      let k = j + 1;
-      while (k < text.length && (text[k] === ' ' || text[k] === '\t')) {
-        k += 1;
-      }
-      if (k < text.length && text[k] === '\n') {
-        return -1;
-      }
-    }
-    if (text[j] !== '`') {
-      j += 1;
+interface BacktickRunIndex {
+  positionsByLen: Map<number, number[]>;
+  paragraphBreaks: number[];
+}
+
+function lowerBound(values: number[], target: number): number {
+  let lo = 0;
+  let hi = values.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (values[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+
+/**
+ * Index backtick runs by length once so matching a closing run is a binary search instead of a
+ * rescan of the paragraph (adversarial ` ``...` inputs were superlinear).
+ */
+function indexBacktickRuns(text: string): BacktickRunIndex {
+  const positionsByLen = new Map<number, number[]>();
+  const paragraphBreaks: number[] = [];
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '\n') {
+      let k = i + 1;
+      while (k < text.length && (text[k] === ' ' || text[k] === '\t')) k += 1;
+      if (k < text.length && text[k] === '\n') paragraphBreaks.push(i);
+      i += 1;
       continue;
     }
-    let closeLen = 0;
-    while (j + closeLen < text.length && text[j + closeLen] === '`') {
-      closeLen += 1;
+    if (text[i] !== '`') {
+      i += 1;
+      continue;
     }
-    if (closeLen === runLen) {
-      return j + closeLen;
-    }
-    j += closeLen;
+    let runLen = 0;
+    while (i + runLen < text.length && text[i + runLen] === '`') runLen += 1;
+    const positions = positionsByLen.get(runLen);
+    if (positions) positions.push(i);
+    else positionsByLen.set(runLen, [i]);
+    i += runLen;
   }
-  return -1;
+  return { positionsByLen, paragraphBreaks };
+}
+
+function findClosingBacktickRunInParagraph(
+  index: BacktickRunIndex,
+  text: string,
+  start: number,
+  runLen: number,
+): number {
+  const positions = index.positionsByLen.get(runLen);
+  if (!positions) return -1;
+  const breakIdx = lowerBound(index.paragraphBreaks, start);
+  const limit = breakIdx < index.paragraphBreaks.length ? index.paragraphBreaks[breakIdx] : text.length;
+  const pos = positions[lowerBound(positions, start)];
+  return pos !== undefined && pos < limit ? pos + runLen : -1;
 }
 
 export function stripHtmlCommentsOutsideInlineCode(text: string): string {
@@ -217,13 +238,15 @@ export function stripHtmlCommentsOutsideInlineCode(text: string): string {
   // Cache the next `-->` index. -2 = unknown, -1 = none in the remaining suffix.
   // Without the cache, every unterminated `<!--` rescans the rest of the file (O(n^2)).
   let nextCommentEnd = -2;
+  let backtickIndex: BacktickRunIndex | undefined;
   while (i < text.length) {
     if (text[i] === '`') {
       let runLen = 0;
       while (i + runLen < text.length && text[i + runLen] === '`') {
         runLen += 1;
       }
-      const closedAt = findClosingBacktickRunInParagraph(text, i + runLen, runLen);
+      backtickIndex ??= indexBacktickRuns(text);
+      const closedAt = findClosingBacktickRunInParagraph(backtickIndex, text, i + runLen, runLen);
       if (closedAt >= 0) {
         out += text.slice(i, closedAt);
         i = closedAt;
@@ -441,6 +464,7 @@ export function splitMarkdownTableRow(line: string): string[] {
   let current = '';
   let i = 0;
   let backtickFence = 0;
+  const backtickIndex = indexBacktickRuns(inner);
 
   while (i < inner.length) {
     const ch = inner[i];
@@ -456,7 +480,7 @@ export function splitMarkdownTableRow(line: string): string[] {
       }
       current += inner.slice(i, i + run);
       if (backtickFence === 0) {
-        if (findClosingBacktickRunOnLine(inner, i + run, run) >= 0) {
+        if (findClosingBacktickRunOnLine(backtickIndex, i + run, run) >= 0) {
           backtickFence = run;
         }
       } else if (backtickFence === run) {
@@ -516,6 +540,7 @@ export function stripHtmlCommentsFromLine(
   let outside = '';
   let inComment = startInComment;
   let i = 0;
+  const backtickIndex = indexBacktickRuns(line);
 
   while (i < line.length) {
     if (inComment) {
@@ -533,7 +558,7 @@ export function stripHtmlCommentsFromLine(
       while (i + runLen < line.length && line[i + runLen] === '`') {
         runLen += 1;
       }
-      const closedAt = findClosingBacktickRunOnLine(line, i + runLen, runLen);
+      const closedAt = findClosingBacktickRunOnLine(backtickIndex, i + runLen, runLen);
       if (closedAt >= 0) {
         outside += line.slice(i, closedAt);
         i = closedAt;

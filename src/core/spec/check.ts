@@ -61,7 +61,7 @@ import {
   tryResolveExternalSpec,
   VALID_SPEC_STATUSES,
 } from './shared.js';
-import { isKnownNonChangelogHeading, KNOWN_NON_CHANGELOG_TAGS } from './hashing.js';
+import { isKnownNonChangelogHeading, KNOWN_NON_CHANGELOG_TAGS, NORMATIVE_CHANGELOG_CONTENT_RE } from './hashing.js';
 import {
   extractRoadmapMilestoneDependencies,
   parseRoadmapMilestones,
@@ -578,8 +578,15 @@ async function checkSpecsWithContext(
       }
       const changelogBody = changelogSection.bodyLines.join('\n');
       const declaredInChangelog = extractDeclaredSpecIds(changelogBody, true);
+      const hasNormativeChangelogContent = NORMATIVE_CHANGELOG_CONTENT_RE.test(changelogBody);
+      if (hasNormativeChangelogContent) {
+        logDebug('[FIX] Detected normative requirement text inside Spec Changelog', {
+          file: rel,
+          heading: changelogSection.heading,
+        });
+      }
       let inChangelogListItem = false;
-      let hasUnexpectedChangelogContent = declaredInChangelog.length > 0;
+      let hasUnexpectedChangelogContent = declaredInChangelog.length > 0 || hasNormativeChangelogContent;
       for (const rawLine of changelogSection.bodyLines) {
         const trimmed = rawLine.trim();
         if (!trimmed || /^<!--[\s\S]*-->$/.test(trimmed) || /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
@@ -620,7 +627,7 @@ async function checkSpecsWithContext(
           ...optionalLineProp(changelogLine),
           id: fm?.id,
           code: 'spec-changelog-unexpected-content',
-          message: 'Spec Changelog contains subsections, SPEC declarations, or non-changelog prose excluded from SHA-256 drift checks.',
+          message: 'Spec Changelog contains subsections, SPEC declarations, normative requirement text (EARS/SHALL/MUST), or non-changelog prose excluded from SHA-256 drift checks.',
         });
       }
     }

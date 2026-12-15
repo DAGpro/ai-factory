@@ -91,22 +91,49 @@ const PASSIVE_NEGATIVE_TRIGGER_RE =
   /(?:\b(?:must|should|shall|will|would|can|could|may|might)\s+not\s+(?:be\s+)?implemented\b|won't\s+be\s+implemented\b|can't\s+be\s+implemented\b|cannot\s+be\s+implemented\b|never\s+(?:be\s+)?implemented\b|(?:^|[^\p{L}\p{N}_])(?:не\s+(?:должен|должна|должно|следует)\s+(?:быть\s+)?(?:реализов|внедр|добавл)\p{L}*|не\s+подлежит\s+реализации)(?=$|[^\p{L}\p{N}_]))/iu;
 const CLAUSE_BOUNDARY_RE =
   /(?:[.!?;](?=\s|$)|[,;]?\s*\b(?:but|however|yet|although|whereas|но|однако)\b\s*)/gi;
+const CLAUSE_SPLIT_RE =
+  /([.!?;](?=\s|$)|,?\s*\b(?:but|however|yet|although|whereas|но|однако)\b\s*|,?\s*\b(?:and|и)\b\s*)/gi;
+const MODAL_OBLIGATION_RE = /\b(?:must|shall|should|will|would|can|could|may|might)\b/i;
 
-function splitPositivePrefixBeforeNegative(line: string): { isNegative: boolean; positivePrefix: string } {
-  if (NEGATIVE_GUARDRAIL_LINE_RE.test(line)) {
+/**
+ * Split a line into independently-classifiable clauses. Contrastive boundaries always split;
+ * `and`/`и` splits only when the following clause carries its own modal obligation, so
+ * "Do not implement X and Y" keeps Y inside the negation while
+ * "X must not be implemented and Y must be implemented" yields a positive second clause.
+ */
+function splitIntoClauses(line: string): string[] {
+  const clauses: string[] = [];
+  let last = 0;
+  CLAUSE_SPLIT_RE.lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = CLAUSE_SPLIT_RE.exec(line)) !== null) {
+    const separator = match[1];
+    if (/^(?:,?\s*)(?:and|и)\s*$/i.test(separator)) {
+      const tail = line.slice(match.index + separator.length).split(/[.!?;]/)[0];
+      if (!MODAL_OBLIGATION_RE.test(tail)) continue;
+    }
+    clauses.push(line.slice(last, match.index));
+    last = match.index + separator.length;
+  }
+  clauses.push(line.slice(last));
+  return clauses.filter(clause => clause.trim() !== '');
+}
+
+function classifyClause(clause: string): { isNegative: boolean; positivePrefix: string } {
+  if (NEGATIVE_GUARDRAIL_LINE_RE.test(clause)) {
     return { isNegative: true, positivePrefix: '' };
   }
-  const activeMatch = line.match(ACTIVE_NEGATIVE_TRIGGER_RE);
-  const passiveMatch = line.match(PASSIVE_NEGATIVE_TRIGGER_RE);
+  const activeMatch = clause.match(ACTIVE_NEGATIVE_TRIGGER_RE);
+  const passiveMatch = clause.match(PASSIVE_NEGATIVE_TRIGGER_RE);
   const activeIndex = activeMatch?.index ?? -1;
   const passiveIndex = passiveMatch?.index ?? -1;
   if (activeIndex < 0 && passiveIndex < 0) {
-    return { isNegative: false, positivePrefix: line };
+    return { isNegative: false, positivePrefix: clause };
   }
   const triggerIndex = passiveIndex >= 0 && (activeIndex < 0 || passiveIndex <= activeIndex)
     ? passiveIndex
     : activeIndex;
-  const prefix = line.slice(0, triggerIndex);
+  const prefix = clause.slice(0, triggerIndex);
   // Active imperatives negate what follows ("Implement X, but do not implement Y" keeps X);
   // passive prohibitions negate their own clause, so keep only earlier clauses.
   if (triggerIndex !== passiveIndex) {
@@ -117,6 +144,17 @@ function splitPositivePrefixBeforeNegative(line: string): { isNegative: boolean;
     boundaryEnd = boundary.index + boundary[0].length;
   }
   return { isNegative: true, positivePrefix: boundaryEnd >= 0 ? prefix.slice(0, boundaryEnd) : '' };
+}
+
+function splitPositivePrefixBeforeNegative(line: string): { isNegative: boolean; positivePrefix: string } {
+  let isNegative = false;
+  const positive: string[] = [];
+  for (const clause of splitIntoClauses(line)) {
+    const classified = classifyClause(clause);
+    if (classified.isNegative) isNegative = true;
+    if (classified.positivePrefix.trim()) positive.push(classified.positivePrefix.trim());
+  }
+  return { isNegative, positivePrefix: positive.join(' ') };
 }
 
 function isSkippedChecklistH2(headingLine: string): boolean {
@@ -759,9 +797,26 @@ export async function collectActivePlanFiles(canonicalRoot: string, paths: SpecP
           continue;
         }
         const stat = await fs.stat(canonicalPlan);
-        if (stat.isFile()) {
-          planFiles.add(canonicalPlan);
+        if (!stat.isFile()) continue;
+        // Apply the same canonical entrypoint shapes as spec pin: configured plan/fix plan,
+        // a direct child plan, or a valid ultra bundle index. Raw filename membership alone
+        // would let a plans-dir alias smuggle a phase file (or arbitrary markdown) into discovery.
+        const isConfiguredEntrypoint = canonicalPlan === paths.planPath || canonicalPlan === paths.fixPlanPath;
+        const isDirectChild = path.dirname(canonicalPlan) === paths.plansDir;
+        if (!isConfiguredEntrypoint && !isDirectChild) {
+          const isBundleIndex =
+            path.basename(canonicalPlan).toLowerCase() === 'index.md' &&
+            path.dirname(path.dirname(canonicalPlan)) === paths.plansDir;
+          const indexContent = isBundleIndex ? await readTextFile(canonicalPlan) : null;
+          if (!indexContent || countMarkerOccurrences(indexContent, '<!-- aif:plan-mode:ultra -->') !== 1) {
+            logDebug('Skipping plan alias outside canonical plan shapes in plansDir', {
+              file: entry.name,
+              canonicalPlan,
+            });
+            continue;
+          }
         }
+        planFiles.add(canonicalPlan);
       } else if (entry.isDirectory() || entry.isSymbolicLink()) {
         const candidateDir = path.join(paths.plansDir, entry.name);
         let canonicalDir: string;

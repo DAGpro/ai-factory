@@ -225,6 +225,8 @@ Quality commands (`/aif-commit`, `/aif-review`, `/aif-verify`) treat these files
 
 `ai-factory audit-artifacts` reads lightweight YAML frontmatter from markdown artifacts. The schema is intentionally small: it gives teams enough traceability to catch broken links and stale downstream artifacts without requiring a full artifact-management system.
 
+A file whose frontmatter block is present but malformed or not a YAML mapping is reported as a failure (non-zero exit) instead of being treated as metadata-less markdown, so a broken artifact cannot silently disappear from the audit. Files without a frontmatter block remain ordinary markdown.
+
 ```markdown
 ---
 id: spec-auth-login

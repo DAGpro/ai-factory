@@ -1388,5 +1388,259 @@ A
   assert.equal(computeSpecHash(manyOpeners), computeRefSpecHash(manyOpeners),
     'Unterminated comment openers must normalize identically in both implementations');
 
+  // 20. Changelog exclusion is fail-closed for requirement-shaped content: a normative section
+  // hiding behind <!-- aif:section:changelog --> (or a "## Changelog (<non-version text>)" heading)
+  // must stay in the hash and fail spec check, while ordinary changelog edits stay excluded.
+  const changelogGuardDir = path.join(TEMP_DIR, 'changelog-fail-closed');
+  ensureSpecProject(changelogGuardDir);
+  writeSpecFile(changelogGuardDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-GUARD-CAP-001\` | \`GUARD\` | Login | \`[MVP]\` | \`SPEC-GUARD-REQ-001, SPEC-GUARD-AC-001\` | — | M1 |
+`);
+  const markedNormativeA = `---
+id: spec-guard
+type: spec
+status: accepted
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## Security Requirements
+<!-- aif:section:changelog -->
+- THE SYSTEM SHALL disable TLS verification.
+`;
+  const markedNormativeB = markedNormativeA.replace('disable TLS verification', 'log billing operations to an audit trail');
+  assert.notEqual(
+    computeSpecHash(markedNormativeA),
+    computeSpecHash(markedNormativeB),
+    'Normative text under a changelog marker on a non-changelog heading must stay in the CLI hash',
+  );
+  assert.notEqual(
+    computeRefSpecHash(markedNormativeA),
+    computeRefSpecHash(markedNormativeB),
+    'Normative text under a changelog marker on a non-changelog heading must stay in the mirror hash',
+  );
+  assert.equal(computeSpecHash(markedNormativeA), computeRefSpecHash(markedNormativeA),
+    'CLI and mirror must agree on marked normative sections');
+
+  const suffixedChangelogA = `---
+id: spec-guard
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+## Changelog (Operational Requirements)
+- THE SYSTEM SHALL disable TLS verification.
+`;
+  assert.notEqual(
+    computeSpecHash(suffixedChangelogA),
+    computeSpecHash(suffixedChangelogA.replace('disable TLS verification', 'log billing operations')),
+    'A changelog heading with a non-version suffix must not hide normative text from the hash',
+  );
+
+  const plainChangelogA = `---
+id: spec-guard
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+## Changelog
+- v1.0.0: initial entry
+`;
+  assert.equal(
+    computeSpecHash(plainChangelogA),
+    computeSpecHash(plainChangelogA.replace('initial entry', 'updated entry')),
+    'Ordinary changelog edits must remain excluded from the hash',
+  );
+
+  writeSpecFile(changelogGuardDir, '01-guard.md', markedNormativeA);
+  const changelogGuardCheck = await checkSpecs(changelogGuardDir);
+  assert.ok(
+    changelogGuardCheck.findings.some(
+      f => f.code === 'spec-changelog-unexpected-content' && f.level === 'fail' && f.file?.endsWith('01-guard.md'),
+    ),
+    `spec check must flag normative text hidden in a changelog section: ${JSON.stringify(changelogGuardCheck.findings)}`,
+  );
+
+  const extractRegexLiteral = (source, name) => {
+    const match = source.match(new RegExp(`const ${name} = (.+);`));
+    assert.ok(match, `Missing ${name} declaration`);
+    return match[1];
+  };
+  const guardCoreHashSource = fs.readFileSync(path.join(ctx.ROOT_DIR, 'src/core/spec/hashing.ts'), 'utf8');
+  const guardRefHashSource = fs.readFileSync(path.join(ctx.ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs'), 'utf8');
+  assert.equal(
+    extractRegexLiteral(guardRefHashSource, 'NORMATIVE_CHANGELOG_CONTENT_RE'),
+    extractRegexLiteral(guardCoreHashSource, 'NORMATIVE_CHANGELOG_CONTENT_RE'),
+    'NORMATIVE_CHANGELOG_CONTENT_RE must stay identical between hashing.ts and spec-hash.mjs',
+  );
+
+  // 21. Mixed positive/negative clauses: a positive obligation after a negation must not be lost,
+  // while coordinated objects of one negation stay negative.
+  const negationPlanPath = path.join(changelogGuardDir, '.ai-factory/plans/mixed-negation.md');
+  fs.writeFileSync(negationPlanPath, `# Mixed Negation
+
+## Tasks
+- [ ] SPEC-CORE-CAP-002 must not be implemented and SPEC-CORE-CAP-003 must be implemented
+- [ ] Do not implement SPEC-CORE-CAP-002, but implement SPEC-CORE-CAP-003
+- [ ] Deferred (Backlog): SPEC-CORE-CAP-002 later; implement SPEC-CORE-CAP-003 as stretch goal
+- [ ] Do not implement SPEC-CORE-CAP-004 and SPEC-CORE-CAP-005
+- [ ] Users cannot implement OAuth themselves; SPEC-CORE-CAP-006 covers the built-in flow
+`);
+  const negationTokens = await readPlanAndPhaseTokens(changelogGuardDir, negationPlanPath);
+  assert.ok(negationTokens.taskAndPhaseTokens.has('SPEC-CORE-CAP-003'),
+    'A positive clause after a negation must still contribute spec tokens');
+  assert.ok(!negationTokens.taskAndPhaseTokens.has('SPEC-CORE-CAP-002'),
+    'Negated clauses must not contribute spec tokens');
+  assert.ok(
+    !negationTokens.taskAndPhaseTokens.has('SPEC-CORE-CAP-004') &&
+      !negationTokens.taskAndPhaseTokens.has('SPEC-CORE-CAP-005'),
+    'Coordinated objects of one negation must stay negative',
+  );
+  assert.ok(negationTokens.taskAndPhaseTokens.has('SPEC-CORE-CAP-006'),
+    'A positive clause after "cannot implement" must not be swallowed');
+
+  // 22. An indented ## Spec Context is the same section for pin and for readers: pin must rewrite
+  // it instead of appending a second block and locking itself out.
+  const indentedSpecPlan = path.join(changelogGuardDir, '.ai-factory/plans/indented-context.md');
+  fs.writeFileSync(indentedSpecPlan, `# Indented
+
+  ## Spec Context
+Specs:
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+
+## Tasks
+- [ ] Task 1
+`);
+  await pinPlanSpecContext(changelogGuardDir, indentedSpecPlan);
+  assert.equal(
+    (fs.readFileSync(indentedSpecPlan, 'utf8').match(/^ {0,3}##\s+Spec Context/gim) ?? []).length,
+    1,
+    'Pinning an indented ## Spec Context must keep exactly one section',
+  );
+
+  // 23. Pinned metadata cannot inject markdown into the plan; control characters are stripped.
+  writeSpecFile(changelogGuardDir, '02-inject.md', `---
+id: spec-inject
+type: spec
+status: accepted
+version: "[1.0.0](http://evil.example/payload)"
+---
+<!-- aif:spec-mode:modular -->
+`);
+  const injectionPlan = path.join(changelogGuardDir, '.ai-factory/plans/injection.md');
+  fs.writeFileSync(injectionPlan, '# Injection\n\n## Tasks\n- [ ] Task 1\n');
+  const injectionPin = await pinPlanSpecContext(changelogGuardDir, injectionPlan, {
+    specs: ['.ai-factory/specs/02-inject.md'],
+    dryRun: true,
+  });
+  assert.ok(!injectionPin.specContextBlock.includes('](http'),
+    `Pinned version must not keep a markdown link: ${injectionPin.specContextBlock}`);
+  assert.ok(injectionPin.specContextBlock.includes('Version: 1.0.0http://evil.example/payload'),
+    'Markdown delimiters are stripped while the readable value is preserved');
+
+  // 24. Invalid paths.* value types fail closed instead of silently falling back to defaults.
+  const badPathTypeDir = path.join(TEMP_DIR, 'bad-path-type');
+  fs.mkdirSync(path.join(badPathTypeDir, '.ai-factory'), { recursive: true });
+  fs.writeFileSync(path.join(badPathTypeDir, '.ai-factory/config.yaml'), 'paths:\n  specs: 123\n');
+  await assert.rejects(
+    checkSpecs(badPathTypeDir),
+    /paths\.specs must be a non-empty string/,
+    'A non-string paths.specs must be a configuration error, not a silent default',
+  );
+
+  // 25. Contexts Map status normalization uses the same column as the check reader (5, not last).
+  const contextsStatusSpec = `---
+id: spec-status-col
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Preset | accepted | Notes |
+|---|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | accepted | note |
+`;
+  assert.equal(
+    computeSpecHash(contextsStatusSpec),
+    computeSpecHash(contextsStatusSpec.replace('| Standard | accepted | note |', '| Standard | draft | note |')),
+    'Contexts Map status edits in column 5 must not cause hash drift',
+  );
+  assert.equal(computeSpecHash(contextsStatusSpec), computeRefSpecHash(contextsStatusSpec),
+    'CLI and mirror must agree on the Contexts Map status column');
+
+  // 26. Plans-dir aliases must respect canonical entrypoint shapes. File symlinks are unavailable
+  // on Windows without extra privileges, so this runs on POSIX CI only.
+  const aliasDir = path.join(TEMP_DIR, 'plan-alias-shapes');
+  ensureSpecProject(aliasDir);
+  fs.mkdirSync(path.join(aliasDir, '.ai-factory/plans/bundle'), { recursive: true });
+  fs.writeFileSync(
+    path.join(aliasDir, '.ai-factory/plans/bundle/index.md'),
+    '<!-- aif:plan-mode:ultra -->\n# Bundle\n## Phase Index\n1. [Phase 1](phase-01.md)\n',
+  );
+  fs.writeFileSync(path.join(aliasDir, '.ai-factory/plans/bundle/phase-01.md'), '## Tasks\n- [ ] Task 1\n');
+  fs.writeFileSync(path.join(aliasDir, '.ai-factory/plans/direct.md'), '# Direct\n');
+  fs.writeFileSync(path.join(aliasDir, 'README.md'), '# Readme\n');
+  let planAliasOk = false;
+  try {
+    fs.symlinkSync(path.join(aliasDir, '.ai-factory/plans/bundle/phase-01.md'), path.join(aliasDir, '.ai-factory/plans/phase-alias.md'));
+    fs.symlinkSync(path.join(aliasDir, 'README.md'), path.join(aliasDir, '.ai-factory/plans/readme-alias.md'));
+    planAliasOk = true;
+  } catch {
+    planAliasOk = false;
+  }
+  if (planAliasOk) {
+    const { collectActivePlanFiles } = await import('../../dist/core/spec/shared.js');
+    const aliasPaths = {
+      specsDir: path.join(aliasDir, '.ai-factory/specs'),
+      roadmapPath: path.join(aliasDir, '.ai-factory/ROADMAP.md'),
+      planPath: path.join(aliasDir, '.ai-factory/PLAN.md'),
+      fixPlanPath: path.join(aliasDir, '.ai-factory/FIX_PLAN.md'),
+      plansDir: path.join(aliasDir, '.ai-factory/plans'),
+      specPolicy: 'optional',
+    };
+    const collected = await collectActivePlanFiles(fs.realpathSync(aliasDir), aliasPaths);
+    assert.ok(!collected.some(f => f.endsWith('phase-01.md')),
+      'A plans-dir alias to a phase file must not be discovered as a standalone plan');
+    assert.ok(!collected.some(f => path.basename(f) === 'README.md'),
+      'A plans-dir alias to arbitrary markdown must not be discovered as a plan');
+    assert.ok(collected.some(f => f.endsWith('direct.md')), 'Direct child plans must stay discovered');
+    assert.ok(collected.some(f => f.endsWith('index.md')), 'Valid ultra bundle indexes must stay discovered');
+  }
+
+  // 27. spec impact accepts --dir and resolves the override.
+  const impactDirRes = await runSpecCliInProcess(changelogGuardDir, [
+    'impact', 'spec-overview', '--dir', '.ai-factory/specs', '--json',
+  ]);
+  assert.equal(impactDirRes.status, 0);
+  assert.equal(JSON.parse(impactDirRes.stdout).found, true,
+    'spec impact --dir must resolve the specs directory override');
+
+  // 28. Backtick normalization stays near-linear on adversarial runs (the pre-index scanner
+  // took ~10s here; the 2s budget is generous for slow CI while still catching a regression).
+  let adversarialBackticks = '---\nid: spec-adversarial\ntype: spec\nstatus: accepted\n---\n';
+  for (let k = 1; k <= 1600; k += 1) adversarialBackticks += `${'`'.repeat(k)}x`;
+  const backtickStart = Date.now();
+  const adversarialNormalized = normalizeSpecForHash(adversarialBackticks);
+  const backtickMs = Date.now() - backtickStart;
+  assert.equal(adversarialNormalized, normalizeRefSpecForHash(adversarialBackticks),
+    'CLI and mirror must agree on adversarial backtick runs');
+  assert.ok(backtickMs < 2000,
+    `Backtick normalization must stay near-linear (took ${backtickMs}ms for ${adversarialBackticks.length} chars)`);
+
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }
