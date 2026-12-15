@@ -385,17 +385,46 @@ function printHumanReport(artifacts: ArtifactRecord[], findings: Finding[], mark
 export async function auditArtifactsCommand(paths: string[] = [], options: AuditOptions = {}): Promise<void> {
   const projectDir = process.cwd();
   const canonicalProjectDir = await fs.realpath(projectDir);
-  const targets = paths.length > 0 ? paths : DEFAULT_TARGETS;
+
+  // Only real plan artifacts may implicitly reference specs: documentation examples of
+  // `## Spec Context` must not suppress orphan-spec warnings for unrelated artifacts.
+  const configFindings: Finding[] = [];
+  const specPaths = await resolveSpecPaths(canonicalProjectDir).catch(err => {
+    configFindings.push({
+      level: 'fail',
+      file: '.ai-factory/config.yaml',
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  });
+
+  const resolvedTargets = [...DEFAULT_TARGETS];
+  if (paths.length === 0 && specPaths) {
+    const defaultTargetAbs = DEFAULT_TARGETS.map(t => path.resolve(canonicalProjectDir, t));
+    const configuredCandidates = [
+      specPaths.specsDir,
+      specPaths.plansDir,
+      specPaths.planPath,
+      specPaths.fixPlanPath,
+      specPaths.roadmapPath,
+    ];
+    for (const candidateAbs of configuredCandidates) {
+      if (!await fs.pathExists(candidateAbs)) continue;
+      const canonicalCandidate = await fs.realpath(candidateAbs).catch(() => candidateAbs);
+      if (defaultTargetAbs.some(base => isInsideProject(base, canonicalCandidate))) continue;
+      const rel = normalizeRelPath(canonicalProjectDir, canonicalCandidate);
+      if (rel && !resolvedTargets.includes(rel)) {
+        resolvedTargets.push(rel);
+      }
+    }
+  }
+  const targets = paths.length > 0 ? paths : resolvedTargets;
   const explicitTargets = paths.length > 0;
   const { files: markdownFiles, findings: collectionFindings } = await collectMarkdownFiles(projectDir, targets, explicitTargets);
   const artifacts: ArtifactRecord[] = [];
   const implicitSpecRefs = new Set<string>();
   const frontmatterFindings: Finding[] = [];
   let markdownWithoutMetadata = 0;
-
-  // Only real plan artifacts may implicitly reference specs: documentation examples of
-  // `## Spec Context` must not suppress orphan-spec warnings for unrelated artifacts.
-  const specPaths = await resolveSpecPaths(canonicalProjectDir).catch(() => null);
   const normalizeForCompare = (value: string): string => {
     const resolved = path.resolve(value);
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -450,6 +479,7 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
   }
 
   const findings = [
+    ...configFindings,
     ...collectionFindings,
     ...frontmatterFindings,
     ...auditRecords(artifacts, markdownWithoutMetadata, implicitSpecRefs),

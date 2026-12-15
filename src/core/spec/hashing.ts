@@ -15,8 +15,8 @@ import {
 } from './markdown.js';
 
 // Keep these alias lists identical to skills/aif-roadmap/references/spec-hash.mjs (asserted by scripts/spec-tests).
-// Version of the normalized-hash contract. Bump when normalization rules change: existing pins
-// then legitimately report spec-drift, and the version recorded next to them explains why.
+// Version of the normalized-hash contract. `v1` is the initial release baseline of modular specs;
+// bump to `v2` only when normalization rules change post-release so existing pins explain `spec-drift`.
 // Mirrored as NORMALIZATION_VERSION in spec-hash.mjs.
 export const SPEC_HASH_NORMALIZATION_VERSION = 'v1';
 const CHANGELOG_HEADING_ALIASES = [
@@ -60,9 +60,9 @@ const CONTEXTS_MAP_HEADING_ALIASES = [
 ];
 
 function headingMatchesAliases(headingLine: string, aliases: string[]): boolean {
-  if (!/^##\s+/.test(headingLine)) return false;
+  if (!/^ {0,3}##\s+/.test(headingLine)) return false;
   const normalized = headingLine
-    .replace(/^##\s+/, '')
+    .replace(/^ {0,3}##\s+/, '')
     .replace(/^\d+[.)]\s*/, '')
     .trim()
     .toLowerCase();
@@ -83,7 +83,7 @@ export function isContextsMapHeading(headingLine: string): boolean {
   return headingMatchesAliases(headingLine, CONTEXTS_MAP_HEADING_ALIASES);
 }
 
-const KNOWN_NON_CHANGELOG_TAGS = new Set([
+export const KNOWN_NON_CHANGELOG_TAGS = new Set([
   'contexts-map',
   'scope-register',
   'extensions',
@@ -91,9 +91,9 @@ const KNOWN_NON_CHANGELOG_TAGS = new Set([
   'open-questions',
 ]);
 
-function isKnownNonChangelogHeading(headingLine: string): boolean {
+export function isKnownNonChangelogHeading(headingLine: string): boolean {
   if (isContextsMapHeading(headingLine)) return true;
-  return /^##\s+(?:\d+[.)]\s*)?(?:Master Scope Register|Layer 3\s*[—–-]\s*Extensions|Acceptance Criteria|Open Questions|Behavioral Requirements|Cross-Cutting Non-Functional Requirements|Entity Lifecycles|Domain Glossary|Product Goal)(?=$|[\s:(/—–-])/i.test(
+  return /^ {0,3}##\s+(?:\d+[.)]\s*)?(?:Product Goal|Domain Glossary|Cross-Context Interactions|Master Scope Register|Cross-Cutting Non-Functional Requirements|Purpose and Boundaries|Layer 1|Layer 2|Layer 3\s*[—–-]\s*Extensions|Entity Lifecycles|Behavioral Requirements|Acceptance Criteria|Open Questions|Цель продукта|Глоссарий|Взаимодействие контекстов|Мастер-реестр границ|Нефункциональные требования|Назначение и границы|Уровень 1|Уровень 2|Уровень 3|Жизненные циклы|Поведенческие требования|Критерии при[её]мки|Открытые вопросы|Produktziel|Domänenglossar|Kontextübergreifende Interaktionen|Master-Scope-Register|Übergreifende nicht-funktionale Anforderungen|Zweck und Grenzen|Ebene 1|Ebene 2|Ebene 3|Entitätslebenszyklen|Verhaltensanforderungen|Akzeptanzkriterien|Offene Fragen|Objectif produit|Glossaire du domaine|Interactions inter-contextes|Registre de portée|Exigences non fonctionnelles|Objectif et limites|Couche 1|Couche 2|Couche 3|Cycles de vie|Exigences comportementales|Critères d['’]acceptation|Questions ouvertes|Objetivo del producto|Glosario del dominio|Interacciones entre contextos|Registro maestro de alcance|Requisitos no funcionales|Propósito y límites|Capa 1|Capa 2|Capa 3|Ciclos de vida|Requisitos de comportamiento|Criterios de aceptación|Preguntas abiertas|产品目标|领域词汇表|跨上下文交互|主范围登记表|非功能性需求|目的与边界|第1层|第2层|第3层|实体生命周期|行为需求|验收标准|未决问题)(?=$|[\s,:(/—–-])/i.test(
     headingLine.trim(),
   );
 }
@@ -151,17 +151,21 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     preHeadingLines: string[];
   } = { lines: [], preHeadingLines: [] };
 
+  let inHtmlComment = false;
   for (const seg of segments) {
     if (seg.inFence) {
       for (const text of seg.lines) {
         currentBlock.lines.push({ text, inFence: true });
+        if (inHtmlComment) {
+          inHtmlComment = stripHtmlCommentsFromLine(text, true).inHtmlComment;
+        }
       }
       continue;
     }
     for (const line of seg.lines) {
       // H1 is a section boundary too: text after a changelog `##` block under `# Appendix`
-      // is not changelog and must stay in the hash.
-      if (/^#{1,2}\s+/.test(line)) {
+      // is not changelog and must stay in the hash. Ignore headings inside HTML comments.
+      if (!inHtmlComment && /^ {0,3}#{1,2}\s+/.test(line)) {
         blocks.push(currentBlock);
         currentBlock = {
           headingLine: line,
@@ -171,6 +175,7 @@ function stripChangelogSectionsOutsideFences(body: string): string {
       } else {
         currentBlock.lines.push({ text: line, inFence: false });
       }
+      inHtmlComment = stripHtmlCommentsFromLine(line, inHtmlComment).inHtmlComment;
     }
   }
   blocks.push(currentBlock);
@@ -200,7 +205,7 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     if (
       match &&
       (markerTag === 'changelog' || markerTag === 'contexts-map') &&
-      /^##\s+/.test(nextHeading) &&
+      /^ {0,3}##\s+/.test(nextHeading) &&
       !nextConflictsWithChangelog
     ) {
       const contentStart = block.headingLine ? 1 : 0;
@@ -224,13 +229,16 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     const isChangelogHeadingBlock = Boolean(
       block.headingLine && isChangelogHeading(block.headingLine),
     );
-    const inlineHeadingTags = block.headingLine ? extractInlineHeadingSectionTags(block.headingLine) : [];
+    const inlineHeadingTags =
+      block.headingLine && /^ {0,3}##\s+/.test(block.headingLine)
+        ? extractInlineHeadingSectionTags(block.headingLine)
+        : [];
     // A standalone section marker tags this `##` block only when it appears right after
     // `## <Heading>` before any body content (or immediately before `## <Heading>` via
     // `preHeadingLines`, or inline on the `##` line). Markers after prose or inside `###`
     // subsections must never strip a normative `##` section from the hash.
     const markerBelongsToBlock = (idx: number): boolean => {
-      if (!block.headingLine || !/^##\s+/.test(block.headingLine)) {
+      if (!block.headingLine || !/^ {0,3}##\s+/.test(block.headingLine)) {
         return false;
       }
       for (let j = idx + 1; j < block.lines.length; j += 1) {

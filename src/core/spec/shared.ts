@@ -18,7 +18,7 @@ import {
   countMarkerOccurrences,
   findSection,
   parseMarkdownTables,
-  stripFencedCodeBlocks,
+  scanMarkdownLines,
   stripHtmlCommentsFromLine,
 } from './markdown.js';
 import { assertBoundedPath, isInsideProject, normalizeRelPath, resolveNearestCanonicalPath } from './paths.js';
@@ -87,7 +87,7 @@ export const VALID_SPEC_STATUSES = new Set(['draft', 'accepted', 'superseded']);
 // Section anchors are the language-independent contract; these heading aliases are a best-effort
 // fallback for specs whose human-readable headings were translated and whose anchor was lost.
 // Mirrored byte-for-byte in skills/aif-roadmap/references/spec-hash.mjs (see hash parity tests).
-const DECLARED_SPEC_ID_RE = /^(?:\s*(?:[-*]|\d+[.)])|\|)\s*`([A-Z0-9-]+)`/gm;
+const DECLARED_SPEC_ID_RE = /^(?:\s*(?:[-*]|\d+[.)])\s*`([A-Z0-9-]+)`|\|\s*`?(SPEC-[A-Z0-9-]+)`?\s*(?=\|))/gm;
 export function detectDependencyCycles(adjacency: Map<string, string[]>): string[][] {
   const cycles: string[][] = [];
   const visiting = new Set<string>();
@@ -616,13 +616,16 @@ export function findUnpinnedTransitiveDependencies(
 }
 
 export function extractDeclaredSpecIds(content: string, isOverview: boolean): string[] {
-  const stripped = stripFencedCodeBlocks(content);
+  const visible = scanMarkdownLines(content)
+    .filter(entry => !entry.inFence)
+    .map(entry => entry.outside)
+    .join('\n');
   const ids: string[] = [];
   DECLARED_SPEC_ID_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = DECLARED_SPEC_ID_RE.exec(stripped)) !== null) {
-    const id = match[1];
-    if (!isValidSpecId(id)) continue;
+  while ((match = DECLARED_SPEC_ID_RE.exec(visible)) !== null) {
+    const id = match[1] ?? match[2];
+    if (!id || !isValidSpecId(id)) continue;
     const isCap = /^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id);
     // CAPs are declared canonically in 00-overview.md Master Scope Register and referenced in context Layer 3.
     if (!isOverview && isCap) {

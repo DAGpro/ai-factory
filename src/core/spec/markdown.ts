@@ -94,7 +94,6 @@ export function scanMarkdownLines(content: string): ScannedMarkdownLine[] {
           inFence = true;
           fenceChar = ch;
           fenceLen = marker.length;
-          inHtmlComment = false;
           scanned.push({ line, lineNo: i + 1, inFence: true, outside: line });
           continue;
         }
@@ -104,6 +103,9 @@ export function scanMarkdownLines(content: string): ScannedMarkdownLine[] {
       scanned.push({ line, lineNo: i + 1, inFence: false, outside: commentStripped.outside });
     } else {
       scanned.push({ line, lineNo: i + 1, inFence: true, outside: line });
+      if (inHtmlComment) {
+        inHtmlComment = stripHtmlCommentsFromLine(line, true).inHtmlComment;
+      }
       const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
       if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
         inFence = false;
@@ -261,7 +263,7 @@ export function extractSectionsOutsideFences(content: string): MarkdownSection[]
   let inHtmlComment = false;
 
   for (const line of lines) {
-    if (!inHtmlComment && /^##\s+/.test(line)) {
+    if (!inHtmlComment && /^ {0,3}##\s+/.test(line)) {
       if (current) {
         sections.push(current);
       }
@@ -374,11 +376,13 @@ export function findLineNumber(
           inFence = true;
           fenceChar = ch;
           fenceLen = marker.length;
-          inHtmlComment = false;
           continue;
         }
       }
     } else {
+      if (inHtmlComment) {
+        inHtmlComment = stripHtmlCommentsFromLine(line, true).inHtmlComment;
+      }
       const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
       if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
         inFence = false;

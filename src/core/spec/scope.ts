@@ -268,31 +268,34 @@ export function parseAcceptanceCriteriaRows(sections: MarkdownSection[]): Array<
   const tables = parseMarkdownTables(section.bodyLines);
   if (tables.length === 0) return [];
 
-  const table =
-    tables.find(
-      t =>
-        t.headers.some(h => /^AC\s*ID$/i.test(h)) &&
-        t.headers.some(h => /^Linked\s*Req/i.test(h)),
-    ) ?? tables[0];
-  const acCol = resolveColumnIndex(table.headers, /^AC\s*ID$/i, 0, 4);
-  const linkedCol = resolveColumnIndex(table.headers, /^Linked\s*Req/i, 1, 4);
-  const catCol = resolveColumnIndex(table.headers, /^Category$/i, 2, 4);
-  const methodCol = resolveColumnIndex(table.headers, /^Verification\s*Method$/i, 4, 4);
-  if (acCol < 0 || linkedCol < 0) return [];
-
+  const matchingTables = tables.filter(
+    t =>
+      t.headers.some(h => /^AC\s*ID$/i.test(h)) &&
+      t.headers.some(h => /^Linked\s*Req/i.test(h)),
+  );
+  const selectedTables = matchingTables.length > 0 ? matchingTables : [tables[0]];
   const cellText = (cells: string[], col: number): string =>
     col >= 0 && cells[col] !== undefined ? cells[col].replace(/`/g, '').trim() : '';
   const results: Array<{ acId: string; linkedReqIds: string[]; category: string; verificationMethod: string }> = [];
-  for (const cells of table.rows) {
-    if (cells.length <= Math.max(acCol, linkedCol)) continue;
-    const acId = cells[acCol].replace(/`/g, '').trim();
-    if (!/^SPEC-[A-Z0-9-]+-AC-\d+$/.test(acId)) continue;
-    results.push({
-      acId,
-      linkedReqIds: [...new Set(extractSpecTokens(cells[linkedCol]))],
-      category: cellText(cells, catCol),
-      verificationMethod: cellText(cells, methodCol),
-    });
+
+  for (const table of selectedTables) {
+    const acCol = resolveColumnIndex(table.headers, /^AC\s*ID$/i, 0, 4);
+    const linkedCol = resolveColumnIndex(table.headers, /^Linked\s*Req/i, 1, 4);
+    const catCol = resolveColumnIndex(table.headers, /^Category$/i, 2, 4);
+    const methodCol = resolveColumnIndex(table.headers, /^Verification\s*Method$/i, 4, 5);
+    if (acCol < 0 || linkedCol < 0) continue;
+
+    for (const cells of table.rows) {
+      if (cells.length <= Math.max(acCol, linkedCol)) continue;
+      const acId = cells[acCol].replace(/`/g, '').trim();
+      if (!/^SPEC-[A-Z0-9-]+-AC-\d+$/.test(acId)) continue;
+      results.push({
+        acId,
+        linkedReqIds: [...new Set(extractSpecTokens(cells[linkedCol]))],
+        category: cellText(cells, catCol),
+        verificationMethod: cellText(cells, methodCol),
+      });
+    }
   }
   return results;
 }
@@ -315,33 +318,37 @@ export function findMalformedAcceptanceCriteriaRows(
   const tables = parseMarkdownTables(section.bodyLines);
   if (tables.length === 0) return [];
 
-  const table =
-    tables.find(
-      t =>
-        t.headers.some(h => /^AC\s*ID$/i.test(h)) &&
-        t.headers.some(h => /^Linked\s*Req/i.test(h)),
-    ) ?? tables[0];
-  const acCol = resolveColumnIndex(table.headers, /^AC\s*ID$/i, 0, 4);
-  const linkedCol = resolveColumnIndex(table.headers, /^Linked\s*Req/i, 1, 4);
-  if (acCol < 0 || linkedCol < 0) {
-    return [{ acId: '', reason: 'missing-header' }];
-  }
-
+  const matchingTables = tables.filter(
+    t =>
+      t.headers.some(h => /^AC\s*ID$/i.test(h)) &&
+      t.headers.some(h => /^Linked\s*Req/i.test(h)),
+  );
+  const selectedTables = matchingTables.length > 0 ? matchingTables : [tables[0]];
   const malformed: MalformedAcceptanceCriteriaRow[] = [];
-  for (const cells of table.rows) {
-    if (cells.length <= acCol) continue;
-    const acId = cells[acCol].replace(/`/g, '').trim();
-    if (!acId) {
-      // Ignore truly blank filler rows; a row with content but no AC ID is malformed.
-      if (cells.some(cell => cell.trim() !== '')) {
-        malformed.push({ acId: '', reason: 'missing-id' });
-      }
+
+  for (const table of selectedTables) {
+    const acCol = resolveColumnIndex(table.headers, /^AC\s*ID$/i, 0, 4);
+    const linkedCol = resolveColumnIndex(table.headers, /^Linked\s*Req/i, 1, 4);
+    if (acCol < 0 || linkedCol < 0) {
+      malformed.push({ acId: '', reason: 'missing-header' });
       continue;
     }
-    if (!/^SPEC-[A-Z0-9-]+-AC-\d+$/.test(acId)) {
-      malformed.push({ acId, reason: 'invalid-id' });
-    } else if (cells.length <= linkedCol) {
-      malformed.push({ acId, reason: 'missing-columns' });
+
+    for (const cells of table.rows) {
+      if (cells.length <= acCol) continue;
+      const acId = cells[acCol].replace(/`/g, '').trim();
+      if (!acId) {
+        // Ignore truly blank filler rows; a row with content but no AC ID is malformed.
+        if (cells.some(cell => cell.trim() !== '')) {
+          malformed.push({ acId: '', reason: 'missing-id' });
+        }
+        continue;
+      }
+      if (!/^SPEC-[A-Z0-9-]+-AC-\d+$/.test(acId)) {
+        malformed.push({ acId, reason: 'invalid-id' });
+      } else if (cells.length <= linkedCol) {
+        malformed.push({ acId, reason: 'missing-columns' });
+      }
     }
   }
   return malformed;

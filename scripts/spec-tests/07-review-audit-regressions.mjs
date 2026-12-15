@@ -854,21 +854,411 @@ depends_on: [spec-overview]
     `[MVP] CAP omitted from (Specs: ...) when ultra annotations are present must warn spec-roadmap-mismatch, got: ${JSON.stringify(missingSpecsAnnotationCheck.findings)}`,
   );
 
-  // 15. Linear-time extractSpecTokens (ReDoS guard) and consistent context segment requirement.
+  // 15. Linear-time extractSpecTokens (ReDoS guard), SPEC-in-context tokens, and consistent context segment requirement.
   const adversarialInput = `SPEC-${'A-'.repeat(16000)}A`;
   const t0 = Date.now();
   const adversarialTokens = extractSpecTokens(adversarialInput);
   const elapsedMs = Date.now() - t0;
   assert.deepEqual(adversarialTokens, []);
   assert.ok(elapsedMs < 250, `extractSpecTokens must stay linear-time on adversarial input (took ${elapsedMs}ms)`);
+  const specRepeatedInput = `${'SPEC-'.repeat(8000)}AUTH`;
+  const t1 = Date.now();
+  assert.deepEqual(extractSpecTokens(specRepeatedInput), []);
+  assert.ok(Date.now() - t1 < 250, 'extractSpecTokens must stay linear-time on repeated SPEC- runs');
   assert.deepEqual(
     extractSpecTokens('SPEC-AC-001 SPEC-REQ-001 SPEC-NFR-001 SPEC-NFR-AUTH-001 SPEC-AUTH-AC-001'),
     ['SPEC-NFR-001', 'SPEC-NFR-AUTH-001', 'SPEC-AUTH-AC-001'],
     'Context-less non-NFR IDs (SPEC-AC-001/SPEC-REQ-001) must be rejected consistently across token extraction and consumers',
   );
+  assert.deepEqual(
+    extractSpecTokens('SPEC-API-SPEC-REQ-001 SPEC-MYSPEC-CAP-001 SPEC-NFR-SPEC-001 SPEC-SPEC-REQ-001 SPEC-FOO-SPEC-NFR-AUTH-001 SPEC-AUTH-CAP-001-SPEC-AUTH-AC-001 SPEC--SPEC-AUTH-REQ-001'),
+    ['SPEC-API-SPEC-REQ-001', 'SPEC-MYSPEC-CAP-001', 'SPEC-NFR-SPEC-001', 'SPEC-SPEC-REQ-001', 'SPEC-NFR-AUTH-001', 'SPEC-AUTH-CAP-001', 'SPEC-AUTH-AC-001', 'SPEC-AUTH-REQ-001'],
+    'extractSpecTokens must preserve valid SPEC IDs whose context segment contains SPEC as well as nested SPEC-NFR and concatenated/broken tokens',
+  );
+  const nfrRepeatedInput = `${'SPEC-NFR-'.repeat(4000)}AUTH`;
+  const t2 = Date.now();
+  assert.deepEqual(extractSpecTokens(nfrRepeatedInput), []);
+  assert.ok(Date.now() - t2 < 250, 'extractSpecTokens must stay linear-time on repeated SPEC-NFR- runs');
   assert.equal(SPEC_ID_EXACT_RE.test('SPEC-AC-001'), false);
   assert.equal(SPEC_ID_EXACT_RE.test('SPEC-AUTH-AC-001'), true);
   assert.equal(SPEC_ID_EXACT_RE.test('SPEC-NFR-001'), true);
+  assert.equal(SPEC_ID_EXACT_RE.test('SPEC-API-SPEC-REQ-001'), true);
+
+  // 16. HTML comment containing `## Spec Changelog` and inline/standalone changelog markers on Section 4 / H1.
+  const commentWithChangelogA = `---
+id: spec-comment-changelog
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+
+## 6. Behavioral Requirements
+<!--
+old note:
+## Spec Changelog
+-->
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL require MFA.
+`;
+  const commentWithChangelogB = commentWithChangelogA.replace('require MFA', 'require FIDO2');
+  assert.notEqual(
+    computeSpecHash(commentWithChangelogA),
+    computeSpecHash(commentWithChangelogB),
+    '## Spec Changelog inside a multi-line HTML comment must NOT drop subsequent requirements from SHA-256',
+  );
+  assert.equal(computeRefSpecHash(commentWithChangelogA), computeSpecHash(commentWithChangelogA));
+  assert.equal(computeRefSpecHash(commentWithChangelogB), computeSpecHash(commentWithChangelogB));
+
+  const h1InlineChangelogA = `---
+id: spec-h1-inline
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+
+# Specification Title <!-- aif:section:changelog -->
+Normative intro sentence.
+`;
+  const h1InlineChangelogB = h1InlineChangelogA.replace('Normative intro', 'Updated intro');
+  assert.notEqual(
+    computeSpecHash(h1InlineChangelogA),
+    computeSpecHash(h1InlineChangelogB),
+    'Inline changelog marker on H1 must NOT strip top-level content from SHA-256',
+  );
+  assert.equal(computeRefSpecHash(h1InlineChangelogA), computeSpecHash(h1InlineChangelogA));
+
+  const sec4HijackDir = path.join(TEMP_DIR, 'sec4-changelog-hijack');
+  ensureSpecProject(sec4HijackDir);
+  const sec4OverviewA = `---
+id: spec-overview
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+
+<!-- aif:section:changelog -->
+## 4. Cross-Context Interactions & Domino Effects
+| Source Context / Decision | Affected Context | Domino Impact & Required Contract |
+|---|---|---|
+| 01-auth: Token format | 02-billing | Must store immutable snapshot |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+`;
+  const sec4OverviewB = sec4OverviewA.replace('Must store immutable snapshot', 'Must store mutable snapshot');
+  assert.notEqual(
+    computeSpecHash(sec4OverviewA),
+    computeSpecHash(sec4OverviewB),
+    'Standalone changelog marker before Cross-Context Interactions must NOT strip section from SHA-256',
+  );
+  assert.equal(computeRefSpecHash(sec4OverviewA), computeSpecHash(sec4OverviewA));
+  writeSpecFile(sec4HijackDir, '00-overview.md', sec4OverviewA);
+  writeSpecFile(sec4HijackDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+
+## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core |
+
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL log in.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** u **When** l **Then** ok | \`unit\` |
+`);
+  const sec4HijackCheck = await checkSpecs(sec4HijackDir);
+  assert.ok(
+    sec4HijackCheck.findings.some(
+      f => f.code === 'spec-changelog-unexpected-content' && f.level === 'fail' && f.file?.endsWith('00-overview.md'),
+    ),
+    `Changelog marker on Cross-Context Interactions must fail spec check, got: ${JSON.stringify(sec4HijackCheck.findings)}`,
+  );
+
+  // Inline changelog marker on Section 4 must also fail and keep the section hashed.
+  const sec4InlineA = sec4OverviewA.replace(
+    '<!-- aif:section:changelog -->\n## 4. Cross-Context Interactions & Domino Effects',
+    '## 4. Cross-Context Interactions & Domino Effects <!-- aif:section:changelog -->',
+  );
+  const sec4InlineB = sec4InlineA.replace('Must store immutable snapshot', 'Must store mutable snapshot');
+  assert.notEqual(
+    computeSpecHash(sec4InlineA),
+    computeSpecHash(sec4InlineB),
+    'Inline changelog marker on Cross-Context Interactions must NOT strip section from SHA-256',
+  );
+  writeSpecFile(sec4HijackDir, '00-overview.md', sec4InlineA);
+  const sec4InlineCheck = await checkSpecs(sec4HijackDir);
+  assert.ok(
+    sec4InlineCheck.findings.some(
+      f => f.code === 'spec-changelog-unexpected-content' && f.level === 'fail' && f.file?.endsWith('00-overview.md'),
+    ),
+    `Inline changelog marker on Cross-Context Interactions must fail spec check, got: ${JSON.stringify(sec4InlineCheck.findings)}`,
+  );
+
+  // 17. ROADMAP short-code `depends on M1`, trailing prose, dash-containing names, parenthesized deps, and indented sub-checkboxes.
+  const {
+    extractRoadmapMilestoneDependencies,
+    parseRoadmapMilestones,
+  } = await import('../../dist/core/spec/roadmap.js');
+  const roadmapWithSubtask = `# Project Roadmap
+
+## Milestones
+
+- [ ] **M1 Foundation** — Core login (Specs: \`SPEC-AUTH-CAP-001\`)
+  - [ ] **Subtask A** — Indented checklist detail
+- [ ] **M2 Data** — Session management; depends on M1 — trailing note (Specs: \`SPEC-AUTH-CAP-002\`)
+`;
+  const parsedMilestones = parseRoadmapMilestones(roadmapWithSubtask);
+  assert.deepEqual(
+    parsedMilestones.map(m => m.name),
+    ['M1 Foundation', 'M2 Data'],
+    'Indented sub-checkbox Subtask A must not be parsed as a top-level roadmap milestone',
+  );
+  writeRoadmap(roadmapSyncDir, roadmapWithSubtask);
+  const shortCodeDepCheck = await checkSpecs(roadmapSyncDir);
+  assert.ok(
+    !shortCodeDepCheck.findings.some(f => f.code === 'spec-roadmap-mismatch' || f.code === 'spec-milestone-dependency-order'),
+    `depends on M1 with trailing prose and indented sub-checkboxes must not produce false mismatch findings, got: ${JSON.stringify(shortCodeDepCheck.findings)}`,
+  );
+  assert.deepEqual(
+    extractRoadmapMilestoneDependencies('- [ ] **M2** — Data (depends on M1 Foundation) (Specs: `SPEC-AUTH-CAP-001`)'),
+    ['M1 Foundation'],
+  );
+  assert.deepEqual(
+    extractRoadmapMilestoneDependencies('- [ ] **M2** — depends on M1 - note, M2'),
+    ['M1', 'M2'],
+  );
+  assert.deepEqual(
+    extractRoadmapMilestoneDependencies('- [ ] **M2** — depends on Auth — Core', [
+      { name: 'Auth — Core', order: 0, done: true, line: 1, rawLine: '' },
+      { name: 'M2', order: 1, done: false, line: 2, rawLine: '' },
+    ]),
+    ['Auth — Core'],
+  );
+
+  // 18. audit-artifacts must surface invalid workflow.spec_policy instead of swallowing config errors.
+  const invalidAuditPolicyDir = path.join(TEMP_DIR, 'audit-invalid-spec-policy');
+  ensureSpecProject(invalidAuditPolicyDir);
+  fs.writeFileSync(path.join(invalidAuditPolicyDir, '.ai-factory', 'config.yaml'), 'workflow:\n  spec_policy: invalid_value\n');
+  fs.writeFileSync(path.join(invalidAuditPolicyDir, 'README.md'), '# Demo\n');
+  {
+    const { auditArtifactsCommand } = await import('../../dist/cli/commands/audit-artifacts.js');
+    const prevCwd = process.cwd();
+    const prevExit = process.exitCode;
+    const prevLog = console.log;
+    let capturedJson = '';
+    try {
+      process.chdir(invalidAuditPolicyDir);
+      process.exitCode = undefined;
+      console.log = (...parts) => {
+        capturedJson += `${parts.map(String).join(' ')}\n`;
+      };
+      await auditArtifactsCommand(['README.md'], { json: true });
+      const parsedAudit = JSON.parse(capturedJson);
+      assert.equal(process.exitCode, 1, `audit-artifacts with invalid spec_policy must exit 1, got: ${capturedJson}`);
+      assert.ok(
+        parsedAudit.findings.some(f => f.level === 'fail' && f.file === '.ai-factory/config.yaml' && f.message.includes('spec_policy')),
+        `audit-artifacts must report invalid workflow.spec_policy, got: ${capturedJson}`,
+      );
+    } finally {
+      process.chdir(prevCwd);
+      process.exitCode = prevExit;
+      console.log = prevLog;
+    }
+  }
+
+  // 19. Adversarial & integration regressions: comment+fence changelog, indented H2, localized normative section,
+  //     inline negative bypass, localized Phase Index, ultra implementationState, mapped Context ID, AC parsing, nested pin guard.
+  const commentFenceA = `---
+id: spec-comment-fence
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+
+## 6. Behavioral Requirements
+<!--
+\`\`\`md
+example
+\`\`\`
+## Spec Changelog
+-->
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL require MFA.
+`;
+  const commentFenceB = commentFenceA.replace('require MFA', 'require FIDO2');
+  assert.notEqual(
+    computeSpecHash(commentFenceA),
+    computeSpecHash(commentFenceB),
+    'HTML comment spanning across a fenced code block before ## Spec Changelog must not strip subsequent requirements',
+  );
+  assert.equal(computeRefSpecHash(commentFenceA), computeSpecHash(commentFenceA));
+
+  const indentedH2AfterChangelogA = `---
+id: spec-indented-h2
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+
+## 7. Spec Changelog
+- 1.0.0: initial
+
+ ## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL enforce TLS.
+`;
+  const indentedH2AfterChangelogB = indentedH2AfterChangelogA.replace('enforce TLS', 'enforce mTLS');
+  assert.notEqual(
+    computeSpecHash(indentedH2AfterChangelogA),
+    computeSpecHash(indentedH2AfterChangelogB),
+    '1-space indented ATX H2 after Spec Changelog must end the changelog section in SHA-256',
+  );
+  assert.equal(computeRefSpecHash(indentedH2AfterChangelogA), computeSpecHash(indentedH2AfterChangelogA));
+
+  // Localized Section 4 with <!-- aif:section:changelog --> must not strip normative content and must fail checkSpecs.
+  const ruHijackA = sec4OverviewA.replace(
+    '## 4. Cross-Context Interactions & Domino Effects <!-- aif:section:changelog -->',
+    '<!-- aif:section:changelog -->\n## 4. Взаимодействие контекстов',
+  ).replace(
+    '## 4. Cross-Context Interactions & Domino Effects',
+    '## 4. Взаимодействие контекстов',
+  );
+  const ruHijackB = ruHijackA.replace('Must store immutable snapshot', 'Must store mutable snapshot');
+  assert.notEqual(
+    computeSpecHash(ruHijackA),
+    computeSpecHash(ruHijackB),
+    'Changelog marker on localized Section 4 must not strip section from SHA-256',
+  );
+  assert.equal(computeRefSpecHash(ruHijackA), computeSpecHash(ruHijackA));
+  writeSpecFile(sec4HijackDir, '00-overview.md', ruHijackA);
+  const ruHijackCheck = await checkSpecs(sec4HijackDir);
+  assert.ok(
+    ruHijackCheck.findings.some(f => f.code === 'spec-changelog-unexpected-content' && f.level === 'fail'),
+    `Changelog marker on localized Section 4 must fail spec check, got: ${JSON.stringify(ruHijackCheck.findings)}`,
+  );
+
+  // Scope leak before inline "do not implement", localized Phase Index, ultra [x] implementationState,
+  // Context ID mapping in Layer 3, unbackticked AC + HTML-commented requirement, and nested phase pin rejection.
+  const advDir = path.join(TEMP_DIR, 'adv-integration-suite');
+  ensureSpecProject(advDir);
+  fs.mkdirSync(path.join(advDir, '.ai-factory/plans/ultra-ru'), { recursive: true });
+  writeSpecFile(advDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth-core.md](01-auth-core.md) | Auth | Standard | \`accepted\` |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+| \`SPEC-AUTH-CAP-002\` | \`AUTH\` | SSO | \`[Out of Scope]\` | — | — | Excluded |
+`);
+  writeSpecFile(advDir, '01-auth-core.md', `---
+id: spec-auth-core
+type: spec
+status: accepted
+owners: [product]
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+
+## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core |
+
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL authenticate.
+<!--
+- \`SPEC-AUTH-REQ-099\` [MVP]: commented out requirement must not be declared.
+-->
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| SPEC-AUTH-AC-001 | SPEC-AUTH-REQ-001 | Positive | Given u When l Then ok | unit |
+`);
+  writeRoadmap(advDir, `# Project Roadmap
+
+## Milestones
+
+- [ ] **M1** — Core login (Specs: \`SPEC-AUTH-CAP-001\`)
+`);
+  fs.writeFileSync(path.join(advDir, '.ai-factory/PLAN.md'), `# Fast Plan
+## Tasks
+- [ ] Task 1: Implement SPEC-AUTH-CAP-001 and SPEC-AUTH-CAP-002 (do not implement legacy foo)
+`);
+  fs.writeFileSync(path.join(advDir, '.ai-factory/plans/ultra-ru/index.md'), `<!-- aif:plan-mode:ultra -->
+# Ультра-план
+## Индекс фаз
+1. [Фаза 1](phase-01-auth.md) — Задача 1
+## Задачи
+- [x] Task 1: Implement login ([details](phase-01-auth.md#task-1))
+`);
+  fs.writeFileSync(path.join(advDir, '.ai-factory/plans/ultra-ru/phase-01-auth.md'), `# Phase 1
+## Task 1: Implement login
+Implements SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, and leaks SPEC-AUTH-CAP-002.
+`);
+  const advCheck = await checkSpecs(advDir);
+  assert.ok(
+    !advCheck.findings.some(f => f.code === 'spec-cap-definition-mismatch'),
+    `Bounded Contexts Map Context ID AUTH -> 01-auth-core.md must be accepted, got: ${JSON.stringify(advCheck.findings)}`,
+  );
+  assert.ok(
+    !advCheck.findings.some(f => f.code === 'spec-broken-link' || f.id === 'SPEC-AUTH-REQ-099'),
+    `Unbackticked AC must resolve and commented-out REQ must be ignored, got: ${JSON.stringify(advCheck.findings)}`,
+  );
+  assert.ok(
+    advCheck.findings.some(f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/PLAN.md'),
+    `Positive leak before inline "do not implement" must be flagged, got: ${JSON.stringify(advCheck.findings)}`,
+  );
+  assert.ok(
+    advCheck.findings.some(f => f.code === 'spec-scope-leak' && f.file === '.ai-factory/plans/ultra-ru/phase-01-auth.md'),
+    `Localized Phase Index must scan phase-01-auth.md for scope leaks, got: ${JSON.stringify(advCheck.findings)}`,
+  );
+  const advTrace = await traceSpecs(advDir);
+  const advCap1 = advTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001');
+  assert.equal(advCap1?.implementationState, 'done',
+    `Ultra index.md [x] Task 1 must propagate implementationState=done to phase-01-auth.md tokens, got: ${JSON.stringify(advCap1)}`);
+  await assert.rejects(
+    pinPlanSpecContext(advDir, '.ai-factory/plans/ultra-ru/phase-01-auth.md'),
+    /Refusing to target nested plan file/,
+    'spec pin must refuse nested phase files under paths.plans',
+  );
 
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

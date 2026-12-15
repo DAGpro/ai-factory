@@ -17,7 +17,16 @@ import { SHA256_HEX_RE, extractSpecTokens } from './ids.js';
 import { isInsideProject, normalizeRelPath } from './paths.js';
 
 export const TASK_HEADING_RE =
-  /^##\s+(?:\d+\.\s*)?(?:Tasks?|Задач[аи]?|Fix Checklist|Aufgaben|Tâches|Tareas|任务)(?=\s|$|:)/i;
+  /^ {0,3}##\s+(?:\d+\.\s*)?(?:Tasks?|Задач[аи]?|Fix Checklist|Aufgaben|Tâches|Tareas|任务)(?=\s|$|:)/i;
+
+const PHASE_INDEX_HEADING_RE =
+  /^ {0,3}##\s+(?:\d+\.\s*)?(?:Phase Index|Индекс фаз|План фаз|Phasenindex|Index des phases|Índice de fases|阶段索引|フェーズ索引|단계 색인|Indice delle fasi)(?=\s|$|:)/i;
+
+const PHASE_TASK_HEADING_NUM_RE =
+  /^ {0,3}##\s+(?:Task|Задача|Aufgabe|Tâche|Tarea|任务)\s+(\d+)\b/i;
+
+const CHECKBOX_TASK_NUM_RE =
+  /^\s*[-*+]\s+\[([ xX])\]\s+(?:Task|Задача|Aufgabe|Tâche|Tarea|任务)\s+(\d+)\b/i;
 
 /**
  * Locate the 1-based line numbers of `## Spec Context` headings outside fenced code blocks and HTML comments.
@@ -26,7 +35,7 @@ export const TASK_HEADING_RE =
  */
 export function findSpecContextSectionLines(planContent: string): number[] {
   return scanMarkdownLines(planContent)
-    .filter(entry => !entry.inFence && /^##\s+Spec Context(?:\s|$)/i.test(entry.outside))
+    .filter(entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$)/i.test(entry.outside))
     .map(entry => entry.lineNo);
 }
 
@@ -36,7 +45,7 @@ export function findSpecContextSectionLines(planContent: string): number[] {
 export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
   const scanned = scanMarkdownLines(planContent);
   const headingIndex = scanned.findIndex(
-    entry => !entry.inFence && /^##\s+Spec Context(?:\s|$)/i.test(entry.outside),
+    entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$)/i.test(entry.outside),
   );
   if (headingIndex < 0) return [];
 
@@ -44,7 +53,7 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
   for (let i = headingIndex + 1; i < scanned.length; i += 1) {
     const entry = scanned[i];
     // H1 closes ## Spec Context just like ## does, matching pinPlanSpecContext.
-    if (!entry.inFence && /^#{1,2}\s+/.test(entry.outside)) break;
+    if (!entry.inFence && /^ {0,3}#{1,2}\s+/.test(entry.outside)) break;
     if (entry.inFence) continue;
     const line = entry.outside;
     const bullet =
@@ -72,22 +81,30 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
   return refs;
 }
 
-function isNegativeSpecMention(line: string): boolean {
-  return (
-    /^\s*(?:[-*]\s*(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?(?:Deferred\s*\(Backlog\)|Excluded\s*\(Out of Scope\)|Out of Scope|Deferred|Excluded|Отложено(?:\s*\(Backlog\))?|Исключено(?:\s*\(Out of Scope\))?|Вне\s+области(?:\s*\(Out of Scope\))?|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外):/i.test(line) ||
-    /\b(?:do not|don't|must not|never)\s+implement\b/i.test(line) ||
-    /(?:^|[^\p{L}\p{N}_])(?:не\s+реализовывать|не\s+внедрять|не\s+добавлять|запрещено\s+реализовывать)(?=$|[^\p{L}\p{N}_])/iu.test(line)
-  );
+const NEGATIVE_GUARDRAIL_LINE_RE =
+  /^\s*(?:[-*+]\s*(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?(?:Deferred\s*\(Backlog\)|Excluded\s*\(Out of Scope\)|Out of Scope|Deferred|Excluded|Отложено(?:\s*\(Backlog\))?|Исключено(?:\s*\(Out of Scope\))?|Вне\s+области(?:\s*\(Out of Scope\))?|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外):/i;
+const INLINE_NEGATIVE_TRIGGER_RE =
+  /(?:\b(?:do not|don't|must not|never)\s+implement\b|(?:^|[^\p{L}\p{N}_])(?:не\s+реализовывать|не\s+внедрять|не\s+добавлять|запрещено\s+реализовывать)(?=$|[^\p{L}\p{N}_]))/iu;
+
+function splitPositivePrefixBeforeNegative(line: string): { isNegative: boolean; positivePrefix: string } {
+  if (NEGATIVE_GUARDRAIL_LINE_RE.test(line)) {
+    return { isNegative: true, positivePrefix: '' };
+  }
+  const match = line.match(INLINE_NEGATIVE_TRIGGER_RE);
+  if (!match || match.index === undefined) {
+    return { isNegative: false, positivePrefix: line };
+  }
+  return { isNegative: true, positivePrefix: line.slice(0, match.index) };
 }
 
 function isSkippedChecklistH2(headingLine: string): boolean {
-  return /^##\s+(?:\d+\.\s*)?(?:Spec Context|Research Context|Requirements Reconciliation|Out of Scope|Deferred|Excluded|Definition of Done|Phase Risks|Risks|Вне\s+области|Исключено|Отложено|Определение\s+готовности|Риски|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外)(?=$|[\s:：])/i.test(
+  return /^ {0,3}##\s+(?:\d+\.\s*)?(?:Spec Context|Research Context|Requirements Reconciliation|Out of Scope|Deferred|Excluded|Definition of Done|Phase Risks|Risks|Вне\s+области|Исключено|Отложено|Определение\s+готовности|Риски|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外)(?=$|[\s:：])/i.test(
     headingLine.trim(),
   );
 }
 
 function isNegativeSpecSubheading(line: string): boolean {
-  return /^#{3,6}\s+(?:Out of Scope|Deferred|Excluded|Вне\s+области|Исключено|Отложено|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外)(?=$|[\s:：])/i.test(line.trim());
+  return /^ {0,3}#{3,6}\s+(?:Out of Scope|Deferred|Excluded|Вне\s+области|Исключено|Отложено|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外)(?=$|[\s:：])/i.test(line.trim());
 }
 
 interface PositivePlanLineMatch {
@@ -122,6 +139,7 @@ interface PlanScanState {
   currentH2HasBodyContent: boolean;
   inNegativeSubheading: boolean;
   negativeBulletIndent: number | null;
+  phaseTaskState: 'done' | 'pending' | null;
   currentTaskState: 'done' | 'pending' | null;
   outOfSectionCheckboxIndent: number | null;
   pendingTaskTag: boolean;
@@ -138,6 +156,7 @@ function createInitialPlanScanState(): PlanScanState {
     currentH2HasBodyContent: false,
     inNegativeSubheading: false,
     negativeBulletIndent: null,
+    phaseTaskState: null,
     currentTaskState: null,
     outOfSectionCheckboxIndent: null,
     pendingTaskTag: false,
@@ -151,13 +170,18 @@ function applyPlanH2Heading(
   trimmed: string,
   lineNo: number,
   onMatch: (match: PositivePlanLineMatch) => boolean | void,
+  taskStateByNumber?: Map<number, 'done' | 'pending'>,
 ): boolean {
   state.seenH2 = true;
   state.negativeBulletIndent = null;
   state.inNegativeSubheading = false;
-  state.currentTaskState = null;
+  const phaseTaskMatch = trimmed.match(PHASE_TASK_HEADING_NUM_RE);
+  state.phaseTaskState = phaseTaskMatch
+    ? (taskStateByNumber?.get(Number(phaseTaskMatch[1])) ?? null)
+    : null;
+  state.currentTaskState = state.phaseTaskState;
   state.outOfSectionCheckboxIndent = null;
-  state.inSpecContext = /^##\s+Spec Context(?:\s|$)/i.test(trimmed);
+  state.inSpecContext = /^ {0,3}##\s+Spec Context(?:\s|$)/i.test(trimmed);
   state.inSkippedH2 = !state.inSpecContext && isSkippedChecklistH2(trimmed);
   const inlineHeadingTags = extractInlineHeadingSectionTags(trimmed);
   const inlineTasksTag = inlineHeadingTags.includes('tasks');
@@ -168,11 +192,14 @@ function applyPlanH2Heading(
     !state.inSkippedH2 &&
     (state.pendingTaskTag || inlineTasksTag || TASK_HEADING_RE.test(trimmed));
   state.pendingTaskTag = false;
-  if (state.inTaskSection && !isNegativeSpecMention(line)) {
-    logDebug('Scanning task H2 heading for positive spec tokens', { heading: trimmed });
-    const tokens = extractSpecTokens(line);
-    if (tokens.length > 0 && onMatch({ lineNo, line, source: 'task', taskState: null, tokens })) {
-      return true;
+  if (state.inTaskSection) {
+    const { positivePrefix } = splitPositivePrefixBeforeNegative(line);
+    const tokens = extractSpecTokens(positivePrefix);
+    if (tokens.length > 0) {
+      logDebug('Scanning task H2 heading for positive spec tokens', { heading: trimmed });
+      if (onMatch({ lineNo, line, source: 'task', taskState: state.currentTaskState, tokens })) {
+        return true;
+      }
     }
   }
   return false;
@@ -204,14 +231,15 @@ function scanPositivePlanBodyLine(
     return false;
   }
 
-  if (/^#{3,6}\s+/.test(activeTrimmed)) {
+  if (/^ {0,3}#{3,6}\s+/.test(activeTrimmed)) {
     state.negativeBulletIndent = null;
-    state.currentTaskState = null;
+    state.currentTaskState = state.phaseTaskState;
     state.outOfSectionCheckboxIndent = null;
     state.inNegativeSubheading = isNegativeSpecSubheading(activeTrimmed);
-    if (!state.inSkippedH2 && !state.inNegativeSubheading && state.inTaskSection && !isNegativeSpecMention(activeLine)) {
-      const tokens = extractSpecTokens(activeLine);
-      if (tokens.length > 0 && onMatch({ lineNo, line: activeLine, source: 'task', taskState: null, tokens })) {
+    if (!state.inSkippedH2 && !state.inNegativeSubheading && state.inTaskSection) {
+      const { positivePrefix } = splitPositivePrefixBeforeNegative(activeLine);
+      const tokens = extractSpecTokens(positivePrefix);
+      if (tokens.length > 0 && onMatch({ lineNo, line: activeLine, source: 'task', taskState: state.currentTaskState, tokens })) {
         return true;
       }
     }
@@ -222,7 +250,7 @@ function scanPositivePlanBodyLine(
     return false;
   }
 
-  const indent = activeLine.match(/^(\s*)/)?.[1].length ?? 0;
+  const indent = measureIndent(activeLine);
   if (state.negativeBulletIndent !== null) {
     if (indent > state.negativeBulletIndent) {
       return false;
@@ -230,17 +258,20 @@ function scanPositivePlanBodyLine(
     state.negativeBulletIndent = null;
   }
 
-  if (isNegativeSpecMention(activeLine)) {
-    if (/^\s*(?:[-*]|\d+[.)])\s+/.test(activeLine)) {
+  const checkboxMatch = activeLine.match(/^\s*[-*+]\s+\[([ xX])\]/);
+  const { isNegative, positivePrefix } = splitPositivePrefixBeforeNegative(activeLine);
+  if (isNegative) {
+    if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(activeLine)) {
       state.negativeBulletIndent = indent;
     }
     if (!state.inTaskSection && (state.outOfSectionCheckboxIndent === null || indent <= state.outOfSectionCheckboxIndent)) {
       state.outOfSectionCheckboxIndent = null;
     }
-    return false;
+    if (!positivePrefix.trim()) {
+      return false;
+    }
   }
 
-  const checkboxMatch = activeLine.match(/^\s*-\s+\[([ xX])\]/);
   if (checkboxMatch) {
     state.currentTaskState = checkboxMatch[1].toLowerCase() === 'x' ? 'done' : 'pending';
     state.outOfSectionCheckboxIndent = state.inTaskSection ? null : indent;
@@ -253,14 +284,14 @@ function scanPositivePlanBodyLine(
     }
     if (indent === 0) {
       // Reset task checkbox state on any unindented non-checkbox line (including plain prose).
-      if (state.currentTaskState !== null) {
+      if (state.currentTaskState !== state.phaseTaskState) {
         logDebug('[FIX] Resetting checkbox task state on indent-0 non-checkbox line', { line: activeTrimmed });
       }
-      state.currentTaskState = null;
+      state.currentTaskState = state.phaseTaskState;
     }
   }
 
-  const tokens = extractSpecTokens(activeLine);
+  const tokens = extractSpecTokens(positivePrefix);
   return tokens.length > 0 && Boolean(onMatch({ lineNo, line: activeLine, source: 'task', taskState: state.currentTaskState, tokens }));
 }
 
@@ -272,6 +303,7 @@ function scanPositivePlanBodyLine(
 function scanPositivePlanContent(
   content: string,
   onMatch: (match: PositivePlanLineMatch) => boolean | void,
+  taskStateByNumber?: Map<number, 'done' | 'pending'>,
 ): void {
   const segments = splitFencedSegments(stripBomAndNormalizeLf(content));
   const state = createInitialPlanScanState();
@@ -324,7 +356,7 @@ function scanPositivePlanContent(
 
       const markerMatch = !state.inHtmlComment ? line.match(SECTION_MARKER_RE) : null;
 
-      if (!state.inHtmlComment && /^#\s+/.test(trimmed)) {
+      if (!state.inHtmlComment && /^ {0,3}#\s+/.test(trimmed)) {
         // An H1 (e.g. `# Appendix`) closes any preceding `##` section such as `## Spec Context`.
         state.seenH2 = false;
         state.inSpecContext = false;
@@ -334,14 +366,15 @@ function scanPositivePlanContent(
         state.currentH2HasBodyContent = false;
         state.inNegativeSubheading = false;
         state.negativeBulletIndent = null;
+        state.phaseTaskState = null;
         state.currentTaskState = null;
         state.outOfSectionCheckboxIndent = null;
         state.pendingTaskTag = false;
         continue;
       }
 
-      if (!state.inHtmlComment && /^##\s+/.test(trimmed)) {
-        if (applyPlanH2Heading(state, line, trimmed, lineNo, onMatch)) {
+      if (!state.inHtmlComment && /^ {0,3}##\s+/.test(trimmed)) {
+        if (applyPlanH2Heading(state, line, trimmed, lineNo, onMatch, taskStateByNumber)) {
           return;
         }
         continue;
@@ -421,7 +454,11 @@ export async function readPlanAndPhaseTokens(
   const pendingTokens = new Set<string>();
   const phaseFiles: Array<{ fileRel: string; content: string }> = [];
 
-  const collectFromContent = (fileContent: string, includeSpecContext: boolean): void => {
+  const collectFromContent = (
+    fileContent: string,
+    includeSpecContext: boolean,
+    taskStateByNumber?: Map<number, 'done' | 'pending'>,
+  ): void => {
     scanPositivePlanContent(fileContent, match => {
       if (match.source === 'in-scope') {
         if (includeSpecContext) {
@@ -455,7 +492,7 @@ export async function readPlanAndPhaseTokens(
           pendingTokens.add(tok);
         }
       }
-    });
+    }, taskStateByNumber);
   };
 
   collectFromContent(content, true);
@@ -468,15 +505,61 @@ export async function readPlanAndPhaseTokens(
   if (path.basename(planFileAbs) === 'index.md') {
     const bundleDir = path.dirname(planFileAbs);
     const canonicalBundleDir = await fs.realpath(bundleDir);
+    const indexScanned = scanMarkdownLines(content);
+    const taskStateByNumber = new Map<number, 'done' | 'pending'>();
+    for (const entry of indexScanned) {
+      if (entry.inFence) continue;
+      const taskCheckboxMatch = entry.outside.match(CHECKBOX_TASK_NUM_RE);
+      if (taskCheckboxMatch) {
+        const num = Number(taskCheckboxMatch[2]);
+        const nextState = taskCheckboxMatch[1].toLowerCase() === 'x' ? 'done' : 'pending';
+        // Preserve pending if a numbered task somehow appears both pending and done.
+        if (taskStateByNumber.get(num) !== 'pending') {
+          taskStateByNumber.set(num, nextState);
+        }
+      }
+    }
     // Only the Phase Index registry is authoritative: HTML-commented entries must not pull a
     // phase back into coverage, and links elsewhere in index.md are prose, not a phase list.
-    const indexText = scanMarkdownLines(content)
-      .filter(entry => !entry.inFence)
-      .map(entry => entry.outside)
-      .join('\n');
-    const phaseIndexMatch = indexText.match(/^##\s+(?:\d+\.\s*)?Phase Index[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
-    const linkSource = phaseIndexMatch?.[1] ?? '';
-    if (!phaseIndexMatch) {
+    let phaseIndexBody = '';
+    let inPhaseIndex = false;
+    let inPhaseIndexHtmlComment = false;
+    let pendingPhaseIndexTag = false;
+    for (const entry of indexScanned) {
+      if (entry.inFence) continue;
+      const trimmed = entry.line.trim();
+      const outsideTrimmed = entry.outside.trim();
+      const markerMatch = !inPhaseIndexHtmlComment ? entry.line.match(SECTION_MARKER_RE) : null;
+      if (/^ {0,3}##\s+/.test(outsideTrimmed)) {
+        const inlineTags = extractInlineHeadingSectionTags(outsideTrimmed);
+        inPhaseIndex =
+          pendingPhaseIndexTag ||
+          inlineTags.includes('phase-index') ||
+          PHASE_INDEX_HEADING_RE.test(outsideTrimmed);
+        pendingPhaseIndexTag = false;
+        inPhaseIndexHtmlComment = false;
+        continue;
+      }
+      if (/^ {0,3}#\s+/.test(outsideTrimmed)) {
+        inPhaseIndex = false;
+        pendingPhaseIndexTag = false;
+        inPhaseIndexHtmlComment = false;
+        continue;
+      }
+      if (markerMatch && markerMatch[1].toLowerCase() === 'phase-index') {
+        pendingPhaseIndexTag = true;
+        continue;
+      }
+      if (trimmed !== '' && outsideTrimmed !== '') {
+        pendingPhaseIndexTag = false;
+      }
+      if (inPhaseIndex) {
+        phaseIndexBody += `${entry.outside}\n`;
+      }
+      inPhaseIndexHtmlComment = stripHtmlCommentsFromLine(entry.line, inPhaseIndexHtmlComment).inHtmlComment;
+    }
+    const linkSource = phaseIndexBody;
+    if (!linkSource.trim()) {
       logDebug('Ultra plan index has no Phase Index section; skipping phase files', { planRel });
     }
     const linkMatches = [...linkSource.matchAll(/\]\(([^)#]+\.md)(?:#[^)]*)?\)/g)];
@@ -512,7 +595,7 @@ export async function readPlanAndPhaseTokens(
         fileRel: normalizeRelPath(canonicalRoot, canonicalTarget),
         content: phaseText,
       });
-      collectFromContent(phaseText, false);
+      collectFromContent(phaseText, false, taskStateByNumber);
     }
   }
 

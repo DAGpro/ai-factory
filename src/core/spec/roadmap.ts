@@ -6,7 +6,8 @@ export interface RoadmapMilestoneEntry {
   rawLine: string;
 }
 
-const MILESTONE_CHECKBOX_RE = /^\s*-\s*\[([ xX])\]\s*\*\*(.+?)\*\*\s*(?:[-–—:]\s*)?(.*)$/;
+// Top-level milestone checkboxes only; indented sub-checkboxes are tasks/notes, not milestones.
+const MILESTONE_CHECKBOX_RE = /^-\s*\[([ xX])\]\s*\*\*(.+?)\*\*\s*(?:[-–—:]\s*)?(.*)$/;
 const CODE_PREFIX_RE = /^(?:M\d+|Milestone\s+\d+|Phase\s+\d+|Этап\s+\d+)$/i;
 
 /**
@@ -53,7 +54,7 @@ export function resolveRoadmapMilestone(
   entries: RoadmapMilestoneEntry[],
   rawTarget: string,
 ): RoadmapMilestoneEntry | undefined {
-  const clean = rawTarget.replace(/`/g, '').trim();
+  const clean = rawTarget.replace(/`/g, '').trim().replace(/^["']|["']$/g, '').trim();
   if (!clean) return undefined;
   const cleanLower = clean.toLowerCase();
 
@@ -70,15 +71,40 @@ export function resolveRoadmapMilestone(
 
 /**
  * Extract `depends on <Milestone>` targets from a milestone line, ignoring trailing `(Specs: ...)`
- * annotations and splitting comma/semicolon-separated dependencies.
+ * annotations, outer parentheses around `(depends on ...)`, and splitting comma/semicolon-separated
+ * dependencies. When `entries` is supplied, full milestone names containing ` - ` / ` — ` are resolved
+ * before stripping trailing prose.
  */
-export function extractRoadmapMilestoneDependencies(rawLine: string): string[] {
+export function extractRoadmapMilestoneDependencies(
+  rawLine: string,
+  entries?: RoadmapMilestoneEntry[],
+): string[] {
   const withoutSpecs = rawLine.replace(/\s*\(Specs:[^)]*\)/gi, '');
-  const depMatch = withoutSpecs.match(/\bdepends on\s+(.+)$/i);
+  const depMatch = withoutSpecs.match(/(\()?\bdepends on\s+(.+)$/i);
   if (!depMatch) return [];
 
-  return depMatch[1]
+  let depClause = depMatch[2];
+  if (depMatch[1] === '(') {
+    const closeParen = depClause.indexOf(')');
+    if (closeParen >= 0) {
+      depClause = depClause.slice(0, closeParen);
+    }
+  }
+  const cleanClause = depClause.trim().replace(/[;.,:]+$/, '').trim();
+  if (!cleanClause) return [];
+  if (entries && resolveRoadmapMilestone(entries, cleanClause)) {
+    return [cleanClause];
+  }
+
+  return depClause
     .split(/[,;]/)
-    .map(part => part.trim().replace(/[;.,:]+$/, '').trim())
+    .map(rawPart => {
+      const part = rawPart.trim().replace(/[;.,:]+$/, '').trim();
+      if (!part) return '';
+      if (entries && resolveRoadmapMilestone(entries, part)) {
+        return part;
+      }
+      return part.replace(/\s+[—–-]\s+.*$/, '').replace(/[;.,:]+$/, '').trim();
+    })
     .filter(Boolean);
 }

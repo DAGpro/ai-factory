@@ -19,6 +19,7 @@ import {
   assertDiscoveredSpecsReadable,
   compareCodePoints,
   computeSpecHash,
+  countMarkerOccurrences,
   detectDependencyCycles,
   discoverSpecFiles,
   evaluatePlanSpecPinRef,
@@ -180,18 +181,37 @@ async function resolvePlanEntrypoint(
     );
   }
   // Allow an in-project symlink located under paths.plansDir (consistent with collectActivePlanFiles),
-  // while still rejecting arbitrary files outside configured plan locations.
-  const isConfiguredPlanPath =
-    planAbs === paths.planPath ||
-    planAbs === paths.fixPlanPath ||
-    isInsideProject(paths.plansDir, planAbs) ||
-    rawPlanAbs === paths.planPath ||
-    rawPlanAbs === paths.fixPlanPath ||
-    isInsideProject(paths.plansDir, rawPlanAbs);
+  // while still rejecting arbitrary files outside configured plan locations and phase/unmarked
+  // files in nested subdirectories under paths.plansDir.
+  const isRootPlan = planAbs === paths.planPath || rawPlanAbs === paths.planPath;
+  const isFixPlan = planAbs === paths.fixPlanPath || rawPlanAbs === paths.fixPlanPath;
+  const inPlansByCanonical = isInsideProject(paths.plansDir, planAbs);
+  const inPlansByRaw = isInsideProject(paths.plansDir, rawPlanAbs);
+  const isConfiguredPlanPath = isRootPlan || isFixPlan || inPlansByCanonical || inPlansByRaw;
   if (!isConfiguredPlanPath) {
     throw new Error(
       `Refusing to target "${planRel}": expected ${normalizeRelPath(canonicalRoot, paths.planPath)}, ${normalizeRelPath(canonicalRoot, paths.fixPlanPath)}, or a plan inside ${normalizeRelPath(canonicalRoot, paths.plansDir)}.`,
     );
+  }
+  if (!isRootPlan && !isFixPlan) {
+    const baseDirForShape = inPlansByRaw ? rawPlanAbs : planAbs;
+    const relFromPlans = path.relative(paths.plansDir, baseDirForShape).split(/[\\/]/).filter(Boolean);
+    if (relFromPlans.length > 1) {
+      const validUltraChild =
+        relFromPlans.length === 2 &&
+        (relFromPlans[1].toLowerCase() === 'index.md' || planStat.isDirectory());
+      if (!validUltraChild) {
+        throw new Error(
+          `Refusing to target nested plan file "${planRel}": target the ultra bundle directory or its index.md entrypoint instead.`,
+        );
+      }
+      const entryContent = await readTextFile(planAbs);
+      if (!entryContent || countMarkerOccurrences(entryContent, '<!-- aif:plan-mode:ultra -->') !== 1) {
+        throw new Error(
+          `Refusing to target "${planRel}": ultra bundle index.md must contain <!-- aif:plan-mode:ultra --> exactly once.`,
+        );
+      }
+    }
   }
   return planAbs;
 }

@@ -616,8 +616,9 @@ Worktree: ../my-project-feature-user-auth
 
 Copy context files so the worktree has full AI context:
 
-- Create the parent directories for the resolved DESCRIPTION, ARCHITECTURE, RESEARCH, plan, patch, and evolution paths inside the worktree.
-- Copy the resolved DESCRIPTION, ARCHITECTURE, and RESEARCH artifacts into the same configured relative locations inside the worktree.
+- Create the parent directories for the resolved DESCRIPTION, ARCHITECTURE, RESEARCH, ROADMAP, RULES, specs, plan, patch, and evolution paths inside the worktree.
+- Copy `.ai-factory/config.yaml` (when present) and the resolved DESCRIPTION, ARCHITECTURE, RESEARCH, ROADMAP, and RULES artifacts (`paths.rules_file` and `paths.rules/` when present) into the same configured relative locations inside the worktree.
+- Copy the resolved `paths.specs` directory (when present) into the same configured relative location inside the worktree so `ai-factory spec pin` and `spec check` see the active specification contract.
 - Copy `.ai-factory/skill-context/` as-is into the worktree.
 - Copy only the latest 10 patch files from the resolved `paths.patches` directory into the same configured relative path inside the worktree.
 - Do **not** copy `patch-cursor.json` when you copied only a truncated patch set; that cursor is valid only with the full patch history.

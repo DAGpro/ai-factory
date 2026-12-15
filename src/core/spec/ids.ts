@@ -45,40 +45,67 @@ export function isValidSpecId(token: string): boolean {
 export function extractSpecTokens(text: string): string[] {
   const tokens: string[] = [];
   for (const match of text.matchAll(SPEC_TOKEN_CANDIDATE_RE)) {
-    const chunk = match[0];
-    // Split concatenated tokens like `SPEC-AUTH-REQ-001-SPEC-AUTH-AC-001` at embedded `SPEC-` starts.
-    const subChunks = chunk.split(/(?<=.)(?=SPEC-)/);
-    for (const sub of subChunks) {
-      const parts = sub.split('-');
-      if (parts.length < 3 || parts[0] !== 'SPEC') continue;
-      let start = 0;
-      while (start < parts.length) {
-        if (parts[start] !== 'SPEC' || start + 2 >= parts.length) break;
-        let matchedEnd = -1;
-        if (parts[start + 1] === 'NFR') {
-          for (let j = start + 2; j < parts.length; j += 1) {
-            if (DIGITS_RE.test(parts[j])) {
-              matchedEnd = j;
-              break;
-            }
-            if (!ALNUM_UPPER_RE.test(parts[j])) break;
+    const parts = match[0].split('-');
+    if (parts.length < 3 || parts[0] !== 'SPEC' || !parts.some(p => DIGITS_RE.test(p))) continue;
+    let start = 0;
+    while (start < parts.length) {
+      if (parts[start] !== 'SPEC' || start + 2 >= parts.length) {
+        start += 1;
+        continue;
+      }
+      let matchedEnd = -1;
+      let brokenAt = -1;
+      if (parts[start + 1] === 'NFR') {
+        for (let j = start + 2; j < parts.length; j += 1) {
+          if (DIGITS_RE.test(parts[j])) {
+            matchedEnd = j;
+            break;
+          }
+          if (!ALNUM_UPPER_RE.test(parts[j])) {
+            brokenAt = j;
+            break;
+          }
+        }
+      }
+      if (matchedEnd < 0) {
+        let nonNfrBrokenAt = -1;
+        for (let j = start + 2; j < parts.length - 1; j += 1) {
+          if (!ALNUM_UPPER_RE.test(parts[j - 1])) {
+            nonNfrBrokenAt = j - 1;
+            break;
+          }
+          if (SPEC_ID_KIND_SET.has(parts[j]) && DIGITS_RE.test(parts[j + 1])) {
+            matchedEnd = j + 1;
+            break;
           }
         }
         if (matchedEnd < 0) {
-          for (let j = start + 2; j < parts.length - 1; j += 1) {
-            if (!ALNUM_UPPER_RE.test(parts[j - 1])) break;
-            if (SPEC_ID_KIND_SET.has(parts[j]) && DIGITS_RE.test(parts[j + 1])) {
-              matchedEnd = j + 1;
-              break;
-            }
+          brokenAt =
+            brokenAt >= 0 && nonNfrBrokenAt >= 0
+              ? Math.min(brokenAt, nonNfrBrokenAt)
+              : Math.max(brokenAt, nonNfrBrokenAt);
+        }
+      }
+      if (matchedEnd >= 0) {
+        const candidate = parts.slice(start, matchedEnd + 1).join('-');
+        if (isValidSpecId(candidate)) {
+          tokens.push(candidate);
+        }
+        start = matchedEnd + 1;
+      } else if (brokenAt >= 0) {
+        start = brokenAt + 1;
+      } else {
+        // Non-NFR scan already checked every `KIND + DIGITS` boundary in the tail; only a nested
+        // `SPEC-NFR-` can still match without re-scanning non-NFR segments.
+        let nextNfrStart = -1;
+        for (let k = start + 1; k < parts.length - 2; k += 1) {
+          if (parts[k] === 'SPEC' && parts[k + 1] === 'NFR') {
+            nextNfrStart = k;
+            break;
           }
         }
-        if (matchedEnd >= 0) {
-          const candidate = parts.slice(start, matchedEnd + 1).join('-');
-          if (isValidSpecId(candidate)) {
-            tokens.push(candidate);
-          }
-          start = matchedEnd + 1;
+        if (nextNfrStart >= 0) {
+          start = nextNfrStart;
         } else {
           break;
         }

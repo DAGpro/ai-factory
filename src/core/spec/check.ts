@@ -43,6 +43,7 @@ import {
   logDebug,
   normalizeRelPath,
   parseAcceptanceCriteriaRows,
+  parseContextFileToIdMap,
   parseMarkdownTables,
   parsePlanSpecContext,
   parseScopeTableRows,
@@ -60,6 +61,7 @@ import {
   tryResolveExternalSpec,
   VALID_SPEC_STATUSES,
 } from './shared.js';
+import { isKnownNonChangelogHeading, KNOWN_NON_CHANGELOG_TAGS } from './hashing.js';
 import {
   extractRoadmapMilestoneDependencies,
   parseRoadmapMilestones,
@@ -155,18 +157,8 @@ function optionalLineProp(line: number | undefined): { line: number } | Record<s
   return line !== undefined ? { line } : {};
 }
 
-const KNOWN_NON_CHANGELOG_HEADING_RE =
-  /^##\s+(?:\d+[.)]\s*)?(?:Master Scope Register|Layer 3\s*[—–-]\s*Extensions|Acceptance Criteria|Open Questions|Behavioral Requirements|Cross-Cutting Non-Functional Requirements|Entity Lifecycles|Domain Glossary|Product Goal)(?=$|[\s:(/—–-])/i;
-const KNOWN_NON_CHANGELOG_TAGS = new Set([
-  'contexts-map',
-  'scope-register',
-  'extensions',
-  'acceptance-criteria',
-  'open-questions',
-]);
-
 function isNonChangelogSectionHeading(headingLine: string): boolean {
-  return isContextsMapHeading(headingLine) || KNOWN_NON_CHANGELOG_HEADING_RE.test(headingLine.trim());
+  return isKnownNonChangelogHeading(headingLine);
 }
 
 function getSectionTags(section: MarkdownSection): string[] {
@@ -218,8 +210,8 @@ function findMisplacedChangelogMarkerLines(content: string): number[] {
     }
 
     const attachedAfterH2 =
-      /^##\s+/.test(prevLine) && !/^#{3,6}\s+/.test(nextLine) && !conflictsWithChangelogHeading(prevLine);
-    const attachedBeforeH2 = /^##\s+/.test(nextLine) && !conflictsWithChangelogHeading(nextLine);
+      /^ {0,3}##\s+/.test(prevLine) && !/^ {0,3}#{3,6}\s+/.test(nextLine) && !conflictsWithChangelogHeading(prevLine);
+    const attachedBeforeH2 = /^ {0,3}##\s+/.test(nextLine) && !conflictsWithChangelogHeading(nextLine);
     if (!attachedAfterH2 && !attachedBeforeH2) {
       misplaced.push(entry.lineNo);
     }
@@ -403,14 +395,16 @@ async function checkSpecsWithContext(
     const hasFrontmatterBlock = unmarkedContent !== null && stripBomAndNormalizeLf(unmarkedContent).startsWith('---\n');
     // A marker plus any frontmatter block means the file is a broken spec, not a legacy plan:
     // either the YAML is invalid or it is valid but does not qualify as `type: spec`.
+    const isDuplicateModularMarker = markerCount > 1 && unmarkedFm?.type?.toLowerCase() === 'spec';
     const looksLikeBrokenSpec = markerCount > 0 && (unmarkedFm !== null || hasFrontmatterBlock);
     if (looksLikeBrokenSpec) {
       findings.push({
         level: 'fail',
         file: rel,
         code: 'spec-invalid-frontmatter',
-        message:
-          'Spec mode marker found but YAML frontmatter is invalid or missing type: spec; the file cannot be treated as an active specification.',
+        message: isDuplicateModularMarker
+          ? `Duplicate <!-- aif:spec-mode:modular --> marker found (${markerCount}); keep exactly one outside fenced code blocks.`
+          : 'Spec mode marker found but YAML frontmatter is invalid or missing type: spec; the file cannot be treated as an active specification.',
       });
     } else {
       findings.push({
@@ -473,6 +467,7 @@ async function checkSpecsWithContext(
   let overviewHasContextsMapSection = false;
   const contextsMapStatuses: Array<{ file: string; status: string }> = [];
   const knownContextNames = new Set<string>();
+  let overviewContextFileToId = new Map<string, string>();
 
   for (const absPath of allSpecPaths) {
     const rel = normalizeRelPath(canonicalRoot, absPath);
@@ -651,6 +646,7 @@ async function checkSpecsWithContext(
         sections.find(sec => isContextsMapHeading(sec.heading));
       overviewContextsMapText = contextsMapSec ? contextsMapSec.bodyLines.join('\n') : '';
       overviewHasContextsMapSection = Boolean(contextsMapSec);
+      overviewContextFileToId = parseContextFileToIdMap(sections);
       if (contextsMapSec) {
         const mapTables = parseMarkdownTables(contextsMapSec.bodyLines);
         const mapTable =
@@ -1303,6 +1299,7 @@ async function checkSpecsWithContext(
     parsedSectionsByRel,
     overviewCaps,
     hasActiveOverview,
+    contextFileToId: overviewContextFileToId,
     referencedExtIds,
     findings,
   });
@@ -1386,19 +1383,13 @@ function checkRoadmapAlignment(
   }
 
   const roadmapRel = normalizeRelPath(canonicalRoot, roadmapPath);
-  const findMilestoneExact = (text: string): RoadmapMilestoneEntry | undefined => {
-    // Exact match only: a prefix match would resolve `depends on Auth Service` to a
-    // shorter `Auth` milestone and hide a genuinely unknown dependency.
-    const normalized = text.trim().replace(/[;.,:]+$/, '').toLowerCase();
-    return milestoneEntries.find(entry => entry.name.toLowerCase() === normalized);
-  };
 
   // An explicit `depends on <Milestone>` note must not point at a later active milestone.
   for (const entry of milestoneEntries) {
     if (entry.done) continue;
-    const depNames = extractRoadmapMilestoneDependencies(roadmapLines[entry.line - 1]);
+    const depNames = extractRoadmapMilestoneDependencies(roadmapLines[entry.line - 1], milestoneEntries);
     for (const depName of depNames) {
-      const dependency = findMilestoneExact(depName);
+      const dependency = resolveRoadmapMilestone(milestoneEntries, depName);
       if (!dependency) {
         findings.push({
           level: 'warn',
@@ -1506,6 +1497,7 @@ interface ContextLayerExtensionsContext {
   parsedSectionsByRel: Map<string, MarkdownSection[]>;
   overviewCaps: Map<string, OverviewCapEntry>;
   hasActiveOverview: boolean;
+  contextFileToId: Map<string, string>;
   referencedExtIds: Set<string>;
   findings: SpecFinding[];
 }
@@ -1522,6 +1514,7 @@ function checkContextLayerExtensions(context: ContextLayerExtensionsContext): Ma
     parsedSectionsByRel,
     overviewCaps,
     hasActiveOverview,
+    contextFileToId,
     referencedExtIds,
     findings,
   } = context;
@@ -1627,6 +1620,8 @@ function checkContextLayerExtensions(context: ContextLayerExtensionsContext): Ma
           const expectedContextNames = new Set<string>();
           if (meta.id) expectedContextNames.add(meta.id.replace(/^SPEC-/i, '').toLowerCase());
           expectedContextNames.add(path.basename(rel, '.md').replace(/^\d+-/, '').toLowerCase());
+          const mappedContextId = contextFileToId.get(path.basename(rel).toLowerCase());
+          if (mappedContextId) expectedContextNames.add(mappedContextId.toLowerCase());
           if (!expectedContextNames.has(overviewCap.contextName.toLowerCase())) {
             findings.push({
               level: 'fail',

@@ -46,7 +46,7 @@ Resolve reference paths beside this installed entrypoint, including flat workflo
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
 - **Command default:** `workflow.roadmap_mode` (`regular` by default; allowed: `regular`, `ultra`). An absent value uses `regular`; an invalid value/type emits `WARN [config] invalid workflow.roadmap_mode; falling back to regular` and uses `regular`.
-- **Workflow:** `workflow.spec_policy` (`optional` | `recommended` | `required`; default `optional`).
+- **Workflow:** `workflow.spec_policy` (`optional` | `recommended` | `required`; default `optional`; unknown/invalid values fail closed with a configuration error).
 - **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`, `paths.specs` (default: `.ai-factory/specs/`), `paths.rules`, `paths.plan`, `paths.plans`, and `paths.archive`; derive `research_bundles_dir = <parent directory of paths.research>/research/`.
 - **Language:**
   - `language.ui` (default `en`) — all user-facing questions, summaries, and next-step guidance

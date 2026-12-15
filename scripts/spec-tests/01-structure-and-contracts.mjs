@@ -645,6 +645,24 @@ depends_on:
     assert.deepEqual(refAliases, coreAliases,
       `${aliasName} must stay identical between src/core/spec/hashing.ts and spec-hash.mjs`);
   }
+  const coreNonChangelogRe = coreHashSource.match(/function isKnownNonChangelogHeading[\s\S]*?return \/\^(.*?)\/i\.test\(/);
+  const refNonChangelogRe = refHashSource.match(/function isKnownNonChangelogHeading[\s\S]*?return \/\^(.*?)\/i\.test\(/);
+  assert.ok(coreNonChangelogRe && refNonChangelogRe, 'Both hashing.ts and spec-hash.mjs must define isKnownNonChangelogHeading');
+  assert.equal(refNonChangelogRe[1], coreNonChangelogRe[1],
+    'isKnownNonChangelogHeading regex must stay identical between hashing.ts and spec-hash.mjs');
+  const coreNonChangelogTags = coreHashSource.match(/KNOWN_NON_CHANGELOG_TAGS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
+  const refNonChangelogTags = refHashSource.match(/KNOWN_NON_CHANGELOG_TAGS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
+  assert.ok(coreNonChangelogTags && refNonChangelogTags, 'Both hashing.ts and spec-hash.mjs must define KNOWN_NON_CHANGELOG_TAGS');
+  assert.deepEqual(
+    [...refNonChangelogTags[1].matchAll(/'([^']*)'/g)].map(m => m[1]),
+    [...coreNonChangelogTags[1].matchAll(/'([^']*)'/g)].map(m => m[1]),
+    'KNOWN_NON_CHANGELOG_TAGS must stay identical between hashing.ts and spec-hash.mjs',
+  );
+  const checkSource = fs.readFileSync(path.join(ROOT_DIR, 'src/core/spec/check.ts'), 'utf8');
+  assert.ok(
+    !checkSource.includes('KNOWN_NON_CHANGELOG_HEADING_RE') && checkSource.includes('isKnownNonChangelogHeading'),
+    'check.ts must reuse isKnownNonChangelogHeading from hashing.ts instead of duplicating the regex',
+  );
 
   // Deterministic differential fuzz: bundled spec-hash.mjs must stay a faithful mirror of shared.ts.
   let parityFuzzSeed = 0x2f6e2b1;
