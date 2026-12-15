@@ -144,7 +144,16 @@ function buildPlanSpecContextBlock(
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
       .trim();
   const specsList = pinned
-    .map(p => `- \`${p.file.replace(/`/g, '')}\` (Version: ${sanitizeInline(p.version)}, Status: ${sanitizeInline(p.status)}, SHA256: ${p.sha256}, Norm: ${SPEC_HASH_NORMALIZATION_VERSION})`)
+    .map(p => {
+      // A file name is attacker-controlled repository content: CR/LF or other control characters
+      // would inject extra markdown lines (scope lines, headings, fake tasks) into the plan.
+      if (/[\u0000-\u001F\u007F-\u009F]/.test(p.file)) {
+        throw new Error(
+          `Spec file path contains control characters and cannot be pinned safely: ${JSON.stringify(p.file)}`,
+        );
+      }
+      return `- \`${p.file.replace(/`/g, '')}\` (Version: ${sanitizeInline(p.version)}, Status: ${sanitizeInline(p.status)}, SHA256: ${p.sha256}, Norm: ${SPEC_HASH_NORMALIZATION_VERSION})`;
+    })
     .join('\n');
 
   const existingInScope = existingLines.get('in-scope requirements');
@@ -271,6 +280,13 @@ export async function pinPlanSpecContext(
   const planContent = await readTextFile(planAbs);
   if (planContent === null) {
     throw new Error(`Unable to read plan file: ${planTarget}`);
+  }
+  // readTextFile decodes as UTF-8 with replacement: a Latin-1/UTF-16 plan would be silently
+  // rewritten as mojibake by pin. Refuse instead of corrupting the file.
+  if (planContent.includes('\u0000') || planContent.includes('\uFFFD')) {
+    throw new Error(
+      `Plan "${planTarget}" is not valid UTF-8 text (NUL or replacement characters found); re-encode it as UTF-8 before pinning.`,
+    );
   }
   if (hasUnclosedHtmlComment(planContent)) {
     // A write on ambiguous markdown can corrupt the plan; the scanners can see through the
@@ -578,9 +594,8 @@ export async function pinPlanSpecContext(
   }
 
   const orderedRels = [...selectedRels].sort((a, b) => {
-    if (path.basename(a) === '00-overview.md') return -1;
-    if (path.basename(b) === '00-overview.md') return 1;
-    return compareCodePoints(a, b);
+    const rank = (rel: string): number => (path.basename(rel) === '00-overview.md' ? 0 : 1);
+    return rank(a) - rank(b) || compareCodePoints(a, b);
   });
 
   const warnings: SpecPinWarning[] = [];
@@ -740,11 +755,12 @@ export async function pinPlanSpecContext(
     if (specCtxEndLine < 0) specCtxEndLine = lines.length;
     existingSpecBody = lines.slice(specCtxStartLine + 1, specCtxEndLine).join('\n');
 
-    const isCanonicalSpecContextLine = (line: string): boolean => {
+    // Regenerated control lines: blank separators, the `Specs:` label and the scope lines.
+    // They are canonical only before the first `###` subsection; later copies are user content.
+    const isRegeneratedControlLine = (line: string): boolean => {
       const trimmed = line.trim();
       if (trimmed === '') return true;
       if (/^Specs:\s*$/i.test(trimmed)) return true;
-      if (/^[-*+]\s+`[^`]+\.md`(?:\s*\([^)]*\))?\s*$/.test(trimmed)) return true;
       return /^(In-Scope Requirements|Extension Points Reserved|Deferred \(Backlog\)|Excluded \(Out of Scope\)):/i.test(trimmed);
     };
     // Parsed references are regenerated canonically; keeping their raw line too would duplicate
@@ -754,6 +770,13 @@ export async function pinPlanSpecContext(
       /^\s*[-*+]\s+[^\s`]+\.md\s*(?:\([^)]*\))?\s*$/.test(line);
     let normalizedPinLines = 0;
     const refRegion = findSpecContextRefRegion(scannedLines, specCtxStartLine);
+    const subsectionStartLine = scannedLines.findIndex(
+      (entry, idx) =>
+        idx > specCtxStartLine &&
+        idx < specCtxEndLine &&
+        !entry.inFence &&
+        /^ {0,3}#{3,6}\s+/.test(entry.outside),
+    );
     for (let i = specCtxStartLine + 1; i < specCtxEndLine; i += 1) {
       const line = lines[i];
       const scanned = scannedLines[i];
@@ -769,12 +792,14 @@ export async function pinPlanSpecContext(
         preservedSpecContextLines.push(line);
         continue;
       }
-      if (isCanonicalSpecContextLine(line)) continue;
+      const inSubsection = subsectionStartLine >= 0 && i >= subsectionStartLine;
+      if (!inSubsection && isRegeneratedControlLine(line)) continue;
       const inRefRegion = refRegion !== null && i >= refRegion.start && i < refRegion.end;
       const hasPinMetadata = /\([^)]*(?:Version|Status|SHA256|Norm):/i.test(line);
-      // A note bullet that merely mentions a `.md` path outside the `Specs:` region is user
-      // content: dropping it (or counting it as a pin) made re-pin refuse and --prune delete it.
-      if (isPinLikeSpecContextLine(line) && (refRegion === null || inRefRegion || hasPinMetadata)) {
+      // A note bullet that merely mentions a `.md` path outside the `Specs:` region (or below a
+      // `###` subsection) is user content: dropping it (or counting it as a pin) made re-pin
+      // refuse and --prune delete it.
+      if (!inSubsection && isPinLikeSpecContextLine(line) && (refRegion === null || inRefRegion || hasPinMetadata)) {
         normalizedPinLines += 1;
         continue;
       }
@@ -799,7 +824,7 @@ export async function pinPlanSpecContext(
         : '';
       warnings.push({
         code: 'spec-context-rewritten',
-        file: planTarget,
+        file: normalizeRelPath(canonicalRoot, planAbs),
         message: `Existing ## Spec Context content was rewritten; ${[preservedNote, normalizedNote].filter(Boolean).join('; ')}`,
       });
     }
@@ -853,7 +878,9 @@ export async function pinPlanSpecContext(
     }
   }
 
-  const nextContent = lineEnding === '\r\n' ? nextLf.replace(/\n/g, '\r\n') : nextLf;
+  const hadBom = planContent.startsWith('\uFEFF');
+  const nextLfWithBom = hadBom && !nextLf.startsWith('\uFEFF') ? `\uFEFF${nextLf}` : nextLf;
+  const nextContent = lineEnding === '\r\n' ? nextLfWithBom.replace(/\n/g, '\r\n') : nextLfWithBom;
   const updated = nextContent !== planContent;
   if (updated && !options.dryRun) {
     const tempPath = path.join(

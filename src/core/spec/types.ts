@@ -191,6 +191,7 @@ export interface SpecTraceMilestoneSummary {
   deferred: number;
   excluded: number;
   leaked: number;
+  unknown: number;
 }
 
 export const SPEC_TRACE_WARNING_CODES = [

@@ -44,7 +44,3 @@ export async function assertBoundedPath(canonicalRoot: string, rawPath: string, 
   }
   return (await fs.pathExists(abs)) ? canonicalTarget : abs;
 }
-
-/**
- * Detect directed dependency cycles across an artifact adjacency map (`id -> depends_on[]`).
- */

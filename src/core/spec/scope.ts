@@ -1,6 +1,6 @@
 import type { MarkdownSection, ScopeRow } from './types.js';
 import { isCapId, TRACE_REQ_LIKE_SPEC_ID_RE, extractSpecTokens } from './ids.js';
-import { compareCodePoints, findSection, parseMarkdownTables } from './markdown.js';
+import { compareCodePoints, findSection, parseMarkdownTables, visibleSectionLines } from './markdown.js';
 import type { PlanScopeLeak } from './plan-scan.js';
 
 function parseScopeStatusTag(cell: string): 'mvp' | 'ext' | 'backlog' | 'out_of_scope' | null {
@@ -24,7 +24,7 @@ export function parseScopeTableRows(section: MarkdownSection | undefined, isOver
   malformedHeader: boolean;
 } {
   if (!section) return { rows: [], hasTable: false, malformedHeader: false };
-  const tables = parseMarkdownTables(section.bodyLines);
+  const tables = parseMarkdownTables(visibleSectionLines(section.bodyLines));
   if (tables.length === 0) return { rows: [], hasTable: false, malformedHeader: false };
 
   // Prefer the actual scope register over an earlier legend/example table in the same section.
@@ -250,12 +250,6 @@ export function findPlanGuardrailMismatches(
   return mismatches;
 }
 
-/**
- * Locate the 1-based line number of a positive scope-leak reference inside a plan file,
- * ignoring `Deferred (Backlog):` / `Excluded (Out of Scope):` guardrails, fenced code blocks,
- * and negative-context sections or mentions.
- */
-
 export function parseAcceptanceCriteriaRows(sections: MarkdownSection[]): Array<{
   acId: string;
   linkedReqIds: string[];
@@ -265,7 +259,7 @@ export function parseAcceptanceCriteriaRows(sections: MarkdownSection[]): Array<
   const section = findSection(sections, 'acceptance-criteria', /Acceptance Criteria/i);
   if (!section) return [];
 
-  const tables = parseMarkdownTables(section.bodyLines);
+  const tables = parseMarkdownTables(visibleSectionLines(section.bodyLines));
   if (tables.length === 0) return [];
 
   const matchingTables = tables.filter(
@@ -315,7 +309,7 @@ export function findMalformedAcceptanceCriteriaRows(
   const section = findSection(sections, 'acceptance-criteria', /Acceptance Criteria/i);
   if (!section) return [];
 
-  const tables = parseMarkdownTables(section.bodyLines);
+  const tables = parseMarkdownTables(visibleSectionLines(section.bodyLines));
   if (tables.length === 0) return [];
 
   const matchingTables = tables.filter(

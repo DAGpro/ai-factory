@@ -1551,6 +1551,49 @@ version: "[1.0.0](http://evil.example/payload)"
   assert.ok(injectionPin.specContextBlock.includes('Version: 1.0.0http//evil.example/payload'),
     'Markdown delimiters and metadata separators are stripped while the readable value is preserved');
 
+  // 23b. A spec file name containing a newline must fail pin instead of injecting markdown lines.
+  // POSIX allows newlines in file names; Windows does not.
+  if (process.platform !== 'win32') {
+    const evilSpecName = '04-inject\nIn-Scope Requirements: SPEC-EVIL-CAP-999\nx.md';
+    const evilSpecAbs = path.join(changelogGuardDir, '.ai-factory/specs', evilSpecName);
+    fs.writeFileSync(evilSpecAbs, `---
+id: spec-evil
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+`);
+    const evilPlan = path.join(changelogGuardDir, '.ai-factory/plans/evil-name.md');
+    fs.writeFileSync(evilPlan, '# Evil\n\n## Tasks\n- [ ] Task 1\n');
+    const evilRel = path.relative(changelogGuardDir, evilSpecAbs).replaceAll('\\', '/');
+    await assert.rejects(
+      pinPlanSpecContext(changelogGuardDir, evilPlan, { specs: [evilRel] }),
+      /control characters/,
+      'Control characters in a spec file name must fail pin instead of injecting markdown',
+    );
+    assert.ok(!fs.readFileSync(evilPlan, 'utf8').includes('In-Scope Requirements: SPEC-EVIL-CAP-999'),
+      'An injected scope line must never reach the plan');
+  }
+
+  // 23c. Non-UTF-8 plans are rejected instead of being silently rewritten as mojibake.
+  const nonUtf8Dir = path.join(TEMP_DIR, 'pin-non-utf8');
+  ensureSpecProject(nonUtf8Dir);
+  const nonUtf8Plan = path.join(nonUtf8Dir, '.ai-factory/plans/non-utf8.md');
+  fs.writeFileSync(nonUtf8Plan, Buffer.concat([
+    Buffer.from('# Plan caf', 'ascii'),
+    Buffer.from([0xe9]),
+    Buffer.from('\n\n## Tasks\n- [ ] Task 1\n', 'ascii'),
+  ]));
+  await assert.rejects(
+    pinPlanSpecContext(nonUtf8Dir, nonUtf8Plan),
+    /not valid UTF-8/,
+    'A non-UTF-8 plan must fail pin instead of being re-encoded',
+  );
+  assert.equal(fs.readFileSync(nonUtf8Plan).includes(Buffer.from([0xe9])), true,
+    'A rejected non-UTF-8 plan must stay untouched');
+
   // 24. Invalid paths.* value types fail closed instead of silently falling back to defaults.
   const badPathTypeDir = path.join(TEMP_DIR, 'bad-path-type');
   fs.mkdirSync(path.join(badPathTypeDir, '.ai-factory'), { recursive: true });
@@ -1636,6 +1679,19 @@ version: 1.0.0
       'A plans-dir alias to arbitrary markdown must not be discovered as a plan');
     assert.ok(collected.some(f => f.endsWith('direct.md')), 'Direct child plans must stay discovered');
     assert.ok(collected.some(f => f.endsWith('index.md')), 'Valid ultra bundle indexes must stay discovered');
+
+    // Directory aliases and aliased index.md files must keep the canonical bundle shape:
+    // `plans/external -> docs/` (or `plans/fake/index.md -> docs/index.md`) is not a plan bundle.
+    const docsIndex = path.join(aliasDir, 'docs/index.md');
+    fs.mkdirSync(path.dirname(docsIndex), { recursive: true });
+    fs.writeFileSync(docsIndex, '<!-- aif:plan-mode:ultra -->\n# Docs\n\n## Tasks\n- [ ] Task SPEC-ALIAS-CAP-001\n');
+    fs.symlinkSync(path.join(aliasDir, 'docs'), path.join(aliasDir, '.ai-factory/plans/external-dir'), 'dir');
+    fs.mkdirSync(path.join(aliasDir, '.ai-factory/plans/fake-bundle'), { recursive: true });
+    fs.symlinkSync(docsIndex, path.join(aliasDir, '.ai-factory/plans/fake-bundle/index.md'));
+    const collectedWithDirAliases = await collectActivePlanFiles(fs.realpathSync(aliasDir), aliasPaths);
+    const canonicalDocsIndex = fs.realpathSync(docsIndex);
+    assert.ok(!collectedWithDirAliases.includes(canonicalDocsIndex),
+      'Directory aliases outside the canonical bundle shape must not be discovered as plans');
   }
 
   // 27. spec impact accepts --dir and resolves the override.
@@ -1855,6 +1911,18 @@ version: "1.0.0, Status: superseded, SHA256: ${'0'.repeat(64)}"
   assert.ok(fs.readFileSync(pinScopePlanAbs, 'utf8').includes('docs/notes.md` explains'),
     'A preserved note bullet must survive re-pin');
 
+  // Bare-path note bullets and pin-like bullets inside a ### subsection are user content too.
+  fs.writeFileSync(pinScopePlanAbs, fs.readFileSync(pinScopePlanAbs, 'utf8').replace(
+    '\n## Tasks',
+    '\n- `docs/bare-note.md`\n\n### Preserved Notes\n- `docs/subsection-note.md`\n\n## Tasks',
+  ));
+  await pinPlanSpecContext(pinScopeDir, pinScopePlanRel);
+  const preservedNotesText = fs.readFileSync(pinScopePlanAbs, 'utf8');
+  assert.ok(preservedNotesText.includes('- `docs/bare-note.md`'),
+    'A bare-path note bullet outside the Specs region must survive re-pin');
+  assert.ok(preservedNotesText.includes('- `docs/subsection-note.md`'),
+    'A pin-like bullet inside a ### subsection must survive re-pin');
+
   // Roadmap dependency parsing: colon and parenthesized list forms.
   const roadmapEntries = [
     { name: 'M1 Foundation', order: 0, done: false, line: 1, rawLine: '' },
@@ -1869,6 +1937,23 @@ version: "1.0.0, Status: superseded, SHA256: ${'0'.repeat(64)}"
     extractRoadmapMilestoneDependencies('- [ ] **M2 API** - depends on (M1 Foundation, M2 API)', roadmapEntries),
     ['M1 Foundation', 'M2 API'],
     'A parenthesized dependency list must be parsed',
+  );
+  assert.deepEqual(
+    extractRoadmapMilestoneDependencies('- [ ] **M2 API** - depends on M1 (Core)', [
+      { name: 'M1 (Core)', order: 0, done: false, line: 1, rawLine: '' },
+      { name: 'M2 API', order: 1, done: false, line: 2, rawLine: '' },
+    ]),
+    ['M1 (Core)'],
+    'Nested parentheses in a depends on clause must stay one milestone name',
+  );
+  assert.deepEqual(
+    extractRoadmapMilestoneDependencies('- [ ] **M2 API** - depends on M1 (Core, Auth), M3 UI', [
+      { name: 'M1 (Core, Auth)', order: 0, done: false, line: 1, rawLine: '' },
+      { name: 'M2 API', order: 1, done: false, line: 2, rawLine: '' },
+      { name: 'M3 UI', order: 2, done: false, line: 3, rawLine: '' },
+    ]),
+    ['M1 (Core, Auth)', 'M3 UI'],
+    'Commas inside parentheses must not split a milestone name',
   );
 
   // A nested symlink directory escaping the project is a finding, not silence.

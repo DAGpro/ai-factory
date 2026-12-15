@@ -907,6 +907,15 @@ export async function collectActivePlanFiles(canonicalRoot: string, paths: SpecP
           logDebug('Skipping escaping plan directory symlink in plansDir', { dir: entry.name });
           continue;
         }
+        // A directory alias must resolve to a direct child of plansDir: `plans/x -> docs/` would
+        // otherwise smuggle an arbitrary project directory in as a plan bundle.
+        if (path.dirname(canonicalDir) !== paths.plansDir) {
+          logDebug('Skipping plan directory alias outside canonical bundle shape', {
+            dir: entry.name,
+            canonicalDir,
+          });
+          continue;
+        }
         const dirStat = await fs.stat(canonicalDir);
         if (!dirStat.isDirectory()) continue;
 
@@ -918,7 +927,10 @@ export async function collectActivePlanFiles(canonicalRoot: string, paths: SpecP
           } catch {
             continue;
           }
-          if (!isInsideProject(canonicalRoot, canonicalIndex)) {
+          if (
+            !isInsideProject(canonicalRoot, canonicalIndex) ||
+            path.dirname(canonicalIndex) !== canonicalDir
+          ) {
             continue;
           }
           const indexContent = await readTextFile(canonicalIndex);

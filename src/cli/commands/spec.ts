@@ -128,9 +128,9 @@ function formatTraceMarkdown(report: Awaited<ReturnType<typeof traceSpecs>>): st
   ];
   for (const cap of report.capabilities) {
     const plans = cap.leakedInPlans.length > 0
-      ? `LEAKED: ${cap.leakedInPlans.join(', ')}`
+      ? `LEAKED: ${cap.leakedInPlans.map(safeText).join(', ')}`
       : cap.plans.length > 0
-        ? cap.plans.join(', ')
+        ? cap.plans.map(safeText).join(', ')
         : '—';
     const missing = [...cap.missingReqs, ...cap.missingAcs];
     lines.push(
@@ -409,9 +409,9 @@ export function registerSpecCommands(program: Command): void {
           } else {
             for (const cap of report.capabilities) {
               const planInfo = cap.leakedInPlans.length > 0
-                ? `LEAKED(${cap.leakedInPlans.join(', ')})`
+                ? `LEAKED(${cap.leakedInPlans.map(safeText).join(', ')})`
                 : cap.plans.length > 0
-                  ? cap.plans.join(', ')
+                  ? cap.plans.map(safeText).join(', ')
                   : '—';
               const missing = [...cap.missingReqs, ...cap.missingAcs];
               const missingSuffix = cap.coverage === 'partial' && missing.length > 0
@@ -431,7 +431,7 @@ export function registerSpecCommands(program: Command): void {
               console.log('By milestone:');
               for (const m of report.summary.byMilestone) {
                 console.log(
-                  `- ${safeText(m.milestone)}: total=${m.total}, covered=${m.covered}, partial=${m.partial}, unlinked=${m.unlinked}, reserved=${m.reserved}, deferred=${m.deferred}, excluded=${m.excluded}, leaked=${m.leaked}`,
+                  `- ${safeText(m.milestone)}: total=${m.total}, covered=${m.covered}, partial=${m.partial}, unlinked=${m.unlinked}, reserved=${m.reserved}, deferred=${m.deferred}, excluded=${m.excluded}, leaked=${m.leaked}, unknown=${m.unknown}`,
                 );
               }
             }
@@ -582,9 +582,9 @@ export function registerSpecCommands(program: Command): void {
         console.log(chalk.bold(`Impact Analysis for ${safeText(report.target)} (${safeText(report.specsDir)})`));
         console.log(`Matched specs: ${report.matchedArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);
         console.log(`Dependent specs: ${report.dependentArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);
-        console.log(`Affected CAPs: ${report.affectedCapabilities.join(', ') || '—'}`);
-        console.log(`Affected Reqs: ${report.affectedRequirements.join(', ') || '—'}`);
-        console.log(`Affected ACs: ${report.affectedAcs.join(', ') || '—'}`);
+        console.log(`Affected CAPs: ${report.affectedCapabilities.map(safeText).join(', ') || '—'}`);
+        console.log(`Affected Reqs: ${report.affectedRequirements.map(safeText).join(', ') || '—'}`);
+        console.log(`Affected ACs: ${report.affectedAcs.map(safeText).join(', ') || '—'}`);
         console.log(`Affected Plans: ${report.affectedPlans.map(safeText).join(', ') || '—'}`);
       } catch (err) {
         handleSpecCommandError('spec impact', options.json ? 'json' : 'text', err);

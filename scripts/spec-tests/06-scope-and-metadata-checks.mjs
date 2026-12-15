@@ -910,6 +910,19 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
   assert.deepEqual(acDedupeRows[0]?.linkedReqIds, ['SPEC-X-REQ-001'],
     `AC Linked Req(s) must be deduplicated, got: ${JSON.stringify(acDedupeRows[0]?.linkedReqIds)}`);
 
+  const acCommentedRows = parseAcceptanceCriteriaRows(extractSectionsOutsideFences(`## 7. Acceptance Criteria
+| AC ID | Linked Req(s) | Category | Verification Method |
+|---|---|---|---|
+| \`SPEC-X-AC-001\` | \`SPEC-X-REQ-001\` | Positive | unit |
+<!--
+| AC ID | Linked Req(s) | Category | Verification Method |
+|---|---|---|---|
+| \`SPEC-X-AC-099\` | \`SPEC-X-REQ-999\` | Positive | unit |
+-->
+`));
+  assert.deepEqual(acCommentedRows.map(row => row.acId), ['SPEC-X-AC-001'],
+    `Commented-out AC tables must not be parsed as live rows, got: ${JSON.stringify(acCommentedRows.map(row => row.acId))}`);
+
   await assert.rejects(
     pinPlanSpecContext(metadataGuardDir, '.ai-factory/specs/01-auth.md'),
     /Refusing to pin into the specification directory/,

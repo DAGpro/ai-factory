@@ -221,7 +221,7 @@
     "SpecTraceMilestoneSummary": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["milestone", "total", "covered", "partial", "unlinked", "reserved", "deferred", "excluded", "leaked"],
+      "required": ["milestone", "total", "covered", "partial", "unlinked", "reserved", "deferred", "excluded", "leaked", "unknown"],
       "properties": {
         "milestone": { "type": "string" },
         "total": { "type": "integer", "minimum": 0 },
@@ -231,7 +231,8 @@
         "reserved": { "type": "integer", "minimum": 0 },
         "deferred": { "type": "integer", "minimum": 0 },
         "excluded": { "type": "integer", "minimum": 0 },
-        "leaked": { "type": "integer", "minimum": 0 }
+        "leaked": { "type": "integer", "minimum": 0 },
+        "unknown": { "type": "integer", "minimum": 0 }
       }
     },
     "SpecTraceReport": {

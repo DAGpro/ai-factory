@@ -91,10 +91,20 @@ export function extractRoadmapMilestoneDependencies(
 
   let depClause = depMatch[2];
   if (depMatch[1] === '(') {
-    const closeParen = depClause.indexOf(')');
-    if (closeParen >= 0) {
-      depClause = depClause.slice(0, closeParen);
+    // Balance nested parentheses: `depends on M1 (Core)` must keep the full milestone name.
+    let depth = 1;
+    let end = -1;
+    for (let i = 0; i < depClause.length; i += 1) {
+      if (depClause[i] === '(') depth += 1;
+      else if (depClause[i] === ')') {
+        depth -= 1;
+        if (depth === 0) {
+          end = i;
+          break;
+        }
+      }
     }
+    if (end >= 0) depClause = depClause.slice(0, end);
   }
   const stripOuterParens = (value: string): string => {
     const trimmed = value.trim();
@@ -109,8 +119,24 @@ export function extractRoadmapMilestoneDependencies(
     return [cleanClause];
   }
 
-  return depClause
-    .split(/[,;]/)
+  // Split on comma/semicolon only at top level so `M1 (Core, Auth)` stays one dependency.
+  const topLevelParts: string[] = [];
+  {
+    let current = '';
+    let depth = 0;
+    for (const ch of depClause) {
+      if (ch === '(') depth += 1;
+      else if (ch === ')' && depth > 0) depth -= 1;
+      if ((ch === ',' || ch === ';') && depth === 0) {
+        topLevelParts.push(current);
+        current = '';
+        continue;
+      }
+      current += ch;
+    }
+    topLevelParts.push(current);
+  }
+  return topLevelParts
     .map(rawPart => {
       const part = rawPart.trim().replace(/[;.,:]+$/, '').trim();
       if (!part) return '';

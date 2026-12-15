@@ -242,6 +242,15 @@ export function stripFencedCodeBlocks(text: string): string {
     .join('\n');
 }
 
+/**
+ * Return section lines with fenced code and HTML-commented content blanked out, preserving
+ * line structure. Table/list parsers must use this so examples and commented-out rows never
+ * become live content.
+ */
+export function visibleSectionLines(lines: string[]): string[] {
+  return scanMarkdownLines(lines.join('\n')).map(entry => (entry.inFence ? '' : entry.outside));
+}
+
 export function countMarkerOccurrences(content: string, marker: string): number {
   const outsideFencesAndInline = stripFencedCodeBlocks(content)
     .split('\n')
@@ -473,13 +482,12 @@ export function findLineNumber(
   needle: string | RegExp,
   options: { startAfterHeading?: RegExp; isFilename?: boolean } = {},
 ): number | undefined {
-  const lines = stripBomAndNormalizeLf(content).split('\n');
-  const unclosedOpener = findUnclosedHtmlCommentOpener(content);
-  let inFence = false;
-  let fenceChar = '';
-  let fenceLen = 0;
-  let inHtmlComment = false;
+  const scannedLines = scanMarkdownLinesCached(content);
   let passedAnchor = !options.startAfterHeading;
+  const anchorMatcher =
+    options.startAfterHeading && (options.startAfterHeading.global || options.startAfterHeading.sticky)
+      ? new RegExp(options.startAfterHeading.source, options.startAfterHeading.flags.replace(/[gy]/g, ''))
+      : options.startAfterHeading;
   const searchNeedle =
     needle instanceof RegExp && (needle.global || needle.sticky)
       ? new RegExp(needle.source, needle.flags.replace(/[gy]/g, ''))
@@ -501,51 +509,13 @@ export function findLineNumber(
   }
 
   let firstMatchLine: number | undefined;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (!inFence) {
-      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const ch = marker[0];
-        const rest = line.slice(openMatch[0].length);
-        if (ch !== '`' || !rest.includes('`')) {
-          inFence = true;
-          fenceChar = ch;
-          fenceLen = marker.length;
-          continue;
-        }
-      }
-    } else {
-      if (inHtmlComment) {
-        inHtmlComment = stripHtmlCommentsFromLine(line, true).inHtmlComment;
-      }
-      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
-      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
-        inFence = false;
-        fenceChar = '';
-        fenceLen = 0;
-      }
-      continue;
-    }
-
-    let searchableLine = line;
-    if (!searchInsideHtmlComments) {
-      const literalOpenersFrom =
-        unclosedOpener === null
-          ? undefined
-          : i < unclosedOpener.lineIndex
-            ? undefined
-            : i === unclosedOpener.lineIndex
-              ? unclosedOpener.column
-              : 0;
-      const stripped = stripHtmlCommentsFromLine(line, inHtmlComment, literalOpenersFrom);
-      inHtmlComment = stripped.inHtmlComment;
-      searchableLine = stripped.outside;
-    }
+  for (let i = 0; i < scannedLines.length; i += 1) {
+    const entry = scannedLines[i];
+    if (entry.inFence) continue;
+    const searchableLine = searchInsideHtmlComments ? entry.line : entry.outside;
 
     if (!passedAnchor) {
-      if (options.startAfterHeading && options.startAfterHeading.test(searchableLine)) {
+      if (anchorMatcher && anchorMatcher.test(searchableLine)) {
         passedAnchor = true;
       }
       continue;
@@ -726,4 +696,26 @@ export function compareCodePoints(a: string, b: string): number {
     const bPoint = bNext.value.codePointAt(0) ?? 0;
     if (aPoint !== bPoint) return aPoint - bPoint;
   }
+}
+
+// `findLineNumber` is called once per finding/ID against the same few spec contents.
+// Cache the (pure) line scan so repeated lookups reuse it instead of rescanning each line.
+const SCANNED_LINES_CACHE_LIMIT = 4;
+const scannedLinesCache = new Map<string, ScannedMarkdownLine[]>();
+
+function scanMarkdownLinesCached(content: string): ScannedMarkdownLine[] {
+  const cached = scannedLinesCache.get(content);
+  if (cached) {
+    // Refresh LRU order.
+    scannedLinesCache.delete(content);
+    scannedLinesCache.set(content, cached);
+    return cached;
+  }
+  const scanned = scanMarkdownLines(content);
+  scannedLinesCache.set(content, scanned);
+  if (scannedLinesCache.size > SCANNED_LINES_CACHE_LIMIT) {
+    const oldest = scannedLinesCache.keys().next().value;
+    if (oldest !== undefined) scannedLinesCache.delete(oldest);
+  }
+  return scanned;
 }

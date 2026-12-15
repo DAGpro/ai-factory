@@ -73,6 +73,7 @@ export async function traceSpecs(
         extUnlinked: 0,
         leaked: 0,
       },
+      warnings: [],
     };
   }
 
@@ -374,6 +375,7 @@ export async function traceSpecs(
         deferred: 0,
         excluded: 0,
         leaked: 0,
+        unknown: 0,
       };
       milestoneBuckets.set(milestoneBucketKey, bucket);
     }
@@ -385,6 +387,7 @@ export async function traceSpecs(
     else if (cap.coverage === 'deferred') bucket.deferred += 1;
     else if (cap.coverage === 'excluded') bucket.excluded += 1;
     else if (cap.coverage === 'leaked') bucket.leaked += 1;
+    else bucket.unknown += 1;
   }
   const byMilestone = [...milestoneBuckets.values()].sort((a, b) => compareCodePoints(a.milestone, b.milestone));
 
@@ -458,7 +461,7 @@ export async function traceSpecs(
     specPolicy: paths.specPolicy,
     capabilities,
     orphanAcs,
-    ...(warnings.length > 0 ? { warnings } : {}),
+    warnings,
     summary: {
       ...summary,
       byMilestone,

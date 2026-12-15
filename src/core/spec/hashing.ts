@@ -371,11 +371,6 @@ export function computeSpecHash(content: string): string {
   return createHash('sha256').update(normalized, 'utf8').digest('hex');
 }
 
-/**
- * Walk upward from `startDir` to locate the enclosing AI Factory project root (containing `.ai-factory`),
- * stopping at `.git` boundaries so unrelated parent directories or temp fixtures are never escaped into.
- */
-
 const VOLATILE_FRONTMATTER_KEYS = new Set(['version', 'updated', 'affects', 'owners', 'owner']);
 
 export function toScalarString(value: unknown): string | undefined {
@@ -409,10 +404,6 @@ export function extractFrontmatterSplit(normalizedLf: string): { rawYaml: string
   // `normalizedLf` already went through stripBomAndNormalizeLf; do not normalize twice.
   return splitFrontmatter(normalizedLf, { normalizeLineEndings: false });
 }
-
-/**
- * Parse YAML frontmatter from a markdown specification file.
- */
 
 export function stripYamlInlineComment(value: string): string {
   let quote: '' | '"' | "'" = '';

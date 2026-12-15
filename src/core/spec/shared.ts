@@ -21,6 +21,7 @@ import {
   parseMarkdownTables,
   scanMarkdownLines,
   stripHtmlCommentsFromLine,
+  visibleSectionLines,
 } from './markdown.js';
 import { assertBoundedPath, isInsideProject, normalizeRelPath, resolveNearestCanonicalPath } from './paths.js';
 import { resolveColumnIndex } from './scope.js';
@@ -468,9 +469,6 @@ export async function discoverSpecFiles(
 }
 
 /**
- * Compute normalized SHA-256 digests for explicit spec files or all active specs in `paths.specs`.
- */
-/**
  * Reject escaping symlinks and unreadable spec files in `discoverSpecFiles` results so
  * commands that compute hashes, pins, traces, or impacts never silently omit a spec file.
  */
@@ -491,6 +489,9 @@ export function assertDiscoveredSpecsReadable(
   }
 }
 
+/**
+ * Compute normalized SHA-256 digests for explicit spec files or all active specs in `paths.specs`.
+ */
 export async function hashSpecFiles(
   projectDir: string,
   requestedFiles: string[] = [],
@@ -777,7 +778,7 @@ export function parseContextFileToIdMap(overviewSections: MarkdownSection[]): Ma
     overviewSections.find(sec => sec.tag === 'contexts-map' || sec.tags?.includes('contexts-map')) ??
     overviewSections.find(sec => isContextsMapHeading(sec.heading));
   if (!contextsSection) return map;
-  const tables = parseMarkdownTables(contextsSection.bodyLines);
+  const tables = parseMarkdownTables(visibleSectionLines(contextsSection.bodyLines));
   if (tables.length === 0) return map;
 
   const table =

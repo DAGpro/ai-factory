@@ -62,6 +62,7 @@ import {
   VALID_SPEC_STATUSES,
 } from './shared.js';
 import { isKnownNonChangelogHeading, KNOWN_NON_CHANGELOG_TAGS, NORMATIVE_CHANGELOG_CONTENT_RE } from './hashing.js';
+import { visibleSectionLines } from './markdown.js';
 import {
   extractRoadmapMilestoneDependencies,
   parseRoadmapMilestones,
@@ -282,8 +283,8 @@ async function collectPlanSpecRefFindings(
       const resolved = await tryResolveExternalSpec(canonicalRoot, normalizedRef);
       if (resolved.ok) continue;
       const refLine =
-        findLineNumber(planContent, ref.specFile, { startAfterHeading: /^##\s+Spec Context\b/i, isFilename: true }) ??
-        findLineNumber(planContent, /^##\s+Spec Context\b/i);
+        findLineNumber(planContent, ref.specFile, { startAfterHeading: /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i, isFilename: true }) ??
+        findLineNumber(planContent, /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i);
       plans.push({
         planFile: planRel,
         specFile: normalizedRef,
@@ -655,7 +656,7 @@ async function checkSpecsWithContext(
       overviewHasContextsMapSection = Boolean(contextsMapSec);
       overviewContextFileToId = parseContextFileToIdMap(sections);
       if (contextsMapSec) {
-        const mapTables = parseMarkdownTables(contextsMapSec.bodyLines);
+        const mapTables = parseMarkdownTables(visibleSectionLines(contextsMapSec.bodyLines));
         const mapTable =
           mapTables.find(t => t.headers.some(h => /^Spec\s*File$/i.test(h))) ?? mapTables[0];
         if (mapTable) {
@@ -1900,8 +1901,8 @@ async function checkPlanSpecIntegrity(
     const resolvedPinnedRels = new Set<string>();
     for (const ref of refs) {
       const refLine =
-        findLineNumber(planContent, ref.specFile, { startAfterHeading: /^##\s+Spec Context\b/i, isFilename: true }) ??
-        findLineNumber(planContent, /^##\s+Spec Context\b/i);
+        findLineNumber(planContent, ref.specFile, { startAfterHeading: /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i, isFilename: true }) ??
+        findLineNumber(planContent, /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i);
       const refLineProp = optionalLineProp(refLine);
       const normalizedRef = ref.specFile.replace(/^\.\//, '');
       let current = fileHashes.get(normalizedRef);
