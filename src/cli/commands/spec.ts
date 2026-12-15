@@ -253,7 +253,7 @@ export function registerSpecCommands(program: Command): void {
         for (const code of failOnCodes) {
           if (!knownFindingCodes.has(code)) {
             // A typo in a CI gate must not silently keep the gate green.
-            throw new Error(`Unknown --fail-on finding code "${code}" (see \`ai-factory spec check --help\` or docs/specs.md for the full list).`);
+            throw new Error(`Unknown --fail-on finding code "${code}" (see the Finding Codes section of docs/specs.md for the full list).`);
           }
         }
         const report = await checkSpecs(projectRoot, specsDirOverride);

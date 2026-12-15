@@ -71,7 +71,7 @@ function headingMatchesAliases(headingLine: string, aliases: string[]): boolean 
     const rest = normalized.slice(alias.length);
     // Only an exact heading, a trailing colon, or a parenthesized/bracketed suffix counts:
     // `## Changelog Policy` and `## Change log: audit requirements` are normative sections, not changelogs.
-    return rest === '' || /^[:：]\s*$/.test(rest) || /^[(（\[]/.test(rest);
+    return rest === '' || /^[:：]\s*$/.test(rest) || /^\s*[(（\[]/.test(rest);
   });
 }
 

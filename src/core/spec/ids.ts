@@ -1,4 +1,3 @@
-export const CAP_ID_RE = /^SPEC-[A-Z0-9-]+-CAP-\d+$/;
 export const SPEC_ID_BODY_PATTERN = 'SPEC-(?:[A-Z0-9]+-)+(?:CAP|REQ|INV|NFR|EXT|AC)-\\d+|SPEC-NFR-(?:[A-Z0-9]+-)*\\d+';
 // Canonical SPEC IDs are uppercase. Keep every ID regex case-sensitive so a lowercase
 // declaration can never validate here and then disappear from token-based checks.
@@ -37,6 +36,14 @@ export function isValidSpecId(token: string): boolean {
     if (!ALNUM_UPPER_RE.test(parts[i])) return false;
   }
   return true;
+}
+
+/**
+ * Capability check that shares the canonical validator: a token is a CAP only when the
+ * structural rules in `isValidSpecId` pass and its kind segment is `CAP`.
+ */
+export function isCapId(token: string): boolean {
+  return isValidSpecId(token) && /-CAP-\d+$/.test(token);
 }
 
 /**

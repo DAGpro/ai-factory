@@ -262,16 +262,43 @@ Specs:
         !symPlanCheck.findings.some(f => f.file?.includes('outside-plan.md') || f.file?.includes('escaped.md')),
         'Escaping symlinked plan in plansDir must be skipped safely',
       );
-      fs.symlinkSync(path.join(outsidePlanDir, 'outside-plan.md'), path.join(symlinkPlanDir, '.ai-factory/specs/09-escape.md'));
+      // A plans-dir alias authorizes writes only when its canonical target is a configured plan location.
       await assert.rejects(
         pinPlanSpecContext(symlinkPlanDir, 'shared-plans/linked-plan.md'),
         /Refusing to target/,
         'pinPlanSpecContext must reject plan files outside configured plan paths',
       );
+      fs.writeFileSync(path.join(symlinkPlanDir, 'README.md'), '# Readme\n');
+      fs.mkdirSync(path.join(symlinkPlanDir, '.ai-factory/plans/bundle'), { recursive: true });
+      fs.writeFileSync(path.join(symlinkPlanDir, '.ai-factory/plans/bundle/phase-01.md'), '# Phase\n');
+      fs.writeFileSync(path.join(symlinkPlanDir, '.ai-factory/plans/real.md'), '# Real plan\n');
+      fs.symlinkSync(path.join(symlinkPlanDir, 'README.md'), path.join(symlinkPlanDir, '.ai-factory/plans/readme-alias.md'));
+      fs.symlinkSync(path.join(symlinkPlanDir, '.ai-factory/plans/bundle/phase-01.md'), path.join(symlinkPlanDir, '.ai-factory/plans/phase-alias.md'));
+      fs.symlinkSync(path.join(symlinkPlanDir, '.ai-factory/plans/real.md'), path.join(symlinkPlanDir, '.ai-factory/plans/real-alias.md'));
+      const realPin = await pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/real-alias.md');
+      assert.equal(realPin.planFile, '.ai-factory/plans/real.md',
+        'A plans-dir alias to another plan must pin the canonical plan file');
       await assert.rejects(
-        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/linked.md'),
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/readme-alias.md'),
+        /Refusing to target/,
+        'A plans-dir alias to a non-plan project file must be rejected',
+      );
+      await assert.rejects(
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/phase-alias.md'),
+        /Refusing to target nested plan file/,
+        'A plans-dir alias must not bypass the ultra phase-file guard',
+      );
+      fs.symlinkSync(path.join(outsidePlanDir, 'outside-plan.md'), path.join(symlinkPlanDir, '.ai-factory/specs/09-escape.md'));
+      fs.writeFileSync(path.join(symlinkPlanDir, '.ai-factory/plans/local.md'), '# Local\n');
+      await assert.rejects(
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/local.md'),
         /resolves via symlink outside project directory/,
         'pinPlanSpecContext must reject escaping symlink in specsDir',
+      );
+      await assert.rejects(
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/linked.md'),
+        /Refusing to target/,
+        'pinPlanSpecContext must reject a plans alias whose canonical target leaves configured plan paths',
       );
       await assert.rejects(
         traceSpecs(symlinkPlanDir),

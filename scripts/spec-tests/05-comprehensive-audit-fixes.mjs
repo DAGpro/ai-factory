@@ -492,6 +492,27 @@ depends_on: [spec-overview]
   const livePinCheckRes = await runSpecCliInProcess(auditFixDir, ['pin', '--check', '--all-plans', '--json']);
   assertReportMatchesSchema(JSON.parse(livePinCheckRes.stdout), 'SpecPinCheckReport', 'SpecPinCheckReport');
 
+  // CLI error paths and the `check --json` gate object (never asserted before).
+  const gateCheckRes = await runSpecCliInProcess(auditFixDir, ['check', '--json']);
+  const gateCheckPayload = JSON.parse(gateCheckRes.stdout);
+  assert.deepEqual(
+    gateCheckPayload.gate,
+    { strict: false, failOn: [], exitCode: gateCheckRes.status },
+    'check --json gate must report strict/failOn/exitCode matching the process status',
+  );
+  const strictWithoutCheck = await runSpecCliInProcess(auditFixDir, ['pin', '--strict']);
+  assert.equal(strictWithoutCheck.status, 1, 'pin --strict without --check must fail');
+  assert.ok(
+    strictWithoutCheck.stderr.includes('--strict is supported only with --check'),
+    `pin --strict error must name the flag: ${strictWithoutCheck.stderr}`,
+  );
+  const allPlansWithoutCheck = await runSpecCliInProcess(auditFixDir, ['pin', '--all-plans']);
+  assert.equal(allPlansWithoutCheck.status, 1, 'pin --all-plans without --check must fail');
+  const missingPlanPath = await runSpecCliInProcess(auditFixDir, ['pin']);
+  assert.equal(missingPlanPath.status, 1, 'pin without a plan path must fail');
+  const conflictingFormat = await runSpecCliInProcess(auditFixDir, ['check', '--json', '--format', 'github']);
+  assert.equal(conflictingFormat.status, 1, 'check --json with a conflicting --format must fail');
+
   const liveImpactRes = await runSpecCliInProcess(auditFixDir, ['impact', 'SPEC-CORE-REQ-001', '--json']);
   assert.equal(liveImpactRes.status, 0);
   assertReportMatchesSchema(JSON.parse(liveImpactRes.stdout), 'SpecImpactReport', 'SpecImpactReport');

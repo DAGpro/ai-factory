@@ -17,6 +17,7 @@ export async function runPart7(ctx) {
     extractSpecTokens,
     fs,
     getSpecStatus,
+    isCapId,
     normalizeRefSpecForHash,
     normalizeSpecForHash,
     parsePlanSpecContext,
@@ -1259,6 +1260,133 @@ Implements SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, and leaks SPEC-AUTH-CAP-002.
     /Refusing to target nested plan file/,
     'spec pin must refuse nested phase files under paths.plans',
   );
+
+  // 13. Cross-review regressions: passive negative mentions, fenced/commented roadmap
+  //     milestones, one canonical CAP validator, bare guardrail regeneration, and
+  //     CommonMark list-content indentation.
+  const crossDir = path.join(TEMP_DIR, 'cross-review-fixes');
+  ensureSpecProject(crossDir);
+  writeSpecFile(crossDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [team]
+---
+<!-- aif:spec-mode:modular -->
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Active | \`[MVP]\` | \`SPEC-CORE-REQ-001\` | — | M1 |
+| \`SPEC-CORE-CAP-002\` | \`CORE\` | Deferred EN | \`[Backlog]\` | \`SPEC-CORE-REQ-002\` | — | Backlog |
+| \`SPEC-CORE-CAP-003\` | \`CORE\` | Deferred RU | \`[Backlog]\` | \`SPEC-CORE-REQ-003\` | — | Backlog |
+| \`SPEC-CORE-CAP-004\` | \`CORE\` | Deferred mixed | \`[Backlog]\` | \`SPEC-CORE-REQ-004\` | — | Backlog |
+`);
+  writePlanFile(crossDir, 'negative.md', `# Plan
+## Tasks
+- [ ] Task 1: SPEC-CORE-CAP-002 must not be implemented in this phase
+- [ ] Task 2: SPEC-CORE-CAP-003 не должен реализовываться в этой фазе
+- [ ] Task 3: SPEC-CORE-CAP-004 (do not implement legacy foo)
+`);
+  const negativeCheck = await checkSpecs(crossDir);
+  const leakedCaps = new Set(
+    negativeCheck.findings.filter(f => f.code === 'spec-scope-leak').map(f => f.id),
+  );
+  assert.ok(
+    !leakedCaps.has('SPEC-CORE-CAP-002') && !leakedCaps.has('SPEC-CORE-CAP-003'),
+    `Passive prohibitions must not count their subject as positive scope, got: ${JSON.stringify([...leakedCaps])}`,
+  );
+  assert.ok(
+    leakedCaps.has('SPEC-CORE-CAP-004'),
+    `Active "do not implement" must keep the positive prefix, got: ${JSON.stringify([...leakedCaps])}`,
+  );
+
+  writePlanFile(crossDir, 'guard.md', `# Plan
+## Spec Context
+Specs:
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: ${'0'.repeat(64)}, Norm: v1)
+In-Scope Requirements: SPEC-CORE-CAP-001
+Extension Points Reserved: —
+Deferred (Backlog): SPEC-CORE-CAP-002 (Deferred item explanation)
+Excluded (Out of Scope): —
+
+## Tasks
+- [ ] Task 1: implement SPEC-CORE-REQ-001
+`);
+  const guardPin = await pinPlanSpecContext(crossDir, '.ai-factory/plans/guard.md', { dryRun: true });
+  assert.ok(
+    guardPin.specContextBlock.includes('Deferred (Backlog): SPEC-CORE-CAP-002'),
+    `Guardrail lines must regenerate as bare CAP IDs, got:\n${guardPin.specContextBlock}`,
+  );
+  assert.ok(
+    !guardPin.specContextBlock.includes('Deferred item explanation'),
+    'Guardrail annotations are not preserved by spec pin (documented canonical output)',
+  );
+
+  writePlanFile(crossDir, 'indent.md', `# Plan
+## Tasks
+- [ ] Task 1: do it
+
+    SPEC-IND-REQ-001
+
+- [ ] Task 2: do more
+
+      SPEC-IND-REQ-002
+`);
+  const indentTokens = await readPlanAndPhaseTokens(crossDir, path.join(crossDir, '.ai-factory/plans/indent.md'));
+  assert.ok(
+    indentTokens.taskAndPhaseTokens.has('SPEC-IND-REQ-001'),
+    '4-space continuation under a "- " list item is content, not an indented code block',
+  );
+  assert.ok(
+    !indentTokens.taskAndPhaseTokens.has('SPEC-IND-REQ-002'),
+    '6-space line under a "- " list item is a real indented code block',
+  );
+
+  const roadmapSample = `# Roadmap
+## Milestones
+- [ ] **M1 Foundation** - real
+\`\`\`markdown
+- [ ] **M99 Fenced** - example
+\`\`\`
+<!--
+- [ ] **M100 Commented** - disabled
+-->
+- [x] **M2 Done** - finished
+`;
+  assert.deepEqual(
+    parseRoadmapMilestones(roadmapSample).map(m => m.name),
+    ['M1 Foundation', 'M2 Done'],
+    'Fenced and HTML-commented roadmap entries are examples, not milestones',
+  );
+
+  assert.equal(isCapId('SPEC-AUTH-CAP-001'), true);
+  assert.equal(isCapId('SPEC-AUTH--CAP-001'), false, 'Double-hyphen CAP must fail the canonical validator');
+  assert.equal(isCapId('SPEC--CAP-001'), false);
+  assert.equal(isCapId('SPEC-AUTH-REQ-001'), false);
+
+  const changelogSuffixA = `---
+id: spec-changelog-suffix
+type: spec
+status: accepted
+---
+## Changelog (History)
+| 1.0.0 | 2026-12-01 | init |
+## Requirements
+A
+`;
+  const changelogSuffixB = changelogSuffixA.replace('init', 'changed');
+  assert.equal(
+    computeSpecHash(changelogSuffixA),
+    computeSpecHash(changelogSuffixB),
+    '## Changelog (History) with a space before the suffix must be excluded from the hash',
+  );
+  assert.equal(computeSpecHash(changelogSuffixA), computeRefSpecHash(changelogSuffixA));
+  const manyOpeners = '<!--'.repeat(2000) + '\nbody\n';
+  assert.equal(computeSpecHash(manyOpeners), computeRefSpecHash(manyOpeners),
+    'Unterminated comment openers must normalize identically in both implementations');
 
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

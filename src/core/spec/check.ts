@@ -14,7 +14,6 @@ import type {
 } from './types.js';
 import {
   assertDiscoveredSpecsReadable,
-  CAP_ID_RE,
   collectActivePlanFiles,
   collectScopeTokenBuckets,
   compareCodePoints,
@@ -40,6 +39,7 @@ import {
   isChangelogHeading,
   isContextsMapHeading,
   isInsideProject,
+  isCapId,
   logDebug,
   normalizeRelPath,
   parseAcceptanceCriteriaRows,
@@ -744,7 +744,7 @@ async function checkSpecsWithContext(
       }
       for (const row of parsedScope.rows) {
         if (row.malformed) {
-          const invalidCap = !row.capId || !CAP_ID_RE.test(row.capId);
+          const invalidCap = !row.capId || !isCapId(row.capId);
           findings.push({
             level: 'fail',
             file: rel,
@@ -1120,7 +1120,7 @@ async function checkSpecsWithContext(
       }
 
       for (const row of parsedOverviewScope.rows) {
-        if (row.capId && CAP_ID_RE.test(row.capId)) {
+        if (row.capId && isCapId(row.capId)) {
           if (overviewCaps.has(row.capId)) {
             if ((specIdOwners.get(row.capId)?.length ?? 0) <= 1) {
               findings.push({
@@ -1143,7 +1143,7 @@ async function checkSpecsWithContext(
           }
         }
         if (row.malformed) {
-          const invalidCap = !row.capId || !CAP_ID_RE.test(row.capId);
+          const invalidCap = !row.capId || !isCapId(row.capId);
           findings.push({
             level: 'fail',
             file: overviewRel,
@@ -1374,7 +1374,6 @@ function checkRoadmapAlignment(
   findings: SpecFinding[],
   parsedMilestones?: RoadmapMilestoneEntry[],
 ): void {
-  const roadmapLines = roadmapText.split(/\r?\n/);
   const milestoneEntries = parsedMilestones ?? parseRoadmapMilestones(roadmapText);
 
   if (milestoneEntries.length === 0) {
@@ -1387,7 +1386,7 @@ function checkRoadmapAlignment(
   // An explicit `depends on <Milestone>` note must not point at a later active milestone.
   for (const entry of milestoneEntries) {
     if (entry.done) continue;
-    const depNames = extractRoadmapMilestoneDependencies(roadmapLines[entry.line - 1], milestoneEntries);
+    const depNames = extractRoadmapMilestoneDependencies(entry.rawLine, milestoneEntries);
     for (const depName of depNames) {
       const dependency = resolveRoadmapMilestone(milestoneEntries, depName);
       if (!dependency) {
@@ -1420,10 +1419,10 @@ function checkRoadmapAlignment(
   }
   const milestoneForCap = new Map<string, string>();
   for (const entry of milestoneEntries) {
-    const specsMatch = roadmapLines[entry.line - 1].match(/\(Specs:([^)]*)\)/i);
+    const specsMatch = entry.rawLine.match(/\(Specs:([^)]*)\)/i);
     if (!specsMatch) continue;
     for (const token of extractSpecTokens(specsMatch[1])) {
-      if (!CAP_ID_RE.test(token)) continue;
+      if (!isCapId(token)) continue;
       const previousMilestone = milestoneForCap.get(token);
       if (previousMilestone && previousMilestone !== entry.name) {
         findings.push({
@@ -1543,7 +1542,7 @@ function checkContextLayerExtensions(context: ContextLayerExtensionsContext): Ma
           message: `Layer 3 [Backlog + extension point] row ${row.capId ?? '(unknown)'} must name a concrete Extension Contract (interface/port, event, DB column, enum value, or config hook); found ${contract ? `"${contract}"` : 'an empty value'}.`,
         });
       }
-      if (!row.capId || !CAP_ID_RE.test(row.capId)) continue;
+      if (!row.capId || !isCapId(row.capId)) continue;
       const owners = contextCapOwners.get(row.capId) ?? [];
       if (!owners.includes(rel)) {
         contextCapOwners.set(row.capId, [...owners, rel]);

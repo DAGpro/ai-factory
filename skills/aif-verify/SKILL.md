@@ -1,8 +1,8 @@
 ---
 name: aif-verify
 description: >-
-  Verify implementation against the plan: tasks, build, tests, quality.
-  Use after "/aif-implement" or for "verify", "check work", "did we miss anything".
+  Verify: tasks, build, tests, quality.
+  Use after "/aif-implement" or "verify", "check work", "did we miss anything".
 argument-hint: "[--strict]"
 allowed-tools: Read Edit Glob Grep Bash(git *) Bash(npm *) Bash(npx *) Bash(yarn *) Bash(pnpm *) Bash(bun *) Bash(go *) Bash(python *) Bash(php *) Bash(composer *) Bash(cargo *) Bash(make *) Bash(task *) Bash(just *) Bash(mage *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory spec check *) Bash(ai-factory spec pin --check *) Bash(ai-factory spec hash *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) Bash(node references/spec-hash.mjs *) TaskList TaskGet AskUserQuestion Questions
 disable-model-invocation: false

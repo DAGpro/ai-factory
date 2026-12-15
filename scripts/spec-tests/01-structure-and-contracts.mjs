@@ -37,7 +37,7 @@ export async function runPart1(ctx) {
     'resolveSpecPaths', 'resolveSpecProjectRoot', 'traceSpecs',
   ].sort();
   const expectedSpecSharedExports = [
-    'CAP_ID_RE', 'NFR_SPEC_ID_RE', 'REQ_LIKE_SPEC_ID_RE', 'SHA256_HEX_RE', 'SPEC_ID_EXACT_RE',
+    'NFR_SPEC_ID_RE', 'REQ_LIKE_SPEC_ID_RE', 'SHA256_HEX_RE', 'SPEC_ID_EXACT_RE',
     'SPEC_MODULAR_MARKER', 'TASK_HEADING_RE', 'TRACE_REQ_LIKE_SPEC_ID_RE', 'VALID_SPEC_STATUSES',
     'assertBoundedPath', 'assertDiscoveredSpecsReadable', 'collectActivePlanFiles', 'collectScopeTokenBuckets', 'compareCodePoints',
     'computeSpecHash', 'countMarkerOccurrences', 'countOpenQuestions', 'countScopeTagsFromRows',
@@ -45,7 +45,7 @@ export async function runPart1(ctx) {
     'extractNormativeSpecBody', 'extractSectionsOutsideFences', 'extractSpecTokens', 'findLineNumber',
     'findMalformedAcceptanceCriteriaRows', 'findPlanGuardrailMismatches', 'findPlanLeakLineInContent',
     'findPlanLeakLocation', 'findPlanScopeLeaks', 'findSection', 'findSpecContextSectionLines',
-    'findUnpinnedTransitiveDependencies', 'formatScopeLeakMessage', 'hashSpecFiles', 'isActiveSpecContent', 'isChangelogHeading',
+    'findUnpinnedTransitiveDependencies', 'formatScopeLeakMessage', 'hashSpecFiles', 'isActiveSpecContent', 'isCapId', 'isChangelogHeading',
     'isContextsMapHeading', 'isInsideProject', 'logDebug', 'normalizeRelPath', 'normalizeSpecForHash',
     'parseAcceptanceCriteriaRows', 'parseContextFileToIdMap', 'parseMarkdownTables',
     'parsePlanSpecContext', 'parseScopeTableRows', 'parseSpecFrontmatter', 'readPlanAndPhaseTokens',
@@ -677,6 +677,8 @@ depends_on:
     'description: >\n  line one\n\n  line two', 'note: "a: b, c" # comment', 'plain: value # comment',
     'block: |\n  code: x\n  ---\n  y',
     '# Heading', '## Section', '## Spec Changelog', '## Bounded Contexts Map',
+    '## Журнал изменений', '## Changelog (History)', '## Bounded Contexts Map (v2)',
+    '## Master Scope Register', '## Extension Points Reserved',
     '<!-- aif:section:changelog -->', '<!-- aif:section:contexts-map -->', '<!-- aif:spec-mode:modular -->',
     '<!-- comment -->', 'text <!-- inline --> more',
     '```', '```js', '~~~',

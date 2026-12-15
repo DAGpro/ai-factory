@@ -1,6 +1,6 @@
 ---
 name: aif-roadmap
-description: Create or update a project roadmap with milestones, or run ultra mode to build domain-driven product specifications and sequence ROADMAP.md from them. Use when user says "roadmap", "project plan", "milestones", "what to build next", or "specify requirements".
+description: Create or update a roadmap with milestones, or build domain-driven specifications and sequence ROADMAP.md. Use when user says "roadmap", "project plan", "milestones", "what to build next", or "specify requirements".
 argument-hint: "[regular | ultra | init | context <slug> | update [<target>] | promote | accept [<target>] | roadmap-sync | spec-check | audit | status | check | vision]"
 allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory audit-artifacts *) Bash(ai-factory spec *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) Bash(node references/spec-hash.mjs *) WebSearch WebFetch AskUserQuestion Questions
 disable-model-invocation: true

@@ -214,6 +214,9 @@ function findClosingBacktickRunInParagraph(text: string, start: number, runLen: 
 export function stripHtmlCommentsOutsideInlineCode(text: string): string {
   let out = '';
   let i = 0;
+  // Cache the next `-->` index. -2 = unknown, -1 = none in the remaining suffix.
+  // Without the cache, every unterminated `<!--` rescans the rest of the file (O(n^2)).
+  let nextCommentEnd = -2;
   while (i < text.length) {
     if (text[i] === '`') {
       let runLen = 0;
@@ -231,11 +234,16 @@ export function stripHtmlCommentsOutsideInlineCode(text: string): string {
       continue;
     }
     if (text.startsWith('<!--', i)) {
-      const end = text.indexOf('-->', i + 4);
-      if (end >= 0) {
-        i = end + 3;
+      if (nextCommentEnd === -2 || (nextCommentEnd >= 0 && nextCommentEnd < i)) {
+        nextCommentEnd = text.indexOf('-->', i + 4);
+      }
+      if (nextCommentEnd >= 0) {
+        i = nextCommentEnd + 3;
         continue;
       }
+      // No closing delimiter anywhere after this opener: the remainder is literal text.
+      out += text.slice(i);
+      break;
     }
     out += text[i];
     i += 1;
@@ -550,5 +558,16 @@ export function stripHtmlCommentsFromLine(
 }
 
 export function compareCodePoints(a: string, b: string): number {
-  return a < b ? -1 : a > b ? 1 : 0;
+  const aIter = a[Symbol.iterator]();
+  const bIter = b[Symbol.iterator]();
+  while (true) {
+    const aNext = aIter.next();
+    const bNext = bIter.next();
+    if (aNext.done || bNext.done) {
+      return aNext.done === bNext.done ? 0 : aNext.done ? -1 : 1;
+    }
+    const aPoint = aNext.value.codePointAt(0) ?? 0;
+    const bPoint = bNext.value.codePointAt(0) ?? 0;
+    if (aPoint !== bPoint) return aPoint - bPoint;
+  }
 }

@@ -56,8 +56,8 @@ Specs:
 - `.ai-factory/specs/01-<context>.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v1)
 In-Scope Requirements: SPEC-<CTX>-CAP-001, SPEC-<CTX>-REQ-001, SPEC-<CTX>-INV-001, SPEC-NFR-PAGE-001
 Extension Points Reserved: SPEC-<CTX>-EXT-001 (<PortOrField>)
-Deferred (Backlog): SPEC-<CTX>-CAP-003 (<DeferredFeature>)
-Excluded (Out of Scope): SPEC-<CTX>-CAP-004 (<ExcludedFeature>)
+Deferred (Backlog): SPEC-<CTX>-CAP-003
+Excluded (Out of Scope): SPEC-<CTX>-CAP-004
 
 ## Research Context (optional)
 <!-- Only when a selected legacy or ultra-bundle RESEARCH.md influenced this plan, copy/paste the relevant Active Summary here -->

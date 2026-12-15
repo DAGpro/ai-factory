@@ -1,5 +1,5 @@
 import type { MarkdownSection, ScopeRow } from './types.js';
-import { CAP_ID_RE, TRACE_REQ_LIKE_SPEC_ID_RE, extractSpecTokens } from './ids.js';
+import { isCapId, TRACE_REQ_LIKE_SPEC_ID_RE, extractSpecTokens } from './ids.js';
 import { compareCodePoints, findSection, parseMarkdownTables } from './markdown.js';
 import type { PlanScopeLeak } from './plan-scan.js';
 
@@ -64,7 +64,7 @@ export function parseScopeTableRows(section: MarkdownSection | undefined, isOver
 
     const capCell = cells[capCol].replace(/`/g, '').trim();
     const statusTag = parseScopeStatusTag(cells[statusCol]);
-    const hasValidCapId = CAP_ID_RE.test(capCell);
+    const hasValidCapId = isCapId(capCell);
     rows.push({
       capId: capCell || undefined,
       contextName: contextCol >= 0 ? (cells[contextCol] ?? '').replace(/`/g, '').trim() : '',
@@ -114,7 +114,7 @@ export function resolveScopeRowLinks(
   filters?: { declaredReqIds?: Set<string>; declaredAcIds?: Set<string> },
 ): ResolvedScopeRowLinks {
   const capId = row.capId?.trim() ?? '';
-  const hasValidCapId = CAP_ID_RE.test(capId);
+  const hasValidCapId = isCapId(capId);
   const tokens = extractSpecTokens(row.linkedReqs);
   const linkedReqs = [...new Set(tokens)].filter(
     t =>

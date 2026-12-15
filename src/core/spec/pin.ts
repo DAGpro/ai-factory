@@ -150,7 +150,6 @@ async function resolvePlanEntrypoint(
   planTarget: string,
   paths: Pick<SpecPaths, 'specsDir' | 'planPath' | 'fixPlanPath' | 'plansDir'>,
 ): Promise<string> {
-  const rawPlanAbs = path.resolve(canonicalRoot, planTarget);
   let planAbs = await assertBoundedPath(canonicalRoot, planTarget, 'plan');
   if (!await fs.pathExists(planAbs)) {
     throw new Error(`Plan file not found: ${planTarget}`);
@@ -180,22 +179,21 @@ async function resolvePlanEntrypoint(
       `Refusing to target non-markdown file "${planRel}" as a plan entrypoint; target a .md plan file under configured plan paths.`,
     );
   }
-  // Allow an in-project symlink located under paths.plansDir (consistent with collectActivePlanFiles),
-  // while still rejecting arbitrary files outside configured plan locations and phase/unmarked
-  // files in nested subdirectories under paths.plansDir.
-  const isRootPlan = planAbs === paths.planPath || rawPlanAbs === paths.planPath;
-  const isFixPlan = planAbs === paths.fixPlanPath || rawPlanAbs === paths.fixPlanPath;
+  // In-project symlinks are allowed only when their canonical target is itself a configured
+  // plan location. Raw-path membership alone would let `plans/shortcut.md -> ../../README.md`
+  // (or a phase file) authorize writes to an arbitrary project file.
+  const isRootPlan = planAbs === paths.planPath;
+  const isFixPlan = planAbs === paths.fixPlanPath;
   const inPlansByCanonical = isInsideProject(paths.plansDir, planAbs);
-  const inPlansByRaw = isInsideProject(paths.plansDir, rawPlanAbs);
-  const isConfiguredPlanPath = isRootPlan || isFixPlan || inPlansByCanonical || inPlansByRaw;
+  const isConfiguredPlanPath = isRootPlan || isFixPlan || inPlansByCanonical;
   if (!isConfiguredPlanPath) {
     throw new Error(
       `Refusing to target "${planRel}": expected ${normalizeRelPath(canonicalRoot, paths.planPath)}, ${normalizeRelPath(canonicalRoot, paths.fixPlanPath)}, or a plan inside ${normalizeRelPath(canonicalRoot, paths.plansDir)}.`,
     );
   }
   if (!isRootPlan && !isFixPlan) {
-    const baseDirForShape = inPlansByRaw ? rawPlanAbs : planAbs;
-    const relFromPlans = path.relative(paths.plansDir, baseDirForShape).split(/[\\/]/).filter(Boolean);
+    // Shape checks must use the canonical path: a depth-1 alias must not smuggle in a phase file.
+    const relFromPlans = path.relative(paths.plansDir, planAbs).split(/[\\/]/).filter(Boolean);
     if (relFromPlans.length > 1) {
       const validUltraChild =
         relFromPlans.length === 2 &&
@@ -761,8 +759,12 @@ export async function pinPlanSpecContext(
     );
     try {
       const existingMode = await fs.stat(planAbs).then(stats => stats.mode & 0o777).catch(() => undefined);
-      await fs.writeFile(tempPath, nextContent, 'utf8');
-      // rename() replaces the inode, so carry the original permission bits over explicitly.
+      // Create the temp file with the final mode so a 0600 plan is never briefly world-readable.
+      await fs.writeFile(tempPath, nextContent, {
+        encoding: 'utf8',
+        mode: existingMode !== undefined ? existingMode : 0o666,
+      });
+      // rename() replaces the inode; chmod still enforces the exact bits when umask masked them.
       if (existingMode !== undefined) await fs.chmod(tempPath, existingMode);
       // Optimistic concurrency: never overwrite a plan another process changed after we read it.
       // Comparing the stat snapshot as well as the content closes most of the read-to-rename window
@@ -943,6 +945,7 @@ export async function checkPlanSpecPins(
     for (const ref of refs) {
       const refLine =
         findLineNumber(planContent, ref.specFile, { startAfterHeading: /^##\s+Spec Context\b/i, isFilename: true }) ??
+        findLineNumber(planContent, ref.specFile, { isFilename: true }) ??
         findLineNumber(planContent, /^##\s+Spec Context\b/i);
       const lineProp = refLine !== undefined ? { line: refLine } : {};
       const normalizedRef = ref.specFile.replace(/^\.\//, '');

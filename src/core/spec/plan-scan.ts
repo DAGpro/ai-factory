@@ -83,18 +83,40 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
 
 const NEGATIVE_GUARDRAIL_LINE_RE =
   /^\s*(?:[-*+]\s*(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?(?:Deferred\s*\(Backlog\)|Excluded\s*\(Out of Scope\)|Out of Scope|Deferred|Excluded|Отложено(?:\s*\(Backlog\))?|Исключено(?:\s*\(Out of Scope\))?|Вне\s+области(?:\s*\(Out of Scope\))?|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外):/i;
-const INLINE_NEGATIVE_TRIGGER_RE =
-  /(?:\b(?:do not|don't|must not|never)\s+implement\b|(?:^|[^\p{L}\p{N}_])(?:не\s+реализовывать|не\s+внедрять|не\s+добавлять|запрещено\s+реализовывать)(?=$|[^\p{L}\p{N}_]))/iu;
+const ACTIVE_NEGATIVE_TRIGGER_RE =
+  /(?:\b(?:do|does|did|must|should|shall|will|would|can|could|may|might)\s+not\s+implement\b|won't\s+implement\b|can't\s+implement\b|cannot\s+implement\b|never\s+implement\b|don't\s+implement\b|doesn't\s+implement\b|didn't\s+implement\b|(?:^|[^\p{L}\p{N}_])(?:не\s+реализовывать|не\s+внедрять|не\s+добавлять|запрещено\s+реализовывать)(?=$|[^\p{L}\p{N}_]))/iu;
+// Passive prohibitions put the subject before the trigger ("SPEC-X must not be implemented"),
+// so the clause holding the trigger must not count as positive scope.
+const PASSIVE_NEGATIVE_TRIGGER_RE =
+  /(?:\b(?:must|should|shall|will|would|can|could|may|might)\s+not\s+(?:be\s+)?implemented\b|won't\s+be\s+implemented\b|can't\s+be\s+implemented\b|cannot\s+be\s+implemented\b|never\s+(?:be\s+)?implemented\b|(?:^|[^\p{L}\p{N}_])(?:не\s+(?:должен|должна|должно|следует)\s+(?:быть\s+)?(?:реализов|внедр|добавл)\p{L}*|не\s+подлежит\s+реализации)(?=$|[^\p{L}\p{N}_]))/iu;
+const CLAUSE_BOUNDARY_RE =
+  /(?:[.!?;](?=\s|$)|[,;]?\s*\b(?:but|however|yet|although|whereas|но|однако)\b\s*)/gi;
 
 function splitPositivePrefixBeforeNegative(line: string): { isNegative: boolean; positivePrefix: string } {
   if (NEGATIVE_GUARDRAIL_LINE_RE.test(line)) {
     return { isNegative: true, positivePrefix: '' };
   }
-  const match = line.match(INLINE_NEGATIVE_TRIGGER_RE);
-  if (!match || match.index === undefined) {
+  const activeMatch = line.match(ACTIVE_NEGATIVE_TRIGGER_RE);
+  const passiveMatch = line.match(PASSIVE_NEGATIVE_TRIGGER_RE);
+  const activeIndex = activeMatch?.index ?? -1;
+  const passiveIndex = passiveMatch?.index ?? -1;
+  if (activeIndex < 0 && passiveIndex < 0) {
     return { isNegative: false, positivePrefix: line };
   }
-  return { isNegative: true, positivePrefix: line.slice(0, match.index) };
+  const triggerIndex = passiveIndex >= 0 && (activeIndex < 0 || passiveIndex <= activeIndex)
+    ? passiveIndex
+    : activeIndex;
+  const prefix = line.slice(0, triggerIndex);
+  // Active imperatives negate what follows ("Implement X, but do not implement Y" keeps X);
+  // passive prohibitions negate their own clause, so keep only earlier clauses.
+  if (triggerIndex !== passiveIndex) {
+    return { isNegative: true, positivePrefix: prefix };
+  }
+  let boundaryEnd = -1;
+  for (const boundary of prefix.matchAll(CLAUSE_BOUNDARY_RE)) {
+    boundaryEnd = boundary.index + boundary[0].length;
+  }
+  return { isNegative: true, positivePrefix: boundaryEnd >= 0 ? prefix.slice(0, boundaryEnd) : '' };
 }
 
 function isSkippedChecklistH2(headingLine: string): boolean {
@@ -125,6 +147,18 @@ function measureIndent(line: string): number {
       columns += 4 - (columns % 4);
     } else {
       break;
+    }
+  }
+  return columns;
+}
+
+function measureColumns(text: string): number {
+  let columns = 0;
+  for (const ch of text) {
+    if (ch === '\t') {
+      columns += 4 - (columns % 4);
+    } else {
+      columns += 1;
     }
   }
   return columns;
@@ -349,7 +383,9 @@ function scanPositivePlanContent(
       previousLineBlank = false;
       const listMarker = line.match(/^\s*(?:[-*+]|\d+[.)])\s+/);
       if (listMarker) {
-        listContentIndent = measureIndent(listMarker[0]);
+        // Content column, not marker indentation: a "- " item's content starts at column 2,
+        // so its indented code block starts at 6, not 4.
+        listContentIndent = measureColumns(listMarker[0]);
       } else if (indent === 0) {
         listContentIndent = 0;
       }

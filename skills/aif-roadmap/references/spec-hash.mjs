@@ -65,7 +65,7 @@ function headingMatchesAliases(headingLine, aliases) {
     const rest = normalized.slice(alias.length);
     // Only an exact heading, a trailing colon, or a parenthesized/bracketed suffix counts:
     // `## Changelog Policy` and `## Change log: audit requirements` are normative sections, not changelogs.
-    return rest === '' || /^[:：]\s*$/.test(rest) || /^[(（\[]/.test(rest);
+    return rest === '' || /^[:：]\s*$/.test(rest) || /^\s*[(（\[]/.test(rest);
   });
 }
 
@@ -93,7 +93,18 @@ function isKnownNonChangelogHeading(headingLine) {
 }
 
 function compareCodePoints(a, b) {
-  return a < b ? -1 : a > b ? 1 : 0;
+  const aIter = a[Symbol.iterator]();
+  const bIter = b[Symbol.iterator]();
+  while (true) {
+    const aNext = aIter.next();
+    const bNext = bIter.next();
+    if (aNext.done || bNext.done) {
+      return aNext.done === bNext.done ? 0 : aNext.done ? -1 : 1;
+    }
+    const aPoint = aNext.value.codePointAt(0) ?? 0;
+    const bPoint = bNext.value.codePointAt(0) ?? 0;
+    if (aPoint !== bPoint) return aPoint - bPoint;
+  }
 }
 
 function splitFencedSegments(text) {
@@ -674,6 +685,9 @@ function findClosingBacktickRunInParagraph(text, start, runLen) {
 function stripHtmlCommentsOutsideInlineCode(text) {
   let out = '';
   let i = 0;
+  // Cache the next `-->` index. -2 = unknown, -1 = none in the remaining suffix.
+  // Without the cache, every unterminated `<!--` rescans the rest of the file (O(n^2)).
+  let nextCommentEnd = -2;
   while (i < text.length) {
     if (text[i] === '`') {
       let runLen = 0;
@@ -691,11 +705,16 @@ function stripHtmlCommentsOutsideInlineCode(text) {
       continue;
     }
     if (text.startsWith('<!--', i)) {
-      const end = text.indexOf('-->', i + 4);
-      if (end >= 0) {
-        i = end + 3;
+      if (nextCommentEnd === -2 || (nextCommentEnd >= 0 && nextCommentEnd < i)) {
+        nextCommentEnd = text.indexOf('-->', i + 4);
+      }
+      if (nextCommentEnd >= 0) {
+        i = nextCommentEnd + 3;
         continue;
       }
+      // No closing delimiter anywhere after this opener: the remainder is literal text.
+      out += text.slice(i);
+      break;
     }
     out += text[i];
     i += 1;

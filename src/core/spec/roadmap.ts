@@ -1,3 +1,5 @@
+import { scanMarkdownLines } from './markdown.js';
+
 export interface RoadmapMilestoneEntry {
   name: string;
   order: number;
@@ -12,16 +14,20 @@ const CODE_PREFIX_RE = /^(?:M\d+|Milestone\s+\d+|Phase\s+\d+|Этап\s+\d+)$/i;
 
 /**
  * Parse milestone checkbox entries from `ROADMAP.md` (`## Milestones` when present,
- * otherwise top-level checklist items outside `## Completed`).
+ * otherwise top-level checklist items outside `## Completed`). Fenced code blocks and
+ * HTML comments are examples, not milestones.
  */
 export function parseRoadmapMilestones(roadmapText: string): RoadmapMilestoneEntry[] {
-  const lines = roadmapText.split(/\r?\n/);
-  const hasMilestonesHeading = lines.some(line => /^##\s+Milestones\b/i.test(line.trim()));
+  const scanned = scanMarkdownLines(roadmapText);
+  const hasMilestonesHeading = scanned.some(
+    entry => !entry.inFence && /^##\s+Milestones\b/i.test(entry.outside.trim()),
+  );
   const entries: RoadmapMilestoneEntry[] = [];
   let inActiveSection = !hasMilestonesHeading;
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const trimmed = lines[i].trim();
+  for (const entry of scanned) {
+    if (entry.inFence) continue;
+    const trimmed = entry.outside.trim();
     if (/^##\s+/.test(trimmed)) {
       if (hasMilestonesHeading) {
         inActiveSection = /^##\s+Milestones\b/i.test(trimmed);
@@ -31,14 +37,14 @@ export function parseRoadmapMilestones(roadmapText: string): RoadmapMilestoneEnt
       continue;
     }
     if (!inActiveSection) continue;
-    const match = lines[i].match(MILESTONE_CHECKBOX_RE);
+    const match = entry.outside.match(MILESTONE_CHECKBOX_RE);
     if (!match) continue;
     entries.push({
       name: match[2].trim(),
       order: entries.length,
       done: match[1].toLowerCase() === 'x',
-      line: i + 1,
-      rawLine: lines[i],
+      line: entry.lineNo,
+      rawLine: entry.outside,
     });
   }
 

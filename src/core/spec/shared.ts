@@ -40,13 +40,13 @@ export {
   stripFencedCodeBlocks,
 } from './markdown.js';
 export {
-  CAP_ID_RE,
   NFR_SPEC_ID_RE,
   REQ_LIKE_SPEC_ID_RE,
   SHA256_HEX_RE,
   SPEC_ID_EXACT_RE,
   TRACE_REQ_LIKE_SPEC_ID_RE,
   extractSpecTokens,
+  isCapId,
 } from './ids.js';
 export { assertBoundedPath, isInsideProject, normalizeRelPath } from './paths.js';
 export {
