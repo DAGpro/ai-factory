@@ -86,7 +86,7 @@ export function extractRoadmapMilestoneDependencies(
   entries?: RoadmapMilestoneEntry[],
 ): string[] {
   const withoutSpecs = rawLine.replace(/\s*\(Specs:[^)]*\)/gi, '');
-  const depMatch = withoutSpecs.match(/(\()?\bdepends on\s+(.+)$/i);
+  const depMatch = withoutSpecs.match(/(\()?\bdepends on\s*:?\s+(.+)$/i);
   if (!depMatch) return [];
 
   let depClause = depMatch[2];
@@ -96,7 +96,14 @@ export function extractRoadmapMilestoneDependencies(
       depClause = depClause.slice(0, closeParen);
     }
   }
-  const cleanClause = depClause.trim().replace(/[;.,:]+$/, '').trim();
+  const stripOuterParens = (value: string): string => {
+    const trimmed = value.trim();
+    return trimmed.length > 2 && trimmed.startsWith('(') && trimmed.endsWith(')')
+      ? trimmed.slice(1, -1).trim()
+      : trimmed;
+  };
+  depClause = stripOuterParens(depClause);
+  const cleanClause = depClause.replace(/[;.,:]+$/, '').trim();
   if (!cleanClause) return [];
   if (entries && resolveRoadmapMilestone(entries, cleanClause)) {
     return [cleanClause];

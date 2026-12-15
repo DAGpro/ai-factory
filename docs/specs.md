@@ -153,6 +153,13 @@ When `paths.specs` is active, specifications feed straight into the standard AI 
 - `spec-drift` - the pinned `SHA256` no longer matches the live spec.
 - `spec-scope-leak` - a `[Backlog]` or `[Out of Scope]` item appears positively in a plan.
 
+**Trace warnings (`spec trace`)**
+
+These are advisory warnings in `SpecTraceReport.warnings`, not `spec check` finding codes:
+- `spec-trace-scope-missing` - the overview has no Master Scope Register; capability coverage cannot be traced.
+- `spec-trace-scope-unparseable` - the Master Scope Register has no parseable table.
+- `spec-trace-milestone-empty` - a `--milestone` filter matched no capabilities.
+
 ## See Also
 
 - [Development Workflow](workflow.md) — where `/aif-roadmap ultra` fits between setup and planning

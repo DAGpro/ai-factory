@@ -1548,8 +1548,8 @@ version: "[1.0.0](http://evil.example/payload)"
   });
   assert.ok(!injectionPin.specContextBlock.includes('](http'),
     `Pinned version must not keep a markdown link: ${injectionPin.specContextBlock}`);
-  assert.ok(injectionPin.specContextBlock.includes('Version: 1.0.0http://evil.example/payload'),
-    'Markdown delimiters are stripped while the readable value is preserved');
+  assert.ok(injectionPin.specContextBlock.includes('Version: 1.0.0http//evil.example/payload'),
+    'Markdown delimiters and metadata separators are stripped while the readable value is preserved');
 
   // 24. Invalid paths.* value types fail closed instead of silently falling back to defaults.
   const badPathTypeDir = path.join(TEMP_DIR, 'bad-path-type');
@@ -1560,6 +1560,22 @@ version: "[1.0.0](http://evil.example/payload)"
     /paths\.specs must be a non-empty string/,
     'A non-string paths.specs must be a configuration error, not a silent default',
   );
+  for (const [label, configText] of [
+    ['workflow as a list', 'workflow: []\n'],
+    ['workflow as a scalar', 'workflow: required\n'],
+    ['workflow as null', 'workflow:\n'],
+    ['paths as a scalar', 'paths: required\n'],
+    ['paths as a list', 'paths: []\n'],
+  ]) {
+    const sectionDir = path.join(TEMP_DIR, `bad-section-${label.replace(/\s+/g, '-')}`);
+    fs.mkdirSync(path.join(sectionDir, '.ai-factory'), { recursive: true });
+    fs.writeFileSync(path.join(sectionDir, '.ai-factory/config.yaml'), configText);
+    await assert.rejects(
+      checkSpecs(sectionDir),
+      /must be a YAML mapping/,
+      `A present but non-mapping section (${label}) must fail closed instead of using defaults`,
+    );
+  }
 
   // 25. Contexts Map status normalization uses the same column as the check reader (5, not last).
   const contextsStatusSpec = `---
@@ -1641,6 +1657,315 @@ version: 1.0.0
     'CLI and mirror must agree on adversarial backtick runs');
   assert.ok(backtickMs < 2000,
     `Backtick normalization must stay near-linear (took ${backtickMs}ms for ${adversarialBackticks.length} chars)`);
+
+  // 29. Review-fix regressions: bounded scans, pin scope source, empty comments, metadata hygiene.
+  const { detectDependencyCycles } = await import('../../dist/core/spec/shared.js');
+  const { parseSpecFrontmatter } = await import('../../dist/core/spec.js');
+
+  // Deep dependency chains must not overflow the call stack.
+  const deepAdjacency = new Map();
+  for (let i = 0; i < 20000; i += 1) {
+    deepAdjacency.set(`SPEC-DEEP-REQ-${i}`, i === 19999 ? [] : [`SPEC-DEEP-REQ-${i + 1}`]);
+  }
+  assert.deepEqual(detectDependencyCycles(deepAdjacency), [], 'A 20k-deep dependency chain must not overflow');
+  deepAdjacency.set('SPEC-DEEP-REQ-19999', ['SPEC-DEEP-REQ-0']);
+  assert.equal(detectDependencyCycles(deepAdjacency).length, 1, 'A deep cycle must still be detected');
+
+  // Clause splitting stays near-linear on adversarial ` and ` runs.
+  const longClauseLine = `- [ ] Task 1: must ${'a and '.repeat(40000)}z`;
+  const clausePlan = `# Clause\n\n## Tasks\n${longClauseLine}\n`;
+  const clauseStart = Date.now();
+  await readPlanAndPhaseTokens(TEMP_DIR, path.join(TEMP_DIR, 'clause.md'), clausePlan);
+  const clauseMs = Date.now() - clauseStart;
+  assert.ok(clauseMs < 2000, `Clause splitting must stay near-linear (took ${clauseMs}ms)`);
+
+  // Changelog marker attribution stays near-linear with many standalone markers.
+  const manyMarkers = `---\nid: spec-markers\ntype: spec\nstatus: accepted\n---\n<!-- aif:spec-mode:modular -->\n## Requirements\n${'<!-- aif:section:changelog -->\n'.repeat(8000)}Rule A.\n`;
+  const markerStart = Date.now();
+  const markerNorm = normalizeSpecForHash(manyMarkers);
+  const markerMs = Date.now() - markerStart;
+  assert.equal(markerNorm, normalizeRefSpecForHash(manyMarkers), 'CLI and mirror must agree on many markers');
+  assert.ok(markerMs < 2000, `Marker attribution must stay near-linear (took ${markerMs}ms)`);
+
+  // A completed empty comment must not make the rest of the file invisible.
+  const emptyCommentRefs = parsePlanSpecContext(
+    '# Plan\n<!-->\n## Spec Context\nSpecs:\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n',
+  );
+  assert.equal(emptyCommentRefs.length, 1, '<!--> is a complete empty comment and must not hide the following section');
+
+  // `## Spec Context:` (colon variant) is recognized like the other plan headings.
+  const colonRefs = parsePlanSpecContext(
+    '# Plan\n## Spec Context:\nSpecs:\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n',
+  );
+  assert.equal(colonRefs.length, 1, '## Spec Context: with a colon must be recognized');
+
+  // Pin reads existing scope only from canonical lines: a fenced example must not replace it.
+  const pinScopeDir = path.join(TEMP_DIR, 'pin-scope-source');
+  ensureSpecProject(pinScopeDir);
+  writeSpecFile(pinScopeDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Core | \`[MVP]\` | \`SPEC-CORE-REQ-001\` | — | M1 |
+`);
+  writeSpecFile(pinScopeDir, '01-core.md', `---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## 6. Requirements
+- \`SPEC-CORE-REQ-001\` [MVP]: WHEN running, THE SYSTEM SHALL succeed.
+## 8. Open Questions
+<!-- aif:section:open-questions -->
+- None
+`);
+  writeRoadmap(pinScopeDir, '- [ ] **M1** — Core\n');
+  const pinScopePlanRel = '.ai-factory/plans/scope-plan.md';
+  writePlanFile(pinScopeDir, 'scope-plan.md', '# Scope Plan\n\n## Tasks\n- [ ] Task 1\n');
+  await pinPlanSpecContext(pinScopeDir, pinScopePlanRel);
+  const pinScopePlanAbs = path.join(pinScopeDir, pinScopePlanRel);
+  fs.writeFileSync(pinScopePlanAbs, fs.readFileSync(pinScopePlanAbs, 'utf8').replace(
+    'Excluded (Out of Scope):',
+    '```text\nIn-Scope Requirements: SPEC-FAKE-REQ-999\n```\nExcluded (Out of Scope):',
+  ));
+  const repinnedScope = await pinPlanSpecContext(pinScopeDir, pinScopePlanRel);
+  const pinnedScopeLine = repinnedScope.specContextBlock.split('\n').find(l => l.startsWith('In-Scope Requirements:'));
+  assert.ok(pinnedScopeLine?.includes('SPEC-CORE-CAP-001') && !pinnedScopeLine.includes('SPEC-FAKE-REQ-999'),
+    `A fenced example must not become the pinned In-Scope line, got: ${pinnedScopeLine}`);
+
+  // INDEX.md ultra bundles scan their phase files just like index.md.
+  const upperBundle = path.join(TEMP_DIR, 'upper-bundle', '.ai-factory/plans/bundle');
+  fs.mkdirSync(upperBundle, { recursive: true });
+  fs.writeFileSync(path.join(upperBundle, 'INDEX.md'), '# Bundle\n<!-- aif:plan-mode:ultra -->\n## Phase Index\n1. [Phase 1](phase-01.md) — Task 1\n\n## Tasks\n- [ ] Task 1: core\n');
+  fs.writeFileSync(path.join(upperBundle, 'phase-01.md'), '## Task 1: core\nImplements SPEC-CORE-REQ-001.\n');
+  const upperTokens = await readPlanAndPhaseTokens(path.join(TEMP_DIR, 'upper-bundle'), path.join(upperBundle, 'INDEX.md'));
+  assert.equal(upperTokens.phaseFiles.length, 1, 'INDEX.md must scan direct child phase files like index.md');
+
+  // Duplicate frontmatter ids make dependency resolution fail closed instead of picking the first file.
+  const dupIdDir = path.join(TEMP_DIR, 'pin-duplicate-id');
+  ensureSpecProject(dupIdDir);
+  const dupHeader = (id, extra = '') => `---\nid: ${id}\ntype: spec\nstatus: accepted\nversion: 1.0.0\nowners: [product]\n${extra}---\n<!-- aif:spec-mode:modular -->\n`;
+  writeSpecFile(dupIdDir, '00-overview.md', `${dupHeader('spec-overview')}## 5. Master Scope Register\n<!-- aif:section:scope-register -->\n| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |\n|---|---|---|---|---|---|---|\n`);
+  writeSpecFile(dupIdDir, '01-consumer.md', `${dupHeader('spec-consumer', 'depends_on: [spec-dup]\n')}## 6. Requirements\n- \`SPEC-CONSUMER-REQ-001\` [MVP]: THE SYSTEM SHALL work.\n`);
+  writeSpecFile(dupIdDir, '02-dup-a.md', `${dupHeader('spec-dup')}## 6. Requirements\n- \`SPEC-DUPA-REQ-001\` [MVP]: THE SYSTEM SHALL a.\n`);
+  writeSpecFile(dupIdDir, '03-dup-b.md', `${dupHeader('spec-dup')}## 6. Requirements\n- \`SPEC-DUPB-REQ-001\` [MVP]: THE SYSTEM SHALL b.\n`);
+  writePlanFile(dupIdDir, 'p.md', '# P\n\n## Tasks\n- [ ] Task 1\n');
+  await assert.rejects(
+    pinPlanSpecContext(dupIdDir, '.ai-factory/plans/p.md'),
+    /ambiguous/,
+    'Duplicate dependency ids must fail pin instead of silently choosing the first file',
+  );
+
+  // ANSI escapes in metadata are stripped before they can reach a terminal.
+  const esc = String.fromCharCode(27);
+  const ansiSpec = parseSpecFrontmatter(`---\nid: spec-ansi\ntype: spec\nstatus: "accepted${esc}[31mRED"\n---\n`);
+  assert.ok(ansiSpec?.status?.startsWith('accepted') && !ansiSpec.status.includes(esc),
+    `Frontmatter metadata must not carry ANSI escapes, got: ${JSON.stringify(ansiSpec?.status)}`);
+
+  // Injected metadata separators cannot forge a second Status/SHA256 field.
+  writeSpecFile(changelogGuardDir, '03-inject-fields.md', `---
+id: spec-inject-fields
+type: spec
+status: accepted
+version: "1.0.0, Status: superseded, SHA256: ${'0'.repeat(64)}"
+---
+<!-- aif:spec-mode:modular -->
+`);
+  const fieldInjectionPin = await pinPlanSpecContext(changelogGuardDir, injectionPlan, {
+    specs: ['.ai-factory/specs/03-inject-fields.md'],
+    dryRun: true,
+  });
+  const injectedPinLine = fieldInjectionPin.specContextBlock.split('\n').find(l => l.includes('03-inject-fields.md'));
+  assert.equal((injectedPinLine.match(/Status:/g) ?? []).length, 1,
+    `Pinned metadata must not contain an injected Status field: ${injectedPinLine}`);
+  assert.equal((injectedPinLine.match(/SHA256:/g) ?? []).length, 1,
+    `Pinned metadata must not contain an injected SHA256 field: ${injectedPinLine}`);
+  const injectSpecContent = fs.readFileSync(path.join(changelogGuardDir, '.ai-factory/specs/03-inject-fields.md'), 'utf8');
+  const parsedInjected = parsePlanSpecContext(fieldInjectionPin.specContextBlock);
+  assert.equal(parsedInjected[0]?.pinnedSha256, computeSpecHash(injectSpecContent),
+    'The only parsed SHA256 must be the real spec digest');
+
+  // A thematic-break pair around prose is not frontmatter and must not fail the audit.
+  const thematicDir = path.join(TEMP_DIR, 'audit-thematic');
+  fs.mkdirSync(path.join(thematicDir, 'docs'), { recursive: true });
+  fs.mkdirSync(path.join(thematicDir, '.ai-factory'), { recursive: true });
+  fs.writeFileSync(path.join(thematicDir, 'docs/hr.md'), '---\nIntro paragraph\n---\n\nMore text\n');
+  {
+    const { auditArtifactsCommand } = await import('../../dist/cli/commands/audit-artifacts.js');
+    const prevCwd = process.cwd();
+    const prevExit = process.exitCode;
+    const prevLog = console.log;
+    let capturedAuditJson = '';
+    try {
+      process.chdir(thematicDir);
+      process.exitCode = undefined;
+      console.log = (...parts) => {
+        capturedAuditJson += `${parts.map(String).join(' ')}\n`;
+      };
+      await auditArtifactsCommand(['docs'], { json: true });
+      const parsedAudit = JSON.parse(capturedAuditJson);
+      assert.equal(process.exitCode ?? 0, 0, `Thematic break must not fail audit-artifacts: ${capturedAuditJson}`);
+      assert.ok(!parsedAudit.findings.some(f => f.message.includes('not a valid YAML mapping')),
+        `Thematic-break prose must not be treated as frontmatter: ${capturedAuditJson}`);
+    } finally {
+      process.chdir(prevCwd);
+      process.exitCode = prevExit;
+      console.log = prevLog;
+    }
+  }
+
+  // 30. Batch 2: unclosed comments, Spec Context ref region, roadmap deps, nested escapes, finding codes.
+  const { findSpecContextSectionLines, findPlanLeakLineInContent } = await import('../../dist/core/spec/shared.js');
+
+  // An unclosed HTML comment must not hide the tail from scanners; a closed one still hides.
+  const unclosedPlan = '# P\n<!-- unclosed\n## Spec Context\nSpecs:\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n';
+  assert.equal(parsePlanSpecContext(unclosedPlan).length, 1,
+    'An unclosed HTML comment must not hide ## Spec Context from the parser');
+  assert.equal(findSpecContextSectionLines(unclosedPlan).length, 1,
+    'An unclosed HTML comment must not hide ## Spec Context from the section scanner');
+  assert.equal(
+    findPlanLeakLineInContent('## Tasks\n- [ ] Task 1: x\n<!-- unclosed\n- [ ] Task 2: SPEC-BACK-CAP-9\n', ['SPEC-BACK-CAP-9']),
+    4,
+    'An unclosed HTML comment must not hide a scope leak from the positive scanner',
+  );
+  assert.equal(
+    findPlanLeakLineInContent('## Tasks\n<!--\n- [ ] Task 2: SPEC-BACK-CAP-9\n-->\n', ['SPEC-BACK-CAP-9']),
+    undefined,
+    'A closed HTML comment must keep hiding its content',
+  );
+
+  // A preserved note bullet survives re-pin instead of being treated as a pin.
+  fs.writeFileSync(pinScopePlanAbs, fs.readFileSync(pinScopePlanAbs, 'utf8').replace(
+    '\n## Tasks',
+    '\n- `docs/notes.md` explains the domain model.\n\n## Tasks',
+  ));
+  await pinPlanSpecContext(pinScopeDir, pinScopePlanRel);
+  assert.ok(fs.readFileSync(pinScopePlanAbs, 'utf8').includes('docs/notes.md` explains'),
+    'A preserved note bullet must survive re-pin');
+
+  // Roadmap dependency parsing: colon and parenthesized list forms.
+  const roadmapEntries = [
+    { name: 'M1 Foundation', order: 0, done: false, line: 1, rawLine: '' },
+    { name: 'M2 API', order: 1, done: false, line: 2, rawLine: '' },
+  ];
+  assert.deepEqual(
+    extractRoadmapMilestoneDependencies('- [ ] **M2 API** - depends on: M1 Foundation', roadmapEntries),
+    ['M1 Foundation'],
+    'depends on: with a colon must be parsed',
+  );
+  assert.deepEqual(
+    extractRoadmapMilestoneDependencies('- [ ] **M2 API** - depends on (M1 Foundation, M2 API)', roadmapEntries),
+    ['M1 Foundation', 'M2 API'],
+    'A parenthesized dependency list must be parsed',
+  );
+
+  // A nested symlink directory escaping the project is a finding, not silence.
+  const nestedEscapeDir = path.join(TEMP_DIR, 'nested-escape');
+  ensureSpecProject(nestedEscapeDir);
+  const nestedOutsideDir = path.join(TEMP_DIR, 'nested-escape-outside');
+  fs.mkdirSync(nestedOutsideDir, { recursive: true });
+  fs.writeFileSync(path.join(nestedOutsideDir, 'x.md'), '# x\n');
+  let nestedSymlinkOk = false;
+  try {
+    fs.symlinkSync(nestedOutsideDir, path.join(nestedEscapeDir, '.ai-factory/specs/nested'), process.platform === 'win32' ? 'junction' : 'dir');
+    nestedSymlinkOk = true;
+  } catch {
+    nestedSymlinkOk = false;
+  }
+  if (nestedSymlinkOk) {
+    const nestedEscapeCheck = await checkSpecs(nestedEscapeDir);
+    assert.ok(
+      nestedEscapeCheck.findings.some(f => f.code === 'spec-path-escape'),
+      `An escaping nested symlink directory must be reported, got: ${JSON.stringify(nestedEscapeCheck.findings)}`,
+    );
+  }
+
+  // Every documented finding code has at least one asserted emission.
+  const specFixtureHeader = (id, status = 'accepted', extra = '') =>
+    `---\nid: ${id}\ntype: spec\nstatus: ${status}\nversion: 1.0.0\nowners: [product]\n${extra}---\n<!-- aif:spec-mode:modular -->\n`;
+  const assertFinding = async (dir, code, label) => {
+    const report = await checkSpecs(dir);
+    assert.ok(
+      report.findings.some(f => f.code === code),
+      `${label}: expected ${code}, got ${JSON.stringify(report.findings.map(f => f.code))}`,
+    );
+  };
+
+  const invalidOverviewDir = path.join(TEMP_DIR, 'finding-invalid-overview');
+  ensureSpecProject(invalidOverviewDir);
+  writeSpecFile(invalidOverviewDir, '00-overview.md', '# Overview without marker or type\n');
+  await assertFinding(invalidOverviewDir, 'spec-invalid-overview', 'unmarked 00-overview');
+
+  const overviewMissingDir = path.join(TEMP_DIR, 'finding-overview-missing');
+  ensureSpecProject(overviewMissingDir);
+  writeSpecFile(overviewMissingDir, '01-core.md', `${specFixtureHeader('spec-core')}## 6. Requirements\n- \`SPEC-CORE-REQ-001\` [MVP]: THE SYSTEM SHALL work.\n`);
+  await assertFinding(overviewMissingDir, 'spec-overview-missing', 'context without overview');
+
+  const missingIdDir = path.join(TEMP_DIR, 'finding-missing-id');
+  ensureSpecProject(missingIdDir);
+  writeSpecFile(missingIdDir, '01-core.md', `---\ntype: spec\nstatus: accepted\nversion: 1.0.0\nowners: [product]\n---\n<!-- aif:spec-mode:modular -->\n## 6. Requirements\n- \`SPEC-CORE-REQ-001\` [MVP]: THE SYSTEM SHALL work.\n`);
+  await assertFinding(missingIdDir, 'spec-missing-id', 'frontmatter without id');
+
+  const sectionMissingDir = path.join(TEMP_DIR, 'finding-section-missing');
+  ensureSpecProject(sectionMissingDir);
+  writeSpecFile(sectionMissingDir, '00-overview.md', `${specFixtureHeader('spec-overview')}## 1. Product Goal\nNo scope register here.\n`);
+  await assertFinding(sectionMissingDir, 'spec-section-missing', 'overview without Master Scope Register');
+
+  const extMissingLinksDir = path.join(TEMP_DIR, 'finding-ext-missing-links');
+  ensureSpecProject(extMissingLinksDir);
+  writeSpecFile(extMissingLinksDir, '00-overview.md', `${specFixtureHeader('spec-overview')}## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Ext | \`[Backlog + extension point]\` | \`SPEC-CORE-REQ-001\` | \`HookPort\` | Backlog |
+`);
+  writeSpecFile(extMissingLinksDir, '01-core.md', `${specFixtureHeader('spec-core')}## 6. Requirements\n- \`SPEC-CORE-REQ-001\` [Backlog]: THE SYSTEM SHALL work.\n`);
+  await assertFinding(extMissingLinksDir, 'spec-ext-missing-links', 'extension capability without EXT link');
+
+  const capStatusDir = path.join(TEMP_DIR, 'finding-cap-status');
+  ensureSpecProject(capStatusDir);
+  writeSpecFile(capStatusDir, '00-overview.md', `${specFixtureHeader('spec-overview')}## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Core | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | M1 |
+`);
+  writeSpecFile(capStatusDir, '01-core.md', `${specFixtureHeader('spec-core')}## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | Core | \`[Backlog]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001\` | — | mismatch |
+## 6. Requirements
+- \`SPEC-CORE-REQ-001\` [MVP]: THE SYSTEM SHALL work.
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+## 8. Open Questions
+<!-- aif:section:open-questions -->
+- None
+`);
+  await assertFinding(capStatusDir, 'spec-cap-status-mismatch', 'Layer 3 status disagrees with overview');
+
+  const pinSupersededDir = path.join(TEMP_DIR, 'finding-pin-superseded');
+  ensureSpecProject(pinSupersededDir);
+  writeSpecFile(pinSupersededDir, '01-core.md', `${specFixtureHeader('spec-core')}## 6. Requirements\n- \`SPEC-CORE-REQ-001\` [MVP]: THE SYSTEM SHALL work.\n`);
+  writeSpecFile(pinSupersededDir, '02-old.md', `${specFixtureHeader('spec-old', 'superseded', 'supersedes: [spec-core]\n')}## 6. Requirements\n- \`SPEC-OLD-REQ-001\` [MVP]: THE SYSTEM SHALL stop.\n`);
+  writePlanFile(pinSupersededDir, 'pinned.md', '# Pinned\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/02-old.md` (Version: 1.0.0, Status: superseded, SHA256: unverified)\n\n## Tasks\n- [ ] Task 1\n');
+  await assertFinding(pinSupersededDir, 'spec-superseded', 'plan pins a superseded spec');
 
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

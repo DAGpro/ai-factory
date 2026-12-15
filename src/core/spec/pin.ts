@@ -52,6 +52,8 @@ import {
   VALID_SPEC_STATUSES,
 } from './shared.js';
 import { SPEC_HASH_NORMALIZATION_VERSION } from './hashing.js';
+import { hasUnclosedHtmlComment } from './markdown.js';
+import { findSpecContextRefRegion } from './plan-scan.js';
 
 function isPlaceholderScopeValue(line: string | undefined): boolean {
   if (!line) return true;
@@ -69,12 +71,28 @@ function buildPlanSpecContextBlock(
   extraInScopeIds: string[] = [],
 ): string {
   const existingLines = new Map<string, string>();
+  const scopeLineRe = /^(In-Scope Requirements|Extension Points Reserved|Deferred \(Backlog\)|Excluded \(Out of Scope\)):\s*(.*)$/i;
   if (existingBody) {
-    for (const line of existingBody.split(/\r?\n/)) {
-      const keyMatch = line.trim().match(/^(In-Scope Requirements|Extension Points Reserved|Deferred \(Backlog\)|Excluded \(Out of Scope\)):\s*(.*)$/i);
-      if (keyMatch) {
-        existingLines.set(keyMatch[1].toLowerCase(), `${keyMatch[1]}: ${keyMatch[2].trim()}`);
+    let ignoredScopeLines = 0;
+    for (const entry of scanMarkdownLines(existingBody)) {
+      const keyMatch = entry.outside.trim().match(scopeLineRe);
+      if (entry.inFence) {
+        if (keyMatch) ignoredScopeLines += 1;
+        continue;
       }
+      // Canonical scope lines live before any `###` subsection. Reading fenced examples or
+      // preserved notes (and letting the last occurrence win) silently rewrote the pinned scope.
+      if (/^ {0,3}#{3,6}\s+/.test(entry.outside)) break;
+      if (!keyMatch) continue;
+      const key = keyMatch[1].toLowerCase();
+      if (existingLines.has(key)) {
+        ignoredScopeLines += 1;
+        continue;
+      }
+      existingLines.set(key, `${keyMatch[1]}: ${keyMatch[2].trim()}`);
+    }
+    if (ignoredScopeLines > 0) {
+      logDebug('[FIX] Ignored non-canonical scope lines in ## Spec Context', { ignoredScopeLines });
     }
   }
 
@@ -120,8 +138,9 @@ function buildPlanSpecContextBlock(
     value
       .replace(/[\r\n]+/g, ' ')
       // Version/status are echoed into plan markdown read by agents: drop delimiters that
-      // could turn the value into a link, code span, HTML tag, or heading.
-      .replace(/[`[\]()<>]/g, '')
+      // could turn the value into a link, code span, HTML tag, heading, or a new
+      // `Version:`/`Status:`/`SHA256:` metadata field (comma/colon/semicolon separators).
+      .replace(/[`[\]()<>:;,]/g, '')
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
       .trim();
   const specsList = pinned
@@ -253,6 +272,14 @@ export async function pinPlanSpecContext(
   if (planContent === null) {
     throw new Error(`Unable to read plan file: ${planTarget}`);
   }
+  if (hasUnclosedHtmlComment(planContent)) {
+    // A write on ambiguous markdown can corrupt the plan; the scanners can see through the
+    // comment for safety, but pinning must not rewrite around a malformed block.
+    logDebug('[FIX] Refusing to pin a plan with an unclosed HTML comment', { planTarget });
+    throw new Error(
+      `Plan "${planTarget}" contains an unclosed HTML comment ("<!--" without "-->"); close it before pinning.`,
+    );
+  }
   // Snapshot taken with the read; re-checked right before rename to narrow the write race.
   const planStatAtRead = await fs.stat(planAbs);
 
@@ -274,7 +301,7 @@ export async function pinPlanSpecContext(
   const allKnownSpecs = [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths];
   const specByRel = new Map<string, { abs: string; canonicalAbs: string; content: string; fm: SpecFrontmatter | null }>();
   const specRelByCanonical = new Map<string, string>();
-  const specById = new Map<string, string>();
+  const specById = new Map<string, Map<string, string>>();
   const indexedDirs = new Set<string>([paths.specsDir]);
   const escapedSiblingsByDir = new Map<string, string[]>();
 
@@ -291,8 +318,10 @@ export async function pinPlanSpecContext(
     if (!specRelByCanonical.has(canonicalAbs) || abs === canonicalAbs) {
       specRelByCanonical.set(canonicalAbs, rel);
     }
-    if (fm?.id && !specById.has(fm.id)) {
-      specById.set(fm.id, rel);
+    if (fm?.id) {
+      const owners = specById.get(fm.id) ?? new Map<string, string>();
+      if (!owners.has(canonicalAbs)) owners.set(canonicalAbs, rel);
+      specById.set(fm.id, owners);
     }
   };
 
@@ -316,8 +345,8 @@ export async function pinPlanSpecContext(
       if (selectedRels.has(canonicalRel)) continue;
       selectedRels.add(canonicalRel);
       for (const depId of entry.fm?.depends_on ?? []) {
-        const depRel = specById.get(depId);
-        if (!depRel) {
+        const depOwners = specById.get(depId);
+        if (!depOwners || depOwners.size === 0) {
           const escapedInDir = escapedSiblingsByDir.get(path.dirname(entry.canonicalAbs));
           if (escapedInDir && escapedInDir.length > 0) {
             throw new Error(
@@ -328,6 +357,12 @@ export async function pinPlanSpecContext(
             `Spec dependency "${depId}" declared in "${cur}" was not found among active specifications.`,
           );
         }
+        if (depOwners.size > 1) {
+          throw new Error(
+            `Spec dependency "${depId}" declared in "${cur}" is ambiguous: ${[...depOwners.values()].sort(compareCodePoints).join(', ')}.`,
+          );
+        }
+        const depRel = [...depOwners.values()][0];
         const depEntry = specByRel.get(depRel);
         if (depEntry?.fm?.status?.toLowerCase() === 'superseded') {
           throw new Error(
@@ -674,8 +709,26 @@ export async function pinPlanSpecContext(
   const scannedLines = scanMarkdownLines(lfPlan);
 
   const specCtxStartLine = scannedLines.findIndex(
-    entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$)/i.test(entry.outside),
+    entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i.test(entry.outside),
   );
+  if (specCtxStartLine < 0) {
+    // An unclosed HTML comment hides an existing section from the scanner. Appending a second
+    // one on every run would silently corrupt the plan, so fail closed instead.
+    const hiddenSpecContext = scannedLines.find(
+      entry =>
+        !entry.inFence &&
+        /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i.test(entry.line) &&
+        !/^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i.test(entry.outside),
+    );
+    if (hiddenSpecContext) {
+      logDebug('[FIX] Refusing to pin ## Spec Context hidden by an HTML comment', {
+        line: hiddenSpecContext.lineNo,
+      });
+      throw new Error(
+        `Found "## Spec Context" at line ${hiddenSpecContext.lineNo} only inside an HTML comment (likely an unclosed "<!--"); close the comment before pinning.`,
+      );
+    }
+  }
   let specCtxEndLine = -1;
   let existingSpecBody: string | undefined;
   const preservedSpecContextLines: string[] = [];
@@ -700,6 +753,7 @@ export async function pinPlanSpecContext(
       /^\s*[-*+]\s+`[^`]+\.md`/.test(line) ||
       /^\s*[-*+]\s+[^\s`]+\.md\s*(?:\([^)]*\))?\s*$/.test(line);
     let normalizedPinLines = 0;
+    const refRegion = findSpecContextRefRegion(scannedLines, specCtxStartLine);
     for (let i = specCtxStartLine + 1; i < specCtxEndLine; i += 1) {
       const line = lines[i];
       const scanned = scannedLines[i];
@@ -716,7 +770,11 @@ export async function pinPlanSpecContext(
         continue;
       }
       if (isCanonicalSpecContextLine(line)) continue;
-      if (isPinLikeSpecContextLine(line)) {
+      const inRefRegion = refRegion !== null && i >= refRegion.start && i < refRegion.end;
+      const hasPinMetadata = /\([^)]*(?:Version|Status|SHA256|Norm):/i.test(line);
+      // A note bullet that merely mentions a `.md` path outside the `Specs:` region is user
+      // content: dropping it (or counting it as a pin) made re-pin refuse and --prune delete it.
+      if (isPinLikeSpecContextLine(line) && (refRegion === null || inRefRegion || hasPinMetadata)) {
         normalizedPinLines += 1;
         continue;
       }
@@ -808,6 +866,8 @@ export async function pinPlanSpecContext(
       await fs.writeFile(tempPath, nextContent, {
         encoding: 'utf8',
         mode: existingMode !== undefined ? existingMode : 0o666,
+        // Exclusive create: a colliding temp name fails instead of overwriting another writer.
+        flag: 'wx',
       });
       // rename() replaces the inode; chmod still enforces the exact bits when umask masked them.
       if (existingMode !== undefined) await fs.chmod(tempPath, existingMode);

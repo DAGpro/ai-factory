@@ -254,10 +254,24 @@ Specs:
     }
     if (planSymlinkOk) {
       const symPlanCheck = await checkSpecs(symlinkPlanDir);
+      // A plans-dir alias to arbitrary markdown is not a plan: discovery only accepts canonical
+      // entrypoint shapes. `pinPlanSpecContext` refuses the same target below.
       assert.ok(
-        symPlanCheck.findings.some(f => f.file === 'shared-plans/linked-plan.md' && f.code === 'spec-unpinned'),
-        `In-project symlinked plan must be checked by checkSpecs, got: ${JSON.stringify(symPlanCheck.findings)}`,
+        !symPlanCheck.findings.some(f => f.file === 'shared-plans/linked-plan.md' || (f.file ?? '').includes('linked.md')),
+        `A plans-dir alias to non-plan markdown must not be discovered by checkSpecs, got: ${JSON.stringify(symPlanCheck.findings)}`,
       );
+      // Positive control: a direct child plan with an unverified pin is still checked.
+      const directPlanPath = path.join(symlinkPlanDir, '.ai-factory/plans/unpinned.md');
+      fs.writeFileSync(directPlanPath, '# Unpinned\n## Spec Context\nSpecs:\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n');
+      try {
+        const directPlanCheck = await checkSpecs(symlinkPlanDir);
+        assert.ok(
+          directPlanCheck.findings.some(f => f.file === '.ai-factory/plans/unpinned.md' && f.code === 'spec-unpinned'),
+          `A direct child plan with an unverified pin must still be checked, got: ${JSON.stringify(directPlanCheck.findings)}`,
+        );
+      } finally {
+        fs.rmSync(directPlanPath, { force: true });
+      }
       assert.ok(
         !symPlanCheck.findings.some(f => f.file?.includes('outside-plan.md') || f.file?.includes('escaped.md')),
         'Escaping symlinked plan in plansDir must be skipped safely',

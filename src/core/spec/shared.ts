@@ -17,6 +17,7 @@ import {
   compareCodePoints,
   countMarkerOccurrences,
   findSection,
+  findUnclosedHtmlCommentOpener,
   parseMarkdownTables,
   scanMarkdownLines,
   stripHtmlCommentsFromLine,
@@ -90,34 +91,38 @@ export const VALID_SPEC_STATUSES = new Set(['draft', 'accepted', 'superseded']);
 const DECLARED_SPEC_ID_RE = /^(?:\s*(?:[-*]|\d+[.)])\s*`([A-Z0-9-]+)`|\|\s*`?(SPEC-[A-Z0-9-]+)`?\s*(?=\|))/gm;
 export function detectDependencyCycles(adjacency: Map<string, string[]>): string[][] {
   const cycles: string[][] = [];
-  const visiting = new Set<string>();
   const visited = new Set<string>();
-  const stack: string[] = [];
 
-  function visit(id: string): void {
-    if (visiting.has(id)) {
-      const start = stack.indexOf(id);
-      if (start >= 0) {
-        cycles.push([...stack.slice(start), id]);
+  // Iterative DFS: a deep `depends_on` chain must not overflow the call stack.
+  for (const root of [...adjacency.keys()].sort(compareCodePoints)) {
+    if (visited.has(root)) continue;
+    const stack: string[] = [root];
+    const frameIndex: number[] = [0];
+    const inStack = new Set<string>([root]);
+    while (stack.length > 0) {
+      const top = stack.length - 1;
+      const id = stack[top];
+      const neighbors = adjacency.get(id) ?? [];
+      if (frameIndex[top] < neighbors.length) {
+        const target = neighbors[frameIndex[top]];
+        frameIndex[top] += 1;
+        if (inStack.has(target)) {
+          const start = stack.indexOf(target);
+          if (start >= 0) {
+            cycles.push([...stack.slice(start), target]);
+          }
+        } else if (!visited.has(target) && adjacency.has(target)) {
+          stack.push(target);
+          frameIndex.push(0);
+          inStack.add(target);
+        }
+        continue;
       }
-      return;
+      stack.pop();
+      frameIndex.pop();
+      inStack.delete(id);
+      visited.add(id);
     }
-    if (visited.has(id)) return;
-    const neighbors = adjacency.get(id);
-    if (!neighbors) return;
-
-    visiting.add(id);
-    stack.push(id);
-    for (const target of neighbors) {
-      visit(target);
-    }
-    stack.pop();
-    visiting.delete(id);
-    visited.add(id);
-  }
-
-  for (const id of [...adjacency.keys()].sort(compareCodePoints)) {
-    visit(id);
   }
   return cycles;
 }
@@ -238,11 +243,18 @@ export async function resolveSpecPaths(projectDir: string, specsDirOverride?: st
     if (parsedRaw !== null && parsedRaw !== undefined && (typeof parsedRaw !== 'object' || Array.isArray(parsedRaw))) {
       throw new Error('Invalid ".ai-factory/config.yaml": root value must be a YAML mapping.');
     }
-    const parsed = parsedRaw as {
-      paths?: Record<string, unknown>;
-      workflow?: Record<string, unknown>;
-    } | null | undefined;
-    const pathsCfg = parsed?.paths;
+    const parsed = parsedRaw as Record<string, unknown> | null | undefined;
+    // A section that is present but not a mapping (scalar, list, null) must be a configuration
+    // error: silently falling back to defaults would bypass spec_policy: required.
+    const readSection = (key: string): Record<string, unknown> | undefined => {
+      const value = parsed?.[key];
+      if (value === undefined) return undefined;
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error(`Invalid ".ai-factory/config.yaml": ${key} must be a YAML mapping.`);
+      }
+      return value as Record<string, unknown>;
+    };
+    const pathsCfg = readSection('paths');
     const readPathSetting = (key: string, value: unknown, fallback: string): string => {
       if (value === undefined) return fallback;
       if (typeof value !== 'string' || value.trim() === '') {
@@ -250,15 +262,15 @@ export async function resolveSpecPaths(projectDir: string, specsDirOverride?: st
       }
       return value.trim();
     };
-    if (pathsCfg && typeof pathsCfg === 'object' && !Array.isArray(pathsCfg)) {
+    if (pathsCfg) {
       specsRel = readPathSetting('specs', pathsCfg.specs, specsRel);
       roadmapRel = readPathSetting('roadmap', pathsCfg.roadmap, roadmapRel);
       planRel = readPathSetting('plan', pathsCfg.plan, planRel);
       fixPlanRel = readPathSetting('fix_plan', pathsCfg.fix_plan, fixPlanRel);
       plansRel = readPathSetting('plans', pathsCfg.plans, plansRel);
     }
-    const workflowCfg = parsed?.workflow;
-    if (workflowCfg && typeof workflowCfg === 'object' && !Array.isArray(workflowCfg) && 'spec_policy' in workflowCfg) {
+    const workflowCfg = readSection('workflow');
+    if (workflowCfg && 'spec_policy' in workflowCfg) {
       const rawPolicy = workflowCfg.spec_policy;
       if (typeof rawPolicy !== 'string') {
         throw new Error(
@@ -359,9 +371,16 @@ export async function discoverSpecFiles(
     try {
       canonicalDir = await fs.realpath(dirAbs);
     } catch {
+      const linkStat = await fs.lstat(dirAbs).catch(() => null);
+      if (linkStat?.isSymbolicLink()) brokenSymlinks.push(dirAbs);
       return;
     }
-    if (!isInsideProject(canonicalRoot, canonicalDir) || visitedNestedDirs.has(canonicalDir)) return;
+    if (visitedNestedDirs.has(canonicalDir)) return;
+    if (!isInsideProject(canonicalRoot, canonicalDir)) {
+      // Surface escaping nested links instead of silently ignoring their markdown.
+      escapedFiles.push(dirAbs);
+      return;
+    }
     const dirStat = await fs.stat(canonicalDir).catch(() => null);
     if (!dirStat?.isDirectory()) return;
     visitedNestedDirs.add(canonicalDir);
@@ -534,10 +553,21 @@ export function countOpenQuestions(sections: MarkdownSection[]): number {
   if (!section) return 0;
 
   // Commented-out questions are not open: strip HTML comments before counting.
+  const bodyText = section.bodyLines.join('\n');
+  const unclosedOpener = findUnclosedHtmlCommentOpener(bodyText);
   let inHtmlComment = false;
   const visibleLines: string[] = [];
-  for (const raw of section.bodyLines) {
-    const stripped = stripHtmlCommentsFromLine(raw, inHtmlComment);
+  for (let i = 0; i < section.bodyLines.length; i += 1) {
+    const raw = section.bodyLines[i];
+    const literalOpenersFrom =
+      unclosedOpener === null
+        ? undefined
+        : i < unclosedOpener.lineIndex
+          ? undefined
+          : i === unclosedOpener.lineIndex
+            ? unclosedOpener.column
+            : 0;
+    const stripped = stripHtmlCommentsFromLine(raw, inHtmlComment, literalOpenersFrom);
     inHtmlComment = stripped.inHtmlComment;
     visibleLines.push(stripped.outside);
   }

@@ -241,25 +241,45 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     // `## <Heading>` before any body content (or immediately before `## <Heading>` via
     // `preHeadingLines`, or inline on the `##` line). Markers after prose or inside `###`
     // subsections must never strip a normative `##` section from the hash.
+    // Both facts are precomputed per block so each marker check is O(1) instead of rescanning
+    // the whole block (adversarial marker pairs made the old backward scan quadratic).
+    const blockLines = block.lines;
+    const afterStartsSubsection = new Array<boolean>(blockLines.length).fill(false);
+    {
+      let firstRelevantAfter = -1;
+      for (let idx = blockLines.length - 1; idx >= 0; idx -= 1) {
+        if (firstRelevantAfter >= 0) {
+          afterStartsSubsection[idx] =
+            !blockLines[firstRelevantAfter].inFence &&
+            /^#{3,6}\s+/.test(blockLines[firstRelevantAfter].text);
+        }
+        if (blockLines[idx].inFence || blockLines[idx].text.trim() !== '') {
+          firstRelevantAfter = idx;
+        }
+      }
+    }
+    const beforeIsCommentOnly = new Array<boolean>(blockLines.length).fill(false);
+    {
+      let inComment = false;
+      let sawFence = false;
+      let sawContent = false;
+      for (let idx = 1; idx < blockLines.length; idx += 1) {
+        beforeIsCommentOnly[idx] = !sawFence && !sawContent && !inComment;
+        if (blockLines[idx].inFence) {
+          sawFence = true;
+          continue;
+        }
+        const stripped = stripHtmlCommentsFromLine(blockLines[idx].text, inComment);
+        inComment = stripped.inHtmlComment;
+        if (stripped.outside.trim() !== '') sawContent = true;
+      }
+    }
     const markerBelongsToBlock = (idx: number): boolean => {
       if (!block.headingLine || !/^ {0,3}##\s+/.test(block.headingLine)) {
         return false;
       }
-      for (let j = idx + 1; j < block.lines.length; j += 1) {
-        if (block.lines[j].inFence) break;
-        const text = block.lines[j].text;
-        if (text.trim() === '') continue;
-        if (/^#{3,6}\s+/.test(text)) return false;
-        break;
-      }
-      let inComment = false;
-      for (let j = 1; j < idx; j += 1) {
-        if (block.lines[j].inFence) return false;
-        const strippedLine = stripHtmlCommentsFromLine(block.lines[j].text, inComment);
-        inComment = strippedLine.inHtmlComment;
-        if (strippedLine.outside.trim() !== '') return false;
-      }
-      return !inComment;
+      if (afterStartsSubsection[idx]) return false;
+      return beforeIsCommentOnly[idx];
     };
     const hasSectionTag = (tag: string): boolean =>
       inlineHeadingTags.includes(tag) ||
@@ -360,7 +380,12 @@ const VOLATILE_FRONTMATTER_KEYS = new Set(['version', 'updated', 'affects', 'own
 
 export function toScalarString(value: unknown): string | undefined {
   if (typeof value === 'string') {
-    const trimmed = value.trim();
+    // Metadata is echoed into CLI output and plan markdown: strip ANSI sequences and control
+    // characters at the boundary so every consumer inherits clean values.
+    const trimmed = value
+      .replace(/\u001B\[[0-9;?]*[ -/]*[@-~]/g, '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+      .trim();
     return trimmed || undefined;
   }
   if (typeof value === 'number' || typeof value === 'boolean') {
@@ -381,7 +406,8 @@ export function toStringArray(value: unknown): string[] {
 }
 
 export function extractFrontmatterSplit(normalizedLf: string): { rawYaml: string; body: string } | null {
-  return splitFrontmatter(normalizedLf);
+  // `normalizedLf` already went through stripBomAndNormalizeLf; do not normalize twice.
+  return splitFrontmatter(normalizedLf, { normalizeLineEndings: false });
 }
 
 /**

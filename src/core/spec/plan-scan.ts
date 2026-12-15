@@ -7,6 +7,7 @@ import {
   compareCodePoints,
   countMarkerOccurrences,
   extractInlineHeadingSectionTags,
+  findUnclosedHtmlCommentOpener,
   scanMarkdownLines,
   SECTION_MARKER_RE,
   splitFencedSegments,
@@ -35,8 +36,45 @@ const CHECKBOX_TASK_NUM_RE =
  */
 export function findSpecContextSectionLines(planContent: string): number[] {
   return scanMarkdownLines(planContent)
-    .filter(entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$)/i.test(entry.outside))
+    .filter(entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i.test(entry.outside))
     .map(entry => entry.lineNo);
+}
+
+/**
+ * Bullet region that follows a `Specs:` line inside `## Spec Context`. Only entries in this
+ * region are spec references; preserved notes after the scope lines are not. Returns null when
+ * the section has no `Specs:` line so hand-written sections keep the lenient full-section scan.
+ */
+export function findSpecContextRefRegion(
+  scanned: Array<{ inFence: boolean; outside: string }>,
+  headingIndex: number,
+): { start: number; end: number } | null {
+  if (headingIndex < 0) return null;
+  let specsIndex = -1;
+  for (let i = headingIndex + 1; i < scanned.length; i += 1) {
+    const entry = scanned[i];
+    if (!entry.inFence && /^ {0,3}#{1,2}\s+/.test(entry.outside)) return null;
+    if (!entry.inFence && /^Specs:\s*$/i.test(entry.outside.trim())) {
+      specsIndex = i;
+      break;
+    }
+  }
+  if (specsIndex < 0) return null;
+
+  let end = scanned.length;
+  for (let i = specsIndex + 1; i < scanned.length; i += 1) {
+    const entry = scanned[i];
+    if (entry.inFence) continue;
+    const line = entry.outside;
+    if (/^ {0,3}#{1,2}\s+/.test(line)) {
+      end = i;
+      break;
+    }
+    if (line.trim() === '' || /^\s*[-*+]\s+/.test(line)) continue;
+    end = i;
+    break;
+  }
+  return { start: specsIndex + 1, end };
 }
 
 /**
@@ -45,12 +83,16 @@ export function findSpecContextSectionLines(planContent: string): number[] {
 export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
   const scanned = scanMarkdownLines(planContent);
   const headingIndex = scanned.findIndex(
-    entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$)/i.test(entry.outside),
+    entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i.test(entry.outside),
   );
   if (headingIndex < 0) return [];
 
+  const refRegion = findSpecContextRefRegion(scanned, headingIndex);
+  const scanStart = refRegion ? refRegion.start : headingIndex + 1;
+  const scanEnd = refRegion ? refRegion.end : scanned.length;
+
   const refs: ParsedPlanSpecRef[] = [];
-  for (let i = headingIndex + 1; i < scanned.length; i += 1) {
+  for (let i = scanStart; i < scanEnd; i += 1) {
     const entry = scanned[i];
     // H1 closes ## Spec Context just like ## does, matching pinPlanSpecContext.
     if (!entry.inFence && /^ {0,3}#{1,2}\s+/.test(entry.outside)) break;
@@ -95,6 +137,17 @@ const CLAUSE_SPLIT_RE =
   /([.!?;](?=\s|$)|,?\s*\b(?:but|however|yet|although|whereas|но|однако)\b\s*|,?\s*\b(?:and|и)\b\s*)/gi;
 const MODAL_OBLIGATION_RE = /\b(?:must|shall|should|will|would|can|could|may|might)\b/i;
 
+function firstAtOrAfter(sorted: number[], target: number): number | undefined {
+  let lo = 0;
+  let hi = sorted.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (sorted[mid] < target) lo = mid + 1;
+    else hi = mid;
+  }
+  return sorted[lo];
+}
+
 /**
  * Split a line into independently-classifiable clauses. Contrastive boundaries always split;
  * `and`/`и` splits only when the following clause carries its own modal obligation, so
@@ -105,12 +158,26 @@ function splitIntoClauses(line: string): string[] {
   const clauses: string[] = [];
   let last = 0;
   CLAUSE_SPLIT_RE.lastIndex = 0;
+  // Precompute sentence boundaries and modal positions once. The per-separator tail check
+  // used to rescan the rest of the line, which is quadratic on crafted ` and ` runs.
+  const sentenceBoundaries: number[] = [];
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (ch === '.' || ch === '!' || ch === '?' || ch === ';') sentenceBoundaries.push(i);
+  }
+  const modalPositions: number[] = [];
+  const modalScanRe = new RegExp(MODAL_OBLIGATION_RE.source, 'gi');
+  for (const modalMatch of line.matchAll(modalScanRe)) {
+    if (modalMatch.index !== undefined) modalPositions.push(modalMatch.index);
+  }
   let match: RegExpExecArray | null;
   while ((match = CLAUSE_SPLIT_RE.exec(line)) !== null) {
     const separator = match[1];
     if (/^(?:,?\s*)(?:and|и)\s*$/i.test(separator)) {
-      const tail = line.slice(match.index + separator.length).split(/[.!?;]/)[0];
-      if (!MODAL_OBLIGATION_RE.test(tail)) continue;
+      const tailStart = match.index + separator.length;
+      const tailEnd = firstAtOrAfter(sentenceBoundaries, tailStart) ?? line.length;
+      const nextModal = firstAtOrAfter(modalPositions, tailStart);
+      if (nextModal === undefined || nextModal >= tailEnd) continue;
     }
     clauses.push(line.slice(last, match.index));
     last = match.index + separator.length;
@@ -253,7 +320,7 @@ function applyPlanH2Heading(
     : null;
   state.currentTaskState = state.phaseTaskState;
   state.outOfSectionCheckboxIndent = null;
-  state.inSpecContext = /^ {0,3}##\s+Spec Context(?:\s|$)/i.test(trimmed);
+  state.inSpecContext = /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i.test(trimmed);
   state.inSkippedH2 = !state.inSpecContext && isSkippedChecklistH2(trimmed);
   const inlineHeadingTags = extractInlineHeadingSectionTags(trimmed);
   const inlineTasksTag = inlineHeadingTags.includes('tasks');
@@ -378,6 +445,7 @@ function scanPositivePlanContent(
   taskStateByNumber?: Map<number, 'done' | 'pending'>,
 ): void {
   const segments = splitFencedSegments(stripBomAndNormalizeLf(content));
+  const unclosedOpener = findUnclosedHtmlCommentOpener(content);
   const state = createInitialPlanScanState();
   let lineNo = 0;
   // CommonMark indented code blocks are examples, not plan content. `listContentIndent`
@@ -474,7 +542,17 @@ function scanPositivePlanContent(
         continue;
       }
 
-      const commentStripped = stripHtmlCommentsFromLine(line, state.inHtmlComment);
+      const commentStripped = stripHtmlCommentsFromLine(
+        line,
+        state.inHtmlComment,
+        unclosedOpener === null
+          ? undefined
+          : lineNo - 1 < unclosedOpener.lineIndex
+            ? undefined
+            : lineNo - 1 === unclosedOpener.lineIndex
+              ? unclosedOpener.column
+              : 0,
+      );
       state.inHtmlComment = commentStripped.inHtmlComment;
       const activeLine = commentStripped.outside;
       const activeTrimmed = activeLine.trim();
@@ -576,7 +654,7 @@ export async function readPlanAndPhaseTokens(
   });
 
   // For ultra bundles (`.../index.md`), also scan direct child phase markdown files inside the bundle directory.
-  if (path.basename(planFileAbs) === 'index.md') {
+  if (path.basename(planFileAbs).toLowerCase() === 'index.md') {
     const bundleDir = path.dirname(planFileAbs);
     const canonicalBundleDir = await fs.realpath(bundleDir);
     const indexScanned = scanMarkdownLines(content);

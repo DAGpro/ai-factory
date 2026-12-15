@@ -37,8 +37,12 @@ function stripControlChars(value: string): string {
   return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '');
 }
 
+function safeText(value: string | undefined): string {
+  return value === undefined ? '' : stripControlChars(value).replace(/[\r\n]+/g, ' ');
+}
+
 function formatFileLocation(file?: string, line?: number): string | undefined {
-  const clean = file ? stripControlChars(file) : undefined;
+  const clean = file ? safeText(file) : undefined;
   return clean && line !== undefined ? `${clean}:${line}` : clean;
 }
 
@@ -60,7 +64,8 @@ function handleSpecCommandError(
   } else if (format === 'github') {
     console.log(`::error title=${escapeGithubAnnotation(githubTitle ?? `${commandLabel.replace(/\s+/g, '-')}-error`, true)}::${escapeGithubAnnotation(message)}`);
   } else {
-    console.error(chalk.red(`[${commandLabel}] ERROR: ${message}`));
+    // Raw errors can carry terminal escapes or CR from spec/plan-controlled text.
+    console.error(chalk.red(`[${commandLabel}] ERROR: ${stripControlChars(message).replace(/\r/g, '')}`));
   }
   process.exitCode = 1;
 }
@@ -224,7 +229,7 @@ export function registerSpecCommands(program: Command): void {
           return;
         }
         for (const entry of result.files) {
-          console.log(`${entry.sha256}  ${entry.file}`);
+          console.log(`${entry.sha256}  ${safeText(entry.file)}`);
         }
       } catch (err) {
         handleSpecCommandError('spec hash', options.json ? 'json' : 'text', err);
@@ -298,14 +303,14 @@ export function registerSpecCommands(program: Command): void {
             );
           }
         } else {
-          console.log(chalk.bold(`Spec Audit (${report.specsDir})`));
-          console.log(`Overview: status=${report.overviewStatus ?? 'missing'} version=${report.overviewVersion ?? 'n/a'}`);
+          console.log(chalk.bold(`Spec Audit (${safeText(report.specsDir)})`));
+          console.log(`Overview: status=${safeText(report.overviewStatus) || 'missing'} version=${safeText(report.overviewVersion) || 'n/a'}`);
           console.log(`Contexts: ${report.contexts.length} | Findings: ${failCount} fail, ${warnCount} warn`);
           for (const f of report.findings) {
             const promoted = options.strict || failOnCodes.has(f.code.toLowerCase());
             const label = f.level === 'fail' || promoted ? chalk.red('FAIL') : chalk.yellow('WARN');
             const fileLoc = formatFileLocation(f.file, f.line);
-            const loc = [fileLoc, f.id].filter(Boolean).join(' ');
+            const loc = [fileLoc, safeText(f.id)].filter(Boolean).join(' ');
             console.log(`${label} [${f.code}] ${loc ? `${loc}: ` : ''}${stripControlChars(f.message)}`);
           }
           if (report.findings.length === 0) {
@@ -334,11 +339,11 @@ export function registerSpecCommands(program: Command): void {
           console.log(JSON.stringify(report, null, 2));
           return;
         }
-        console.log(chalk.bold(`Spec Status (${report.specsDir})`));
-        console.log(`Active: ${report.active ? 'yes' : 'no'} | Overview: ${report.overviewStatus ?? 'n/a'}${report.overviewVersion ? ` v${report.overviewVersion}` : ''}`);
+        console.log(chalk.bold(`Spec Status (${safeText(report.specsDir)})`));
+        console.log(`Active: ${report.active ? 'yes' : 'no'} | Overview: ${safeText(report.overviewStatus) || 'n/a'}${report.overviewVersion ? ` v${safeText(report.overviewVersion)}` : ''}`);
         for (const ctx of report.contexts) {
           console.log(
-            `- ${ctx.slug} (${ctx.status}): MVP=${ctx.mvpCount}, EXT=${ctx.extensionPointCount}, Backlog=${ctx.backlogCount}, OutOfScope=${ctx.outOfScopeCount}, OpenQ=${ctx.openQuestionsCount}`,
+            `- ${safeText(ctx.slug)} (${safeText(ctx.status)}): MVP=${ctx.mvpCount}, EXT=${ctx.extensionPointCount}, Backlog=${ctx.backlogCount}, OutOfScope=${ctx.outOfScopeCount}, OpenQ=${ctx.openQuestionsCount}`,
           );
         }
         if (report.plans.length > 0) {
@@ -347,7 +352,7 @@ export function registerSpecCommands(program: Command): void {
             const verNote = plan.versionStale
               ? ` (version stale: ${plan.pinnedVersion} -> ${plan.currentVersion})`
               : '';
-            console.log(`- ${plan.planFile} -> ${plan.specFile}: ${plan.state}${verNote}`);
+            console.log(`- ${safeText(plan.planFile)} -> ${safeText(plan.specFile)}: ${plan.state}${verNote}`);
           }
         }
       } catch (err) {
@@ -391,7 +396,7 @@ export function registerSpecCommands(program: Command): void {
             console.error(chalk.yellow(`WARN [${warning.code}] ${stripControlChars(warning.message)}`));
           }
         } else {
-          console.log(chalk.bold(`Spec Traceability Matrix (${report.specsDir})`));
+          console.log(chalk.bold(`Spec Traceability Matrix (${safeText(report.specsDir)})`));
           if (!report.active) {
             if (missingRequiredSpecs) {
               const label = report.status === 'fail' ? chalk.red('FAIL') : chalk.yellow('WARN');
@@ -416,7 +421,7 @@ export function registerSpecCommands(program: Command): void {
                 ? ` [${cap.implementationState}]`
                 : '';
               console.log(
-                `- ${cap.capId} [${cap.statusTag ?? 'unknown'}] (${cap.coverage}${implSuffix}): Reqs=${cap.linkedReqs.length}, ACs=${cap.linkedAcs.length}, Plans=${planInfo}${missingSuffix}`,
+                `- ${safeText(cap.capId)} [${cap.statusTag ?? 'unknown'}] (${cap.coverage}${implSuffix}): Reqs=${cap.linkedReqs.length}, ACs=${cap.linkedAcs.length}, Plans=${planInfo}${missingSuffix}`,
               );
             }
             console.log(
@@ -426,7 +431,7 @@ export function registerSpecCommands(program: Command): void {
               console.log('By milestone:');
               for (const m of report.summary.byMilestone) {
                 console.log(
-                  `- ${m.milestone}: total=${m.total}, covered=${m.covered}, partial=${m.partial}, unlinked=${m.unlinked}, reserved=${m.reserved}, deferred=${m.deferred}, excluded=${m.excluded}, leaked=${m.leaked}`,
+                  `- ${safeText(m.milestone)}: total=${m.total}, covered=${m.covered}, partial=${m.partial}, unlinked=${m.unlinked}, reserved=${m.reserved}, deferred=${m.deferred}, excluded=${m.excluded}, leaked=${m.leaked}`,
                 );
               }
             }
@@ -492,7 +497,7 @@ export function registerSpecCommands(program: Command): void {
             console.log(chalk.green(`PASS ${checkReport.checkedPlans.length} plan(s) have up-to-date ## Spec Context pins.`));
           } else {
             for (const issue of checkReport.issues) {
-              const planLoc = formatFileLocation(issue.planFile, issue.line) ?? issue.planFile;
+              const planLoc = formatFileLocation(issue.planFile, issue.line) ?? safeText(issue.planFile);
               console.log(chalk.red(`FAIL [${issue.state}] ${planLoc}${issue.specFile ? ` (${stripControlChars(issue.specFile)})` : ''}: ${stripControlChars(issue.message)}`));
             }
           }
@@ -528,10 +533,10 @@ export function registerSpecCommands(program: Command): void {
             ? 'Pinned'
             : 'Already up to date:';
         console.log(
-          chalk.green(`${actionLabel} ${report.pinned.length} spec(s) in ${report.planFile}:`),
+          chalk.green(`${actionLabel} ${report.pinned.length} spec(s) in ${safeText(report.planFile)}:`),
         );
         for (const p of report.pinned) {
-          console.log(`- ${p.file} (${p.version}, ${p.status}, ${p.sha256.slice(0, 12)}...)`);
+          console.log(`- ${safeText(p.file)} (${safeText(p.version)}, ${safeText(p.status)}, ${p.sha256.slice(0, 12)}...)`);
         }
         for (const item of report.skipped) {
           console.log(chalk.yellow(`WARN [spec-pin-skipped] Skipped "${item.file}" (${item.reason}).`));
@@ -567,20 +572,20 @@ export function registerSpecCommands(program: Command): void {
           return;
         }
         if (!report.found) {
-          console.log(chalk.yellow(`No matching specification artifact or SPEC ID found for "${report.target}".`));
+          console.log(chalk.yellow(`No matching specification artifact or SPEC ID found for "${safeText(report.target)}".`));
           return;
         }
         const formatImpactArtifact = (artifact: { file: string; status?: string }): string => {
           const file = stripControlChars(artifact.file);
           return artifact.status?.toLowerCase() === 'superseded' ? `${file} (superseded)` : file;
         };
-        console.log(chalk.bold(`Impact Analysis for ${report.target} (${report.specsDir})`));
+        console.log(chalk.bold(`Impact Analysis for ${safeText(report.target)} (${safeText(report.specsDir)})`));
         console.log(`Matched specs: ${report.matchedArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);
         console.log(`Dependent specs: ${report.dependentArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);
         console.log(`Affected CAPs: ${report.affectedCapabilities.join(', ') || '—'}`);
         console.log(`Affected Reqs: ${report.affectedRequirements.join(', ') || '—'}`);
         console.log(`Affected ACs: ${report.affectedAcs.join(', ') || '—'}`);
-        console.log(`Affected Plans: ${report.affectedPlans.join(', ') || '—'}`);
+        console.log(`Affected Plans: ${report.affectedPlans.map(safeText).join(', ') || '—'}`);
       } catch (err) {
         handleSpecCommandError('spec impact', options.json ? 'json' : 'text', err);
       }

@@ -680,7 +680,7 @@ depends_on:
     '## Журнал изменений', '## Changelog (History)', '## Bounded Contexts Map (v2)',
     '## Master Scope Register', '## Extension Points Reserved',
     '<!-- aif:section:changelog -->', '<!-- aif:section:contexts-map -->', '<!-- aif:spec-mode:modular -->',
-    '<!-- comment -->', 'text <!-- inline --> more',
+    '<!-- comment -->', 'text <!-- inline --> more', '<!-- unclosed comment',
     '```', '```js', '~~~',
     '| Cap ID | Status | Linked Reqs |', '|---|---|---|',
     '| `SPEC-A-CAP-001` | [MVP] | `SPEC-A-REQ-001` |', '| `SPEC-A-CAP-002` | draft | x |',
@@ -693,7 +693,8 @@ depends_on:
     for (let i = 0; i < partCount; i += 1) {
       parts.push(parityFuzzFragments[Math.floor(parityFuzzRand() * parityFuzzFragments.length)]);
     }
-    const fuzzed = parts.join(parityFuzzRand() < 0.2 ? '\r\n' : '\n');
+    const joinRoll = parityFuzzRand();
+    const fuzzed = parts.join(joinRoll < 0.15 ? '\r\r\n' : joinRoll < 0.35 ? '\r\n' : '\n');
     assert.equal(normalizeSpecForHash(fuzzed), normalizeRefSpecForHash(fuzzed),
       `spec-hash.mjs and src/core/spec.ts must agree on fuzz case ${caseIdx}`);
     assert.equal(computeSpecHash(fuzzed), computeRefSpecHash(fuzzed),

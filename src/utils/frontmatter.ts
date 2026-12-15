@@ -13,8 +13,14 @@ export interface FrontmatterSplit {
  * `skills/aif-roadmap/references/spec-hash.mjs` keeps a dependency-free mirror for standalone
  * use outside the CLI; normalization parity is covered by `scripts/spec-tests`.
  */
-export function splitFrontmatter(content: string): FrontmatterSplit | null {
-  const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+export function splitFrontmatter(
+  content: string,
+  options: { normalizeLineEndings?: boolean } = {},
+): FrontmatterSplit | null {
+  // Callers that already normalized line endings (spec hashing) must opt out: a second
+  // `\r\n` pass would turn `\r\r\n` into `\n` here but not in the bundled spec-hash mirror.
+  const withoutBom = content.replace(/^\uFEFF/, '');
+  const normalized = options.normalizeLineEndings === false ? withoutBom : withoutBom.replace(/\r\n/g, '\n');
   if (!normalized.startsWith('---\n')) return null;
 
   const lines = normalized.split('\n');
@@ -44,7 +50,12 @@ export function inspectFrontmatterObject(content: string): FrontmatterInspection
   try {
     const parsed: unknown = parseYaml(split.rawYaml, { schema: 'failsafe' });
     if (parsed === null || parsed === undefined) return { kind: 'none' };
-    if (typeof parsed !== 'object' || Array.isArray(parsed)) return { kind: 'invalid' };
+    if (Array.isArray(parsed)) return { kind: 'invalid' };
+    if (typeof parsed !== 'object') {
+      // A bare scalar between two `---` lines is a thematic-break pair, not frontmatter;
+      // treating it as invalid made audit-artifacts fail ordinary markdown.
+      return { kind: 'none' };
+    }
     return { kind: 'valid', fields: parsed as Record<string, unknown> };
   } catch {
     return { kind: 'invalid' };

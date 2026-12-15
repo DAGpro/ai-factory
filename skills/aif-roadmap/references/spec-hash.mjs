@@ -549,25 +549,45 @@ function stripChangelogSectionsOutsideFences(body) {
     // `## <Heading>` before any body content (or immediately before `## <Heading>` via
     // `preHeadingLines`, or inline on the `##` line). Markers after prose or inside `###`
     // subsections must never strip a normative `##` section from the hash.
+    // Both facts are precomputed per block so each marker check is O(1) instead of rescanning
+    // the whole block (adversarial marker pairs made the old backward scan quadratic).
+    const blockLines = block.lines;
+    const afterStartsSubsection = new Array(blockLines.length).fill(false);
+    {
+      let firstRelevantAfter = -1;
+      for (let idx = blockLines.length - 1; idx >= 0; idx -= 1) {
+        if (firstRelevantAfter >= 0) {
+          afterStartsSubsection[idx] =
+            !blockLines[firstRelevantAfter].inFence &&
+            /^#{3,6}\s+/.test(blockLines[firstRelevantAfter].text);
+        }
+        if (blockLines[idx].inFence || blockLines[idx].text.trim() !== '') {
+          firstRelevantAfter = idx;
+        }
+      }
+    }
+    const beforeIsCommentOnly = new Array(blockLines.length).fill(false);
+    {
+      let inComment = false;
+      let sawFence = false;
+      let sawContent = false;
+      for (let idx = 1; idx < blockLines.length; idx += 1) {
+        beforeIsCommentOnly[idx] = !sawFence && !sawContent && !inComment;
+        if (blockLines[idx].inFence) {
+          sawFence = true;
+          continue;
+        }
+        const stripped = stripHtmlCommentsFromLine(blockLines[idx].text, inComment);
+        inComment = stripped.inHtmlComment;
+        if (stripped.outside.trim() !== '') sawContent = true;
+      }
+    }
     const markerBelongsToBlock = (idx) => {
       if (!block.headingLine || !/^ {0,3}##\s+/.test(block.headingLine)) {
         return false;
       }
-      for (let j = idx + 1; j < block.lines.length; j += 1) {
-        if (block.lines[j].inFence) break;
-        const text = block.lines[j].text;
-        if (text.trim() === '') continue;
-        if (/^#{3,6}\s+/.test(text)) return false;
-        break;
-      }
-      let inComment = false;
-      for (let j = 1; j < idx; j += 1) {
-        if (block.lines[j].inFence) return false;
-        const strippedLine = stripHtmlCommentsFromLine(block.lines[j].text, inComment);
-        inComment = strippedLine.inHtmlComment;
-        if (strippedLine.outside.trim() !== '') return false;
-      }
-      return !inComment;
+      if (afterStartsSubsection[idx]) return false;
+      return beforeIsCommentOnly[idx];
     };
     const hasSectionTag = (tag) =>
       inlineHeadingTags.includes(tag) ||
@@ -643,6 +663,15 @@ function stripHtmlCommentsFromLine(line, startInComment) {
     }
 
     if (line.startsWith('<!--', i)) {
+      // `<!-->` and `<!--->` are complete empty comments by the HTML spec.
+      if (line.startsWith('<!-->', i)) {
+        i += 5;
+        continue;
+      }
+      if (line.startsWith('<!--->', i)) {
+        i += 6;
+        continue;
+      }
       inComment = true;
       i += 4;
       continue;
@@ -731,6 +760,15 @@ function stripHtmlCommentsOutsideInlineCode(text) {
       continue;
     }
     if (text.startsWith('<!--', i)) {
+      // `<!-->` and `<!--->` are complete empty comments by the HTML spec.
+      if (text.startsWith('<!-->', i)) {
+        i += 5;
+        continue;
+      }
+      if (text.startsWith('<!--->', i)) {
+        i += 6;
+        continue;
+      }
       if (nextCommentEnd === -2 || (nextCommentEnd >= 0 && nextCommentEnd < i)) {
         nextCommentEnd = text.indexOf('-->', i + 4);
       }

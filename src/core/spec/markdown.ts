@@ -62,6 +62,83 @@ export function stripBomAndNormalizeLf(text: string): string {
   return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
 }
 
+/**
+ * Find the opener of the last HTML comment that is never closed, mirroring the scanner's fence
+ * and empty-comment rules. Callers use it to treat that opener as literal text, so a malformed
+ * comment cannot hide the rest of the document from section/leak scanners.
+ */
+export function findUnclosedHtmlCommentOpener(text: string): { lineIndex: number; column: number } | null {
+  const lines = stripBomAndNormalizeLf(text).split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let inComment = false;
+  let opener: { lineIndex: number; column: number } | null = null;
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    if (!inFence) {
+      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const ch = marker[0];
+        const rest = line.slice(openMatch[0].length);
+        if (ch !== '`' || !rest.includes('`')) {
+          inFence = true;
+          fenceChar = ch;
+          fenceLen = marker.length;
+          continue;
+        }
+      }
+    } else {
+      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      if (!inComment) continue;
+    }
+
+    let i = 0;
+    while (i < line.length) {
+      if (inComment) {
+        const end = line.indexOf('-->', i);
+        if (end < 0) break;
+        i = end + 3;
+        inComment = false;
+        opener = null;
+        continue;
+      }
+      if (line.startsWith('<!-->', i)) {
+        i += 5;
+        continue;
+      }
+      if (line.startsWith('<!--->', i)) {
+        i += 6;
+        continue;
+      }
+      if (line.startsWith('<!--', i)) {
+        inComment = true;
+        opener = { lineIndex, column: i };
+        i += 4;
+        continue;
+      }
+      i += 1;
+    }
+  }
+  return inComment ? opener : null;
+}
+
+/**
+ * True when the text contains a `<!--` that is never closed (ignoring fenced code blocks and
+ * the complete empty comments `<!-->` / `<!--->`). Used by writers that must not operate on
+ * ambiguous markdown.
+ */
+export function hasUnclosedHtmlComment(text: string): boolean {
+  return findUnclosedHtmlCommentOpener(text) !== null;
+}
+
 export interface ScannedMarkdownLine {
   line: string;
   lineNo: number;
@@ -77,6 +154,7 @@ export interface ScannedMarkdownLine {
 export function scanMarkdownLines(content: string): ScannedMarkdownLine[] {
   const lines = stripBomAndNormalizeLf(content).split('\n');
   const scanned: ScannedMarkdownLine[] = [];
+  const unclosedOpener = findUnclosedHtmlCommentOpener(content);
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -98,7 +176,15 @@ export function scanMarkdownLines(content: string): ScannedMarkdownLine[] {
           continue;
         }
       }
-      const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment);
+      const literalOpenersFrom =
+        unclosedOpener === null
+          ? undefined
+          : i < unclosedOpener.lineIndex
+            ? undefined
+            : i === unclosedOpener.lineIndex
+              ? unclosedOpener.column
+              : 0;
+      const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment, literalOpenersFrom);
       inHtmlComment = commentStripped.inHtmlComment;
       scanned.push({ line, lineNo: i + 1, inFence: false, outside: commentStripped.outside });
     } else {
@@ -257,6 +343,15 @@ export function stripHtmlCommentsOutsideInlineCode(text: string): string {
       continue;
     }
     if (text.startsWith('<!--', i)) {
+      // `<!-->` and `<!--->` are complete empty comments by the HTML spec.
+      if (text.startsWith('<!-->', i)) {
+        i += 5;
+        continue;
+      }
+      if (text.startsWith('<!--->', i)) {
+        i += 6;
+        continue;
+      }
       if (nextCommentEnd === -2 || (nextCommentEnd >= 0 && nextCommentEnd < i)) {
         nextCommentEnd = text.indexOf('-->', i + 4);
       }
@@ -287,13 +382,23 @@ export function extractInlineHeadingSectionTags(headingLine: string): string[] {
 export function extractSectionsOutsideFences(content: string): MarkdownSection[] {
   const stripped = stripFencedCodeBlocks(content);
   const lines = stripped.split('\n');
+  const unclosedOpener = findUnclosedHtmlCommentOpener(stripped);
   const sections: MarkdownSection[] = [];
   let current: MarkdownSection | null = null;
   let currentHasBodyContent = false;
   let pendingTag: string | undefined;
   let inHtmlComment = false;
 
-  for (const line of lines) {
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    const literalOpenersFrom =
+      unclosedOpener === null
+        ? undefined
+        : lineIndex < unclosedOpener.lineIndex
+          ? undefined
+          : lineIndex === unclosedOpener.lineIndex
+            ? unclosedOpener.column
+            : 0;
     if (!inHtmlComment && /^ {0,3}##\s+/.test(line)) {
       if (current) {
         sections.push(current);
@@ -316,7 +421,7 @@ export function extractSectionsOutsideFences(content: string): MarkdownSection[]
       if (markerMatch) {
         pendingTag = markerMatch[1].toLowerCase();
       } else {
-        const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment);
+        const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment, literalOpenersFrom);
         inHtmlComment = commentStripped.inHtmlComment;
         if (commentStripped.outside.trim() !== '') {
           pendingTag = undefined;
@@ -335,7 +440,7 @@ export function extractSectionsOutsideFences(content: string): MarkdownSection[]
       // pre-heading tag for the next `## ` section unless followed by another non-empty line.
       pendingTag = markerMatch[1].toLowerCase();
     } else {
-      const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment);
+      const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment, literalOpenersFrom);
       inHtmlComment = commentStripped.inHtmlComment;
       if (commentStripped.outside.trim() !== '') {
         currentHasBodyContent = true;
@@ -369,6 +474,7 @@ export function findLineNumber(
   options: { startAfterHeading?: RegExp; isFilename?: boolean } = {},
 ): number | undefined {
   const lines = stripBomAndNormalizeLf(content).split('\n');
+  const unclosedOpener = findUnclosedHtmlCommentOpener(content);
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -425,7 +531,15 @@ export function findLineNumber(
 
     let searchableLine = line;
     if (!searchInsideHtmlComments) {
-      const stripped = stripHtmlCommentsFromLine(line, inHtmlComment);
+      const literalOpenersFrom =
+        unclosedOpener === null
+          ? undefined
+          : i < unclosedOpener.lineIndex
+            ? undefined
+            : i === unclosedOpener.lineIndex
+              ? unclosedOpener.column
+              : 0;
+      const stripped = stripHtmlCommentsFromLine(line, inHtmlComment, literalOpenersFrom);
       inHtmlComment = stripped.inHtmlComment;
       searchableLine = stripped.outside;
     }
@@ -536,6 +650,7 @@ export function parseMarkdownTables(lines: string[]): MarkdownTable[] {
 export function stripHtmlCommentsFromLine(
   line: string,
   startInComment: boolean,
+  literalOpenersFrom?: number,
 ): { outside: string; inHtmlComment: boolean } {
   let outside = '';
   let inComment = startInComment;
@@ -570,6 +685,22 @@ export function stripHtmlCommentsFromLine(
     }
 
     if (line.startsWith('<!--', i)) {
+      // `<!-->` and `<!--->` are complete empty comments by the HTML spec; treating them as
+      // an opener left every scanner blind for the rest of the file.
+      if (line.startsWith('<!-->', i)) {
+        i += 5;
+        continue;
+      }
+      if (line.startsWith('<!--->', i)) {
+        i += 6;
+        continue;
+      }
+      if (literalOpenersFrom !== undefined && i >= literalOpenersFrom) {
+        // Unclosed comment: keep the opener as literal text so the tail stays visible.
+        outside += '<!--';
+        i += 4;
+        continue;
+      }
       inComment = true;
       i += 4;
       continue;
