@@ -1015,6 +1015,8 @@ AI Factory can configure these MCP servers:
 
 Configuration saved to agent's settings file (e.g. `.mcp.json` for Claude Code and Universal / Other, `.cursor/mcp.json` for Cursor, `.vscode/mcp.json` for GitHub Copilot, `.roo/mcp.json` for Roo Code, `.kilocode/mcp.json` for Kilo Code, `opencode.json` for OpenCode, `.zcode/config.json` for ZCode, `.codex/config.toml` for Codex app, `.agents/mcp_config.json` for Antigravity).
 
+Existing settings files are merged, not replaced: unrelated keys and servers are preserved. If an existing settings file is not valid JSON, the command stops with an explicit error instead of overwriting it - fix or remove the file first (previously a single stray comma could erase the user's MCP configuration).
+
 ### Runtime Format Contract
 
 Source of truth for runtime MCP shapes and wrapper examples:

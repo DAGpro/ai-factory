@@ -248,6 +248,8 @@ If your extension project installs `ai-factory` as a local dependency and you wa
 
 The schema validates the public manifest shape: commands, runtime definitions, runtime-aware `agentFiles`, injections, `toolPermissions`, skills, replacements, and MCP server templates. Install-time semantics still run in AI Factory itself, including runtime existence, safe relative paths, extension matching, duplicate ownership, and whether a runtime supports managed agent files.
 
+> **Path and naming constraints (enforced at install/load):** `commands[].module`, `injections[].file`, `mcpServers[].template`, and runtime `configDir` / `skillsDir` / `settingsFile` must be safe relative paths inside the extension or project directory - absolute paths and `..` segments are rejected (`homeSkillsDir` is the documented exception and may stay absolute). Command names are lowercase dash-separated and unique; injection targets are skill names, not paths. Manifests that relied on absolute runtime paths or non-canonical module paths must be migrated before updating.
+
 ### Manifest Fields
 
 | Field | Type | Description |
