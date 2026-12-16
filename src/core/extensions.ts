@@ -470,6 +470,20 @@ function validateRuntimeAwareAgentDefinition(agent: ExtensionAgentDef, extension
     );
   }
 
+  // These resolve against the project directory (homeSkillsDir is excluded: absolute paths are
+  // documented and preserved). A runtime that points outside the project could write anywhere.
+  for (const [field, value] of [
+    ['configDir', agent.configDir],
+    ['skillsDir', agent.skillsDir],
+    ['settingsFile', agent.settingsFile ?? undefined],
+  ] as const) {
+    if (value !== undefined && !isSafeRelativeAssetPath(value)) {
+      throw new Error(
+        `Extension "${extensionName}" runtime "${agent.id}" has an invalid "${field}". It must be a safe relative path without "..".`,
+      );
+    }
+  }
+
   if (agent.agentFileExtension && agent.agentFileExtension !== '.md' && agent.agentFileExtension !== '.toml') {
     throw new Error(
       `Extension "${extensionName}" runtime "${agent.id}" has unsupported "agentFileExtension": ${agent.agentFileExtension}.`,
@@ -533,6 +547,48 @@ function validateExtensionManifest(manifest: ExtensionManifest): void {
   if (manifest.replaces) {
     for (const baseSkillName of Object.values(manifest.replaces)) {
       validateSkillName(baseSkillName);
+    }
+  }
+
+  // A manifest is attacker-controlled repository content: every path it names is confined to
+  // the extension directory, and injection targets are skill names, not arbitrary paths.
+  const commandNames = new Set<string>();
+  for (const command of manifest.commands ?? []) {
+    if (!command || typeof command !== 'object') {
+      throw new Error('Each extension command must be an object.');
+    }
+    if (typeof command.name !== 'string' || !/^[a-z][a-z0-9-]*$/.test(command.name)) {
+      throw new Error(`Invalid extension command name: ${JSON.stringify(command.name)}. Use lowercase letters, digits, and dashes.`);
+    }
+    if (commandNames.has(command.name)) throw new Error(`Duplicate extension command name: ${command.name}`);
+    commandNames.add(command.name);
+    if (typeof command.module !== 'string' || !isSafeRelativeAssetPath(command.module)) {
+      throw new Error(`Extension command "${command.name}" has an unsafe module path ${JSON.stringify(command.module)}: modules must resolve inside the extension directory.`);
+    }
+  }
+
+  for (const injection of manifest.injections ?? []) {
+    if (!injection || typeof injection !== 'object') {
+      throw new Error('Each extension injection must be an object.');
+    }
+    validateSkillName(injection.target);
+    if (injection.position !== 'append' && injection.position !== 'prepend') {
+      throw new Error(`Invalid injection position for "${injection.target}": ${JSON.stringify(injection.position)} (expected "append" or "prepend").`);
+    }
+    if (typeof injection.file !== 'string' || !isSafeRelativeAssetPath(injection.file)) {
+      throw new Error(`Injection for "${injection.target}" has an unsafe file path ${JSON.stringify(injection.file)}: files must resolve inside the extension directory.`);
+    }
+  }
+
+  for (const server of manifest.mcpServers ?? []) {
+    if (!server || typeof server !== 'object') {
+      throw new Error('Each mcpServers entry must be an object.');
+    }
+    if (typeof server.key !== 'string' || server.key.length > 128 || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(server.key)) {
+      throw new Error(`Invalid MCP server key: ${JSON.stringify(server.key)}.`);
+    }
+    if (typeof server.template === 'string' && !isSafeRelativeAssetPath(server.template)) {
+      throw new Error(`MCP server "${server.key}" has an unsafe template path ${JSON.stringify(server.template)}: templates must resolve inside the extension directory.`);
     }
   }
 

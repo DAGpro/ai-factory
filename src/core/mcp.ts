@@ -177,7 +177,19 @@ async function loadSettings(settingsPath: string): Promise<Record<string, unknow
     return {};
   }
 
-  const parsed = await readJsonFile<unknown>(settingsPath);
+  const content = await readTextFile(settingsPath);
+  if (content === null) {
+    return {};
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    // Returning {} here made configureMcp overwrite a user file with one stray comma.
+    throw new Error(
+      `Cannot update MCP settings: "${settingsPath}" contains invalid JSON. Fix or remove the file, then retry.`,
+    );
+  }
   return isRecord(parsed) ? parsed : {};
 }
 

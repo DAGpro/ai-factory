@@ -1,4 +1,6 @@
 import { Command } from 'commander';
+import path from 'path';
+import { pathToFileURL } from 'url';
 import { initCommand } from './commands/init.js';
 import { updateCommand } from './commands/update.js';
 import { upgradeCommand } from './commands/upgrade.js';
@@ -117,7 +119,7 @@ async function loadExtensionCommands(): Promise<void> {
       if (!manifest.commands?.length) continue;
       for (const cmd of manifest.commands) {
         try {
-          const modulePath = new URL(`file://${dir}/${cmd.module}`).href;
+          const modulePath = pathToFileURL(path.resolve(dir, cmd.module)).href;
           const mod = await import(modulePath);
           if (typeof mod.register === 'function') {
             mod.register(program);
