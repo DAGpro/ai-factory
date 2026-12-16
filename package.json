@@ -11,7 +11,7 @@
   "scripts": {
     "build": "tsc",
     "watch": "tsc -w",
-    "test": "node scripts/run-bash-test.mjs scripts/test-skills.sh",
+    "test": "npm run build && node scripts/run-bash-test.mjs scripts/test-skills.sh",
     "test:runtime-questions": "node scripts/test-runtime-questions.mjs",
     "test:distillation-source-use": "node scripts/test-distillation-source-use.mjs",
     "test:skills-audit": "node scripts/test-skills-audit.mjs",
