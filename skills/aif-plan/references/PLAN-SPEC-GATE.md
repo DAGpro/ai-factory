@@ -60,7 +60,7 @@ When `HANDOFF_MODE=1` or a delegated subagent cannot proceed without a human/spe
    - Otherwise run the bundled zero-dependency helper `node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" <file...>` (or `references/spec-hash.mjs` in flat workflow installations).
    - Never normalize spec files "in memory" or guess digests. If neither `ai-factory spec hash` nor `node` is available in the runtime, record `SHA256: unverified` and note in the plan output that deterministic spec hashing could not run (`WARN [spec-unpinned]`).
 2. Write `## Spec Context` using `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` with exact compatibility keys:
-   - `Specs:` (each file path, `Version:`, `Status:`, `SHA256:`, `Norm: v1` as emitted by `ai-factory spec pin`)
+   - `Specs:` (each file path, `Version:`, `Status:`, `SHA256:`, `Norm: v2` as emitted by `ai-factory spec pin`)
    - `In-Scope Requirements:` (explicit comma-separated `SPEC-*` IDs — never `..` ranges)
    - `Extension Points Reserved:`
    - `Deferred (Backlog):`

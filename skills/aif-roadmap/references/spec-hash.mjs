@@ -89,6 +89,59 @@ const KNOWN_NON_CHANGELOG_TAGS = new Set([
 // would be invisible to pin drift. Keep such a section in the hash (and fail it in spec check).
 // Mirrored byte-for-byte from src/core/spec/hashing.ts.
 const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b/i;
+const CHANGELOG_ENTRY_RE =
+  /^(?:\[)?v?\d+(?:\.\d+){0,3}(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}/i;
+const CHANGELOG_TABLE_HEADER_RE = /(?:version|date|дата|версия|change|изменен|summary|author|автор)/i;
+
+function isStructuredChangelogLines(lines) {
+  let previousWasEntry = false;
+  let previousTableLine = '';
+  let tableHeaderSeen = false;
+  let tableHeaderValid = false;
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      previousWasEntry = false;
+      continue;
+    }
+    if (/^ {0,3}#{1,2}\s+/.test(raw)) {
+      previousWasEntry = false;
+      continue;
+    }
+    if (/^<!--/.test(trimmed) || /-->\s*$/.test(trimmed) || /^<!--[\s\S]*-->$/.test(trimmed)) {
+      previousWasEntry = false;
+      continue;
+    }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      previousWasEntry = false;
+      continue;
+    }
+    if (trimmed.startsWith('|')) {
+      if (isMarkdownSeparatorRow(trimmed)) {
+        if (!tableHeaderSeen) {
+          tableHeaderSeen = true;
+          tableHeaderValid = CHANGELOG_TABLE_HEADER_RE.test(previousTableLine);
+        }
+      } else {
+        previousTableLine = trimmed;
+      }
+      previousWasEntry = false;
+      continue;
+    }
+    const bullet = trimmed.match(/^(?:[-*+]|\d+[.)])\s+(.*)$/);
+    if (bullet) {
+      if (!CHANGELOG_ENTRY_RE.test(bullet[1].trim())) return false;
+      previousWasEntry = true;
+      continue;
+    }
+    if (previousWasEntry && /^\s+\S/.test(raw)) continue;
+    return false;
+  }
+
+  if (tableHeaderSeen && !tableHeaderValid) return false;
+  return true;
+}
 
 function isKnownNonChangelogHeading(headingLine) {
   if (isContextsMapHeading(headingLine)) return true;
@@ -119,6 +172,7 @@ function splitFencedSegments(text) {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let inHtmlComment = false;
 
   const flush = () => {
     if (currentLines.length > 0) {
@@ -129,20 +183,25 @@ function splitFencedSegments(text) {
 
   for (const line of lines) {
     if (!inFence) {
-      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const ch = marker[0];
-        const rest = line.slice(openMatch[0].length);
-        if (ch !== '`' || !rest.includes('`')) {
-          flush();
-          inFence = true;
-          fenceChar = ch;
-          fenceLen = marker.length;
-          currentLines.push(line);
-          continue;
+      // CommonMark: an HTML comment block ends at `-->`; a fence-looking line inside it is
+      // literal text, not a fence opener.
+      if (!inHtmlComment) {
+        const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+        if (openMatch) {
+          const marker = openMatch[1];
+          const ch = marker[0];
+          const rest = line.slice(openMatch[0].length);
+          if (ch !== '`' || !rest.includes('`')) {
+            flush();
+            inFence = true;
+            fenceChar = ch;
+            fenceLen = marker.length;
+            currentLines.push(line);
+            continue;
+          }
         }
       }
+      inHtmlComment = stripHtmlCommentsFromLine(line, inHtmlComment).inHtmlComment;
       currentLines.push(line);
     } else {
       currentLines.push(line);
@@ -470,15 +529,103 @@ function normalizeContextsMapSectionLines(lines) {
   return out;
 }
 
+function findSetextHeadingLines(lines) {
+  const indexes = new Set();
+  for (let i = 1; i < lines.length; i += 1) {
+    if (!/^ {0,3}(?:=+|-+)\s*$/.test(lines[i])) continue;
+    const text = lines[i - 1];
+    const trimmed = text.trim();
+    if (!trimmed) continue;
+    if (/^ {0,3}(?:#{1,6}\s|`{3,}|~{3,}|\||>)/.test(text)) continue;
+    if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(text)) continue;
+    if (/^ {0,3}(?:=+|-+)\s*$/.test(text)) continue;
+    if (trimmed.startsWith('<!--') || trimmed.endsWith('-->')) continue;
+    indexes.add(i - 1);
+  }
+  return indexes;
+}
+
+/**
+ * Opener of the last never-closed HTML comment, ignoring fenced code and the empty comment
+ * forms `<!-->` / `<!--->`. Mirrored from src/core/spec/markdown.ts.
+ */
+function findUnclosedHtmlCommentOpener(text) {
+  const lines = text.split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let inComment = false;
+  let opener = null;
+
+  for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
+    const line = lines[lineIndex];
+    if (!inFence) {
+      const openMatch = !inComment && line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const ch = marker[0];
+        const rest = line.slice(openMatch[0].length);
+        if (ch !== '`' || !rest.includes('`')) {
+          inFence = true;
+          fenceChar = ch;
+          fenceLen = marker.length;
+          continue;
+        }
+      }
+    } else {
+      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      if (!inComment) continue;
+    }
+
+    let i = 0;
+    while (i < line.length) {
+      if (inComment) {
+        const end = line.indexOf('-->', i);
+        if (end < 0) break;
+        i = end + 3;
+        inComment = false;
+        opener = null;
+        continue;
+      }
+      if (line.startsWith('<!-->', i)) {
+        i += 5;
+        continue;
+      }
+      if (line.startsWith('<!--->', i)) {
+        i += 6;
+        continue;
+      }
+      if (line.startsWith('<!--', i)) {
+        inComment = true;
+        opener = { lineIndex, column: i };
+        i += 4;
+        continue;
+      }
+      i += 1;
+    }
+  }
+  return inComment ? opener : null;
+}
+
 function stripChangelogSectionsOutsideFences(body) {
   const segments = splitFencedSegments(body);
+  const unclosedOpener = findUnclosedHtmlCommentOpener(body);
   const blocks = [];
-  let currentBlock = { headingLine: undefined, lines: [], preHeadingLines: [] };
+  let currentBlock = { headingLine: undefined, lines: [], preHeadingLines: [], hasUnclosedTail: false };
 
   let inHtmlComment = false;
+  const setextHeadingIndexes = findSetextHeadingLines(body.split('\n'));
+  let lineCursor = -1;
   for (const seg of segments) {
     if (seg.inFence) {
       for (const text of seg.lines) {
+        lineCursor += 1;
+        if (unclosedOpener && lineCursor >= unclosedOpener.lineIndex) currentBlock.hasUnclosedTail = true;
         currentBlock.lines.push({ text, inFence: true });
         if (inHtmlComment) {
           inHtmlComment = stripHtmlCommentsFromLine(text, true).inHtmlComment;
@@ -487,11 +634,14 @@ function stripChangelogSectionsOutsideFences(body) {
       continue;
     }
     for (const line of seg.lines) {
+      lineCursor += 1;
+      if (unclosedOpener && lineCursor >= unclosedOpener.lineIndex) currentBlock.hasUnclosedTail = true;
       // H1 is a section boundary too: text after a changelog `##` block under `# Appendix`
       // is not changelog and must stay in the hash. Ignore headings inside HTML comments.
-      if (!inHtmlComment && /^ {0,3}#{1,2}\s+/.test(line)) {
+      if (!inHtmlComment && (/^ {0,3}#{1,2}\s+/.test(line) || setextHeadingIndexes.has(lineCursor))) {
         blocks.push(currentBlock);
-        currentBlock = { headingLine: line, lines: [{ text: line, inFence: false }], preHeadingLines: [] };
+        currentBlock = { headingLine: line, lines: [{ text: line, inFence: false }], preHeadingLines: [], hasUnclosedTail: false };
+        if (unclosedOpener && lineCursor >= unclosedOpener.lineIndex) currentBlock.hasUnclosedTail = true;
       } else {
         currentBlock.lines.push({ text: line, inFence: false });
       }
@@ -508,7 +658,7 @@ function stripChangelogSectionsOutsideFences(body) {
     }
     if (idx < 0 || block.lines[idx].inFence) continue;
     const tail = block.lines[idx].text;
-    const match = tail.match(SECTION_MARKER_RE);
+    const match = stripInlineCodeSpans(tail).match(SECTION_MARKER_RE);
     // Only a `##` section adopts a trailing marker: carrying it onto an H1 would drop
     // unrelated top-level content from the hash.
     const nextHeading = blocks[i + 1].headingLine ?? '';
@@ -592,12 +742,12 @@ function stripChangelogSectionsOutsideFences(body) {
     const hasSectionTag = (tag) =>
       inlineHeadingTags.includes(tag) ||
       block.preHeadingLines.some(line => {
-        const m = line.match(SECTION_MARKER_RE);
+        const m = stripInlineCodeSpans(line).match(SECTION_MARKER_RE);
         return Boolean(m && m[1].toLowerCase() === tag);
       }) ||
       block.lines.some((entry, idx) => {
         if (entry.inFence) return false;
-        const m = entry.text.match(SECTION_MARKER_RE);
+        const m = stripInlineCodeSpans(entry.text).match(SECTION_MARKER_RE);
         return Boolean(m && m[1].toLowerCase() === tag && markerBelongsToBlock(idx));
       });
 
@@ -609,7 +759,18 @@ function stripChangelogSectionsOutsideFences(body) {
     const hasNormativeChangelogContent =
       (isChangelogHeadingBlock || hasSectionTag('changelog')) &&
       NORMATIVE_CHANGELOG_CONTENT_RE.test(block.lines.map(entry => entry.text).join('\n'));
-    if (!hasNormativeChangelogContent && (isChangelogHeadingBlock || (hasSectionTag('changelog') && !isKnownNormativeBlock))) {
+    // Only a structured changelog is excluded: free-form prose (which could hide a normative
+    // rule) stays in the hash. An unclosed comment keeps its tail in the hash so the hash never
+    // hides text that the ID scanners can see.
+    const isStructuredChangelog =
+      (isChangelogHeadingBlock || hasSectionTag('changelog')) &&
+      isStructuredChangelogLines(block.lines.map(entry => entry.text));
+    if (
+      !hasNormativeChangelogContent &&
+      !block.hasUnclosedTail &&
+      isStructuredChangelog &&
+      (isChangelogHeadingBlock || !isKnownNormativeBlock)
+    ) {
       continue;
     }
 
@@ -786,7 +947,7 @@ function stripHtmlCommentsOutsideInlineCode(text) {
   return out;
 }
 
-export const NORMALIZATION_VERSION = 'v1';
+export const NORMALIZATION_VERSION = 'v2';
 
 export function normalizeSpecForHash(content) {
   const normalizedLf = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');

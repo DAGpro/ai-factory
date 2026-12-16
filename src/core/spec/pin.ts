@@ -799,7 +799,7 @@ export async function pinPlanSpecContext(
       // A note bullet that merely mentions a `.md` path outside the `Specs:` region (or below a
       // `###` subsection) is user content: dropping it (or counting it as a pin) made re-pin
       // refuse and --prune delete it.
-      if (!inSubsection && isPinLikeSpecContextLine(line) && (refRegion === null || inRefRegion || hasPinMetadata)) {
+      if (!inSubsection && isPinLikeSpecContextLine(line) && (inRefRegion || hasPinMetadata)) {
         normalizedPinLines += 1;
         continue;
       }

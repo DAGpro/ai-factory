@@ -1,5 +1,6 @@
 import path from 'path';
 import fs from 'fs-extra';
+import * as semver from 'semver';
 import type { ParsedPlanSpecRef, SpecPaths } from './types.js';
 import { readTextFile } from '../../utils/fs.js';
 import { logDebug } from './log.js';
@@ -13,6 +14,7 @@ import {
   splitFencedSegments,
   stripBomAndNormalizeLf,
   stripHtmlCommentsFromLine,
+  stripInlineCodeSpans,
 } from './markdown.js';
 import { SHA256_HEX_RE, extractSpecTokens } from './ids.js';
 import { isInsideProject, normalizeRelPath } from './paths.js';
@@ -98,27 +100,51 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
     if (!entry.inFence && /^ {0,3}#{1,2}\s+/.test(entry.outside)) break;
     if (entry.inFence) continue;
     const line = entry.outside;
-    const bullet =
-      line.match(/^\s*[-*+]\s+`([^`]+\.md)`(?:\s*\(([^)]*)\))?/) ??
-      // Lenient fallback for hand-written entries without backticks (`- path/to/spec.md (Version: …)`).
-      line.match(/^\s*[-*+]\s+([^\s`]+\.md)\s*(?:\(([^)]*)\))?\s*$/);
-    if (!bullet) continue;
-    const specFile = bullet[1].replaceAll('\\', '/');
-    const meta = bullet[2] ?? '';
-    const versionMatch = meta.match(/Version:\s*([^,\s)]+)/i);
-    const statusMatch = meta.match(/Status:\s*([A-Za-z0-9_-]+)/i);
-    const shaTokenMatch = meta.match(/SHA256:\s*([^,\s)]+)/i);
-    const rawSha256 = shaTokenMatch?.[1]?.trim();
-    const pinnedSha256 = rawSha256 && SHA256_HEX_RE.test(rawSha256) ? rawSha256.toLowerCase() : undefined;
+    const bulletPrefix = line.match(/^\s*[-*+]\s+/);
+    if (!bulletPrefix) continue;
+    const rest = line.slice(bulletPrefix[0].length);
 
-    refs.push({
-      specFile,
-      pinnedVersion: versionMatch?.[1]?.trim(),
-      pinnedStatus: statusMatch?.[1]?.toLowerCase(),
-      pinnedSha256,
-      rawSha256,
-      hasMetadataBlock: Boolean(bullet[2]),
-    });
+    const pushRef = (rawFile: string, meta: string): void => {
+      const specFile = rawFile.replaceAll('\\', '/');
+      // Without a `Specs:` region, only entries carrying pin metadata are references;
+      // a bare `- \`docs/note.md\`` bullet is a note, not a pin.
+      if (refRegion === null && !/(?:Version|Status|SHA256|Norm):/i.test(meta)) return;
+      const versionMatch = meta.match(/Version:\s*([^,\s)]+)/i);
+      const statusMatch = meta.match(/Status:\s*([A-Za-z0-9_-]+)/i);
+      const shaTokenMatch = meta.match(/SHA256:\s*([^,\s)]+)/i);
+      const rawSha256 = shaTokenMatch?.[1]?.trim();
+      const pinnedSha256 = rawSha256 && SHA256_HEX_RE.test(rawSha256) ? rawSha256.toLowerCase() : undefined;
+      refs.push({
+        specFile,
+        pinnedVersion: versionMatch?.[1]?.trim(),
+        pinnedStatus: statusMatch?.[1]?.toLowerCase(),
+        pinnedSha256,
+        rawSha256,
+        hasMetadataBlock: Boolean(meta),
+      });
+    };
+
+    // One bullet may pin several specs: `- \`a.md\` (...) and \`b.md\` (...)`.
+    // Only connector-joined refs continue the list, so a note mentioning a second `.md` file
+    // is not silently promoted to a pin.
+    let cursor = 0;
+    let parsedOnLine = false;
+    while (cursor <= rest.length) {
+      const slice = rest.slice(cursor);
+      const connector = parsedOnLine ? slice.match(/^\s*(?:,|;|and|и)\s+/i) : null;
+      if (parsedOnLine && !connector) break;
+      const offset = connector ? connector[0].length : 0;
+      const match = slice.slice(offset).match(/^`([^`]+\.md)`(?:\s*\(([^)]*)\))?/);
+      if (!match) break;
+      cursor += offset + match[0].length;
+      parsedOnLine = true;
+      pushRef(match[1], match[2] ?? '');
+    }
+    if (parsedOnLine) continue;
+
+    // Lenient fallback for hand-written entries without backticks (`- path/to/spec.md (Version: …)`).
+    const lenient = rest.match(/^([^\s`]+\.md)\s*(?:\(([^)]*)\))?\s*$/);
+    if (lenient) pushRef(lenient[1], lenient[2] ?? '');
   }
   return refs;
 }
@@ -412,8 +438,13 @@ function scanPositivePlanBodyLine(
   }
 
   if (checkboxMatch) {
-    state.currentTaskState = checkboxMatch[1].toLowerCase() === 'x' ? 'done' : 'pending';
-    state.outOfSectionCheckboxIndent = state.inTaskSection ? null : indent;
+    if (state.inTaskSection) {
+      state.currentTaskState = checkboxMatch[1].toLowerCase() === 'x' ? 'done' : 'pending';
+      state.outOfSectionCheckboxIndent = null;
+    } else {
+      // A checkbox outside Tasks is an ordinary mention; it must not flip task done/pending state.
+      state.outOfSectionCheckboxIndent = indent;
+    }
   } else if (state.outOfSectionCheckboxIndent !== null && indent > state.outOfSectionCheckboxIndent) {
     // Indented sub-bullet/continuation under an out-of-section checklist item inherits its state.
   } else {
@@ -496,7 +527,7 @@ function scanPositivePlanContent(
         listContentIndent = 0;
       }
 
-      const markerMatch = !state.inHtmlComment ? line.match(SECTION_MARKER_RE) : null;
+      const markerMatch = !state.inHtmlComment ? stripInlineCodeSpans(line).match(SECTION_MARKER_RE) : null;
 
       if (!state.inHtmlComment && /^ {0,3}#\s+/.test(trimmed)) {
         // An H1 (e.g. `# Appendix`) closes any preceding `##` section such as `## Spec Context`.
@@ -681,7 +712,7 @@ export async function readPlanAndPhaseTokens(
       if (entry.inFence) continue;
       const trimmed = entry.line.trim();
       const outsideTrimmed = entry.outside.trim();
-      const markerMatch = !inPhaseIndexHtmlComment ? entry.line.match(SECTION_MARKER_RE) : null;
+      const markerMatch = !inPhaseIndexHtmlComment ? stripInlineCodeSpans(entry.line).match(SECTION_MARKER_RE) : null;
       if (/^ {0,3}##\s+/.test(outsideTrimmed)) {
         const inlineTags = extractInlineHeadingSectionTags(outsideTrimmed);
         inPhaseIndex =
@@ -974,6 +1005,15 @@ export interface EvaluatedPlanSpecPin {
 /**
  * Shared pin-metadata and drift state machine used by both `checkSpecs` and `checkPlanSpecPins`.
  */
+function versionsEqual(pinned: string, current: string): boolean {
+  const cleanPinned = pinned.trim().replace(/^v/i, '');
+  const cleanCurrent = current.trim().replace(/^v/i, '');
+  if (semver.valid(cleanPinned) && semver.valid(cleanCurrent)) {
+    return semver.eq(cleanPinned, cleanCurrent);
+  }
+  return cleanPinned === cleanCurrent;
+}
+
 export function evaluatePlanSpecPinRef(
   ref: ParsedPlanSpecRef,
   current: { sha256: string; status?: string; version?: string },
@@ -999,7 +1039,7 @@ export function evaluatePlanSpecPinRef(
       !isDrifted &&
       ref.pinnedVersion &&
       current.version &&
-      ref.pinnedVersion !== current.version,
+      !versionsEqual(ref.pinnedVersion, current.version),
   );
 
   const state: EvaluatedPlanSpecPin['state'] = isSuperseded

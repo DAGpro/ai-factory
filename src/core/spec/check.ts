@@ -61,8 +61,8 @@ import {
   tryResolveExternalSpec,
   VALID_SPEC_STATUSES,
 } from './shared.js';
-import { isKnownNonChangelogHeading, KNOWN_NON_CHANGELOG_TAGS, NORMATIVE_CHANGELOG_CONTENT_RE } from './hashing.js';
-import { visibleSectionLines } from './markdown.js';
+import { isKnownNonChangelogHeading, isStructuredChangelogLines, KNOWN_NON_CHANGELOG_TAGS, NORMATIVE_CHANGELOG_CONTENT_RE } from './hashing.js';
+import { visibleSectionLines, stripInlineCodeSpans } from './markdown.js';
 import {
   extractRoadmapMilestoneDependencies,
   parseRoadmapMilestones,
@@ -184,7 +184,7 @@ function findMisplacedChangelogMarkerLines(content: string): number[] {
 
   for (let i = 0; i < scanned.length; i += 1) {
     const entry = scanned[i];
-    if (entry.inFence || !markerRe.test(entry.line)) continue;
+    if (entry.inFence || !markerRe.test(stripInlineCodeSpans(entry.line))) continue;
 
     let prevLine = '';
     for (let j = i - 1; j >= 0; j -= 1) {
@@ -587,7 +587,10 @@ async function checkSpecsWithContext(
         });
       }
       let inChangelogListItem = false;
-      let hasUnexpectedChangelogContent = declaredInChangelog.length > 0 || hasNormativeChangelogContent;
+      let hasUnexpectedChangelogContent =
+        declaredInChangelog.length > 0 ||
+        hasNormativeChangelogContent ||
+        !isStructuredChangelogLines(changelogSection.bodyLines);
       for (const rawLine of changelogSection.bodyLines) {
         const trimmed = rawLine.trim();
         if (!trimmed || /^<!--[\s\S]*-->$/.test(trimmed) || /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
@@ -1386,6 +1389,16 @@ function checkRoadmapAlignment(
 
   if (milestoneEntries.length === 0) {
     logDebug('No milestone entries found for dependency-order check', { roadmap: roadmapPath });
+    // A roadmap with checkboxes but no parsable milestone silently disables every
+    // order/placement check; surface the format mismatch instead.
+    if (/^\s*[-*+]\s*\[[ xX]\]\s+\S/m.test(roadmapText)) {
+      findings.push({
+        level: 'warn',
+        file: normalizeRelPath(canonicalRoot, roadmapPath),
+        code: 'spec-roadmap-mismatch',
+        message: 'ROADMAP.md has checkbox entries but none match the milestone format (`- [ ] **Milestone Name** ...`); milestone order and scope checks were skipped.',
+      });
+    }
     return;
   }
 

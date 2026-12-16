@@ -285,7 +285,7 @@ ai-factory audit-artifacts --json
 
 Default discovery scans `.ai-factory`, `docs`, `README.md`, and `AGENTS.md` when those paths exist. Recursive default discovery skips noisy or generated subdirectories such as `qa`, `evolution`, and `evolutions`; pass those paths explicitly when you want to audit them.
 
-This default is intentionally default-layout first; projects that relocate artifact directories through `config.yaml` should pass those paths explicitly until the command becomes config-aware.
+This default is config-aware: default discovery also scans directories relocated through `config.yaml` (`paths.specs`, `paths.plans`, `paths.plan`, `paths.fix_plan`, and `paths.roadmap`) when they sit outside the default targets; pass explicit paths to override discovery.
 
 Positional paths are explicit audit targets. Missing or outside-project explicit targets are failures so CI cannot pass after a typo or file rename. Missing default targets are skipped because many projects do not have every default file. Symlinked targets are canonicalized with `realpath`; a symlink that resolves outside the project is not scanned. For default targets this is a warning, and for explicit targets it is a failure.
 
@@ -465,8 +465,8 @@ Open questions: Do we need refresh tokens?
 
 ## Spec Context
 Specs:
-- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v1)
-- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v1)
+- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v2)
+- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v2)
 In-Scope Requirements: SPEC-AUTH-CAP-001, SPEC-AUTH-REQ-001, SPEC-AUTH-REQ-002, SPEC-AUTH-INV-001, SPEC-NFR-PAGE-001
 Extension Points Reserved: SPEC-AUTH-EXT-001 (OAuth provider interface)
 Deferred (Backlog): SPEC-AUTH-CAP-003

@@ -4,6 +4,8 @@ import { logDebug } from './log.js';
 import {
   compareCodePoints,
   extractInlineHeadingSectionTags,
+  findSetextHeadingLines,
+  findUnclosedHtmlCommentOpener,
   isMarkdownSeparatorRow,
   SECTION_MARKER_RE,
   splitFencedSegments,
@@ -12,17 +14,79 @@ import {
   stripFencedCodeBlocks,
   stripHtmlCommentsFromLine,
   stripHtmlCommentsOutsideInlineCode,
+  stripInlineCodeSpans,
 } from './markdown.js';
 
 // Keep these alias lists identical to skills/aif-roadmap/references/spec-hash.mjs (asserted by scripts/spec-tests).
-// Version of the normalized-hash contract. `v1` is the initial release baseline of modular specs;
-// bump to `v2` only when normalization rules change post-release so existing pins explain `spec-drift`.
+// Version of the normalized-hash contract. `v2` adds comment-aware fence scanning, Setext
+// section boundaries, structured-changelog-only exclusion, and unclosed-comment tail parity.
 // Mirrored as NORMALIZATION_VERSION in spec-hash.mjs.
-export const SPEC_HASH_NORMALIZATION_VERSION = 'v1';
+export const SPEC_HASH_NORMALIZATION_VERSION = 'v2';
 // A changelog section is excluded from the hash, so requirement-shaped text hidden inside one
 // would be invisible to pin drift. Keep such a section in the hash (and fail it in spec check).
 // Mirrored byte-for-byte in spec-hash.mjs.
 export const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b/i;
+
+// A changelog entry starts with a version or a date (`1.2.3`, `v1.2.3`, `[1.2.3]`,
+// `2026-12-15`, `15.12.2026`). Free-form prose is not a changelog entry and stays in the hash.
+const CHANGELOG_ENTRY_RE =
+  /^(?:\[)?v?\d+(?:\.\d+){0,3}(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}/i;
+const CHANGELOG_TABLE_HEADER_RE = /(?:version|date|дата|версия|change|изменен|summary|author|автор)/i;
+
+/**
+ * True when every line of a changelog block is a recognized entry: version/date bullets with
+ * continuations, a versioned table, comments/markers, blank lines, or horizontal rules.
+ * Used by both hashing (exclude only structured changelogs) and check (reject free-form prose).
+ */
+export function isStructuredChangelogLines(lines: string[]): boolean {
+  let previousWasEntry = false;
+  let previousTableLine = '';
+  let tableHeaderSeen = false;
+  let tableHeaderValid = false;
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      previousWasEntry = false;
+      continue;
+    }
+    if (/^ {0,3}#{1,2}\s+/.test(raw)) {
+      previousWasEntry = false;
+      continue;
+    }
+    if (/^<!--/.test(trimmed) || /-->\s*$/.test(trimmed) || /^<!--[\s\S]*-->$/.test(trimmed)) {
+      previousWasEntry = false;
+      continue;
+    }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      previousWasEntry = false;
+      continue;
+    }
+    if (trimmed.startsWith('|')) {
+      if (isMarkdownSeparatorRow(trimmed)) {
+        if (!tableHeaderSeen) {
+          tableHeaderSeen = true;
+          tableHeaderValid = CHANGELOG_TABLE_HEADER_RE.test(previousTableLine);
+        }
+      } else {
+        previousTableLine = trimmed;
+      }
+      previousWasEntry = false;
+      continue;
+    }
+    const bullet = trimmed.match(/^(?:[-*+]|\d+[.)])\s+(.*)$/);
+    if (bullet) {
+      if (!CHANGELOG_ENTRY_RE.test(bullet[1].trim())) return false;
+      previousWasEntry = true;
+      continue;
+    }
+    if (previousWasEntry && /^\s+\S/.test(raw)) continue;
+    return false;
+  }
+
+  if (tableHeaderSeen && !tableHeaderValid) return false;
+  return true;
+}
 const CHANGELOG_HEADING_ALIASES = [
   'spec changelog',
   'changelog',
@@ -143,22 +207,31 @@ function normalizeContextsMapSectionLines(lines: string[]): string[] {
 
 function stripChangelogSectionsOutsideFences(body: string): string {
   const segments = splitFencedSegments(body);
+  const unclosedOpener = findUnclosedHtmlCommentOpener(body);
   const blocks: Array<{
     headingLine?: string;
     lines: Array<{ text: string; inFence: boolean }>;
     preHeadingLines: string[];
+    hasUnclosedTail: boolean;
   }> = [];
 
   let currentBlock: {
     headingLine?: string;
     lines: Array<{ text: string; inFence: boolean }>;
     preHeadingLines: string[];
-  } = { lines: [], preHeadingLines: [] };
+    hasUnclosedTail: boolean;
+  } = { lines: [], preHeadingLines: [], hasUnclosedTail: false };
 
   let inHtmlComment = false;
+  // Setext headings are section boundaries too: normalize once and track a line cursor across
+  // fence segments so the text line (not the underline) opens the block.
+  const setextHeadingIndexes = findSetextHeadingLines(body.split('\n'));
+  let lineCursor = -1;
   for (const seg of segments) {
     if (seg.inFence) {
       for (const text of seg.lines) {
+        lineCursor += 1;
+        if (unclosedOpener && lineCursor >= unclosedOpener.lineIndex) currentBlock.hasUnclosedTail = true;
         currentBlock.lines.push({ text, inFence: true });
         if (inHtmlComment) {
           inHtmlComment = stripHtmlCommentsFromLine(text, true).inHtmlComment;
@@ -167,15 +240,19 @@ function stripChangelogSectionsOutsideFences(body: string): string {
       continue;
     }
     for (const line of seg.lines) {
+      lineCursor += 1;
+      if (unclosedOpener && lineCursor >= unclosedOpener.lineIndex) currentBlock.hasUnclosedTail = true;
       // H1 is a section boundary too: text after a changelog `##` block under `# Appendix`
       // is not changelog and must stay in the hash. Ignore headings inside HTML comments.
-      if (!inHtmlComment && /^ {0,3}#{1,2}\s+/.test(line)) {
+      if (!inHtmlComment && (/^ {0,3}#{1,2}\s+/.test(line) || setextHeadingIndexes.has(lineCursor))) {
         blocks.push(currentBlock);
         currentBlock = {
           headingLine: line,
           lines: [{ text: line, inFence: false }],
           preHeadingLines: [],
+          hasUnclosedTail: false,
         };
+        if (unclosedOpener && lineCursor >= unclosedOpener.lineIndex) currentBlock.hasUnclosedTail = true;
       } else {
         currentBlock.lines.push({ text: line, inFence: false });
       }
@@ -195,7 +272,7 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     }
     if (idx < 0 || block.lines[idx].inFence) continue;
     const tail = block.lines[idx].text;
-    const match = tail.match(SECTION_MARKER_RE);
+    const match = stripInlineCodeSpans(tail).match(SECTION_MARKER_RE);
     // Only a `##` section adopts a trailing marker: carrying it onto an H1 would drop
     // unrelated top-level content from the hash, and a changelog marker must never hijack
     // a known normative section.
@@ -284,12 +361,12 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     const hasSectionTag = (tag: string): boolean =>
       inlineHeadingTags.includes(tag) ||
       block.preHeadingLines.some(line => {
-        const m = line.match(SECTION_MARKER_RE);
+        const m = stripInlineCodeSpans(line).match(SECTION_MARKER_RE);
         return Boolean(m && m[1].toLowerCase() === tag);
       }) ||
       block.lines.some((entry, idx) => {
         if (entry.inFence) return false;
-        const m = entry.text.match(SECTION_MARKER_RE);
+        const m = stripInlineCodeSpans(entry.text).match(SECTION_MARKER_RE);
         return Boolean(m && m[1].toLowerCase() === tag && markerBelongsToBlock(idx));
       });
 
@@ -306,7 +383,18 @@ function stripChangelogSectionsOutsideFences(body: string): string {
         heading: block.headingLine ?? '(preamble)',
       });
     }
-    if (!hasNormativeChangelogContent && (isChangelogHeadingBlock || (hasSectionTag('changelog') && !isKnownNormativeBlock))) {
+    // Only a structured changelog is excluded: free-form prose (which could hide a normative
+    // rule) stays in the hash. An unclosed comment keeps its tail in the hash so the hash never
+    // hides text that the ID scanners can see.
+    const isStructuredChangelog =
+      (isChangelogHeadingBlock || hasSectionTag('changelog')) &&
+      isStructuredChangelogLines(block.lines.map(entry => entry.text));
+    if (
+      !hasNormativeChangelogContent &&
+      !block.hasUnclosedTail &&
+      isStructuredChangelog &&
+      (isChangelogHeadingBlock || !isKnownNormativeBlock)
+    ) {
       continue;
     }
 

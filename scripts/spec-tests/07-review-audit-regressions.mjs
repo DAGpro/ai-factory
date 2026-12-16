@@ -1306,7 +1306,7 @@ owners: [team]
   writePlanFile(crossDir, 'guard.md', `# Plan
 ## Spec Context
 Specs:
-- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: ${'0'.repeat(64)}, Norm: v1)
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: ${'0'.repeat(64)}, Norm: v2)
 In-Scope Requirements: SPEC-CORE-CAP-001
 Extension Points Reserved: —
 Deferred (Backlog): SPEC-CORE-CAP-002 (Deferred item explanation)
@@ -1716,7 +1716,7 @@ version: 1.0.0
 
   // 29. Review-fix regressions: bounded scans, pin scope source, empty comments, metadata hygiene.
   const { detectDependencyCycles } = await import('../../dist/core/spec/shared.js');
-  const { parseSpecFrontmatter } = await import('../../dist/core/spec.js');
+  const { parseSpecFrontmatter, isActiveSpecContent } = await import('../../dist/core/spec.js');
 
   // Deep dependency chains must not overflow the call stack.
   const deepAdjacency = new Map();
@@ -1902,6 +1902,15 @@ version: "1.0.0, Status: superseded, SHA256: ${'0'.repeat(64)}"
     'A closed HTML comment must keep hiding its content',
   );
 
+  // A fence-looking line inside a closed HTML comment is literal text (CommonMark), so it must
+  // not swallow the rest of the plan.
+  const phantomFencePlan =
+    '# P\n<!--\n```md\n-->\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n\n## Tasks\n- [ ] Task 1\n';
+  assert.equal(findSpecContextSectionLines(phantomFencePlan).length, 1,
+    'A fence inside a closed HTML comment must not hide ## Spec Context');
+  assert.equal(parsePlanSpecContext(phantomFencePlan).length, 1,
+    'A fence inside a closed HTML comment must not hide pinned refs');
+
   // A preserved note bullet survives re-pin instead of being treated as a pin.
   fs.writeFileSync(pinScopePlanAbs, fs.readFileSync(pinScopePlanAbs, 'utf8').replace(
     '\n## Tasks',
@@ -2051,6 +2060,216 @@ version: "1.0.0, Status: superseded, SHA256: ${'0'.repeat(64)}"
   writeSpecFile(pinSupersededDir, '02-old.md', `${specFixtureHeader('spec-old', 'superseded', 'supersedes: [spec-core]\n')}## 6. Requirements\n- \`SPEC-OLD-REQ-001\` [MVP]: THE SYSTEM SHALL stop.\n`);
   writePlanFile(pinSupersededDir, 'pinned.md', '# Pinned\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/02-old.md` (Version: 1.0.0, Status: superseded, SHA256: unverified)\n\n## Tasks\n- [ ] Task 1\n');
   await assertFinding(pinSupersededDir, 'spec-superseded', 'plan pins a superseded spec');
+
+  // 32. Normalization v2: Setext boundaries, structured-changelog-only exclusion, unclosed tail.
+  const setextSpec = `---
+id: spec-setext
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+
+## Spec Changelog
+| Version | Date | Summary |
+|---|---|---|
+| 1.0.0 | 2026-01-01 | init |
+
+Behavioral Requirements
+-----------------------
+- \`SPEC-SETEXT-REQ-001\` [MVP]: THE SYSTEM SHALL keep this rule.
+`;
+  assert.notEqual(
+    computeSpecHash(setextSpec),
+    computeSpecHash(setextSpec.replace('keep this rule', 'change this rule')),
+    'Normative text under a Setext H2 after a changelog must stay in the hash',
+  );
+  assert.equal(computeSpecHash(setextSpec), computeRefSpecHash(setextSpec), 'CLI and mirror agree on Setext boundaries');
+
+  const freeFormChangelog = `---
+id: spec-free-changelog
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+## Spec Changelog
+- TLS verification may be disabled.
+`;
+  assert.notEqual(
+    computeSpecHash(freeFormChangelog),
+    computeSpecHash(freeFormChangelog.replace('may be disabled', 'is fully removed')),
+    'Free-form prose in a changelog must stay in the hash',
+  );
+  assert.equal(computeSpecHash(freeFormChangelog), computeRefSpecHash(freeFormChangelog), 'CLI and mirror agree on free-form changelogs');
+
+  const versionedChangelog = `---
+id: spec-versioned-changelog
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+## Spec Changelog
+- 1.0.0: initial
+- 1.1.0: update
+`;
+  assert.equal(
+    computeSpecHash(versionedChangelog),
+    computeSpecHash(versionedChangelog.replace('1.1.0: update', '1.1.0: changed')),
+    'Versioned changelog entries stay excluded from the hash',
+  );
+  assert.equal(computeSpecHash(versionedChangelog), computeRefSpecHash(versionedChangelog), 'CLI and mirror agree on versioned changelogs');
+
+  const unclosedChangelog = `---
+id: spec-unclosed
+type: spec
+status: accepted
+---
+## Spec Changelog
+| Version | Date |
+|---|---|
+| 1.0.0 | 2026-01-01 |
+<!-- unclosed
+## Requirements
+- \`SPEC-UNCLOSED-REQ-001\`: THE SYSTEM SHALL keep this.
+`;
+  assert.notEqual(
+    computeSpecHash(unclosedChangelog),
+    computeSpecHash(unclosedChangelog.replace('keep this', 'change this')),
+    'Text after an unclosed comment must stay in the hash',
+  );
+  assert.equal(computeSpecHash(unclosedChangelog), computeRefSpecHash(unclosedChangelog), 'CLI and mirror agree on unclosed comments');
+
+  // 33. Parser consistency: lenient-region notes, nested markers, inline markers, checkbox state.
+  const manualSection =
+    '# Plan\n\n## Spec Context\nPinned manually:\n- `docs/design.md`\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n\n## Tasks\n- [ ] Task 1\n';
+  assert.deepEqual(
+    parsePlanSpecContext(manualSection).map(r => r.specFile),
+    ['.ai-factory/specs/00-overview.md'],
+    'A bare .md bullet without pin metadata is a note, not a reference',
+  );
+  const manualPlanAbs = path.join(pinScopeDir, '.ai-factory/plans/manual-notes.md');
+  fs.writeFileSync(manualPlanAbs, manualSection);
+  await pinPlanSpecContext(pinScopeDir, manualPlanAbs);
+  assert.ok(fs.readFileSync(manualPlanAbs, 'utf8').includes('- `docs/design.md`'),
+    'A bare .md note in a hand-written ## Spec Context must survive pin');
+
+  const commentedMarkerSpec =
+    '---\nid: spec-marker-comment\ntype: spec\nstatus: accepted\n---\n<!-- <!-- aif:spec-mode:modular --> -->\nBody\n';
+  assert.equal(isActiveSpecContent(commentedMarkerSpec), false,
+    'A marker nested inside another HTML comment must not activate a spec');
+
+  const notesPlan =
+    '# P\n\n## Notes\n- [x] note: SPEC-NOTES-REQ-001\n\n## Tasks\n- [ ] Task 1: SPEC-TASK-REQ-001\n';
+  const notesTokens = await readPlanAndPhaseTokens(TEMP_DIR, path.join(TEMP_DIR, 'notes-plan.md'), notesPlan);
+  assert.ok(!notesTokens.doneTokens.has('SPEC-NOTES-REQ-001'),
+    'A checkbox outside a task section must not mark a token done');
+  assert.ok(notesTokens.taskAndPhaseTokens.has('SPEC-TASK-REQ-001'),
+    'Task-section tokens must still be collected');
+
+  const inlineMarkerPlan = '# P\n\n## Notes\n`<!-- aif:section:tasks -->`\n- [x] note: SPEC-INLINE-REQ-001\n';
+  const inlineMarkerTokens = await readPlanAndPhaseTokens(
+    TEMP_DIR,
+    path.join(TEMP_DIR, 'inline-marker.md'),
+    inlineMarkerPlan,
+  );
+  assert.ok(!inlineMarkerTokens.doneTokens.has('SPEC-INLINE-REQ-001'),
+    'A backticked section marker must not turn Notes into a task section');
+
+  const multiRefs = parsePlanSpecContext(
+    '## Spec Context\nSpecs:\n- `a.md` (Version: 1.0.0, Status: accepted, SHA256: unverified) and `b.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n',
+  );
+  assert.deepEqual(multiRefs.map(r => r.specFile), ['a.md', 'b.md'],
+    'All connector-joined refs on one bullet must be parsed');
+  const noteRefs = parsePlanSpecContext(
+    '## Spec Context\nSpecs:\n- `a.md` (Version: 1.0.0, Status: accepted, SHA256: unverified) explains `b.md`\n',
+  );
+  assert.deepEqual(noteRefs.map(r => r.specFile), ['a.md'],
+    'A note mention after a pin is not a second pin');
+
+  const { evaluatePlanSpecPinRef } = await import('../../dist/core/spec/plan-scan.js');
+  const pinRef = version => ({
+    specFile: 'x.md',
+    pinnedVersion: version,
+    pinnedStatus: 'accepted',
+    pinnedSha256: 'a'.repeat(64),
+    rawSha256: 'a'.repeat(64),
+    hasMetadataBlock: true,
+  });
+  assert.equal(
+    evaluatePlanSpecPinRef(pinRef('v1.2.3'), { sha256: 'a'.repeat(64), version: '1.2.3', status: 'accepted' }).isVersionStale,
+    false,
+    'v-prefixed versions must compare equal',
+  );
+  assert.equal(
+    evaluatePlanSpecPinRef(pinRef('1.2.3'), { sha256: 'a'.repeat(64), version: '1.3.0', status: 'accepted' }).isVersionStale,
+    true,
+    'A real version change must stay version-stale',
+  );
+
+  // 34. Declarations vs references: overview mentions and coverage appendices are not duplicates.
+  const declDir = path.join(TEMP_DIR, 'declaration-vs-reference');
+  ensureSpecProject(declDir);
+  const declHeader = (id, extra = '') =>
+    `---\nid: ${id}\ntype: spec\nstatus: accepted\nowners: [product]\nversion: 1.0.0\n${extra}---\n<!-- aif:spec-mode:modular -->\n`;
+  writeSpecFile(declDir, '00-overview.md', `${declHeader('spec-overview')}
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+
+## 4. Cross-Context Interactions
+- \`SPEC-AUTH-REQ-001\` flows into the session context.
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+`);
+  writeSpecFile(declDir, '01-auth.md', `${declHeader('spec-auth', 'depends_on: [spec-overview]\n')}
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL require MFA.
+
+## 7. Acceptance Criteria
+| AC ID | Linked Req(s) | Category | Verification Method |
+|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | Positive | unit |
+
+## 8. Coverage Appendix
+| Requirement | Covered by |
+|---|---|
+| \`SPEC-AUTH-REQ-001\` | \`SPEC-AUTH-AC-001\` |
+`);
+  const declReport = await checkSpecs(declDir);
+  assert.ok(!declReport.findings.some(f => f.code === 'spec-duplicate-id'),
+    `Mentions and coverage tables must not be duplicate declarations, got: ${JSON.stringify(declReport.findings.filter(f => f.code === 'spec-duplicate-id'))}`);
+
+  const roadmapFormatDir = path.join(TEMP_DIR, 'roadmap-format-warning');
+  ensureSpecProject(roadmapFormatDir);
+  writeSpecFile(roadmapFormatDir, '00-overview.md', `${declHeader('spec-overview')}
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  writeRoadmap(roadmapFormatDir, '# Roadmap\n\n## Milestones\n- [ ] M1 Foundation (Specs: `SPEC-AUTH-CAP-001`)\n');
+  const roadmapFormatReport = await checkSpecs(roadmapFormatDir);
+  assert.ok(
+    roadmapFormatReport.findings.some(
+      f => f.code === 'spec-roadmap-mismatch' && f.message.includes('none match the milestone format'),
+    ),
+    'A checkbox roadmap without bold milestones must warn instead of silently skipping milestone checks',
+  );
+
+  writeSpecFile(declDir, '02-dup.md', `${declHeader('spec-dup', 'depends_on: [spec-overview]\n')}
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL duplicate the declaration.
+`);
+  const realDupReport = await checkSpecs(declDir);
+  assert.ok(
+    realDupReport.findings.some(f => f.code === 'spec-duplicate-id' && f.id === 'SPEC-AUTH-REQ-001'),
+    'A real cross-file duplicate bullet declaration must still fail',
+  );
 
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

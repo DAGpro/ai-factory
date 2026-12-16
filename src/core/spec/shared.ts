@@ -18,8 +18,10 @@ import {
   countMarkerOccurrences,
   findSection,
   findUnclosedHtmlCommentOpener,
+  isMarkdownSeparatorRow,
   parseMarkdownTables,
   scanMarkdownLines,
+  splitMarkdownTableRow,
   stripHtmlCommentsFromLine,
   visibleSectionLines,
 } from './markdown.js';
@@ -89,7 +91,6 @@ export const VALID_SPEC_STATUSES = new Set(['draft', 'accepted', 'superseded']);
 // Section anchors are the language-independent contract; these heading aliases are a best-effort
 // fallback for specs whose human-readable headings were translated and whose anchor was lost.
 // Mirrored byte-for-byte in skills/aif-roadmap/references/spec-hash.mjs (see hash parity tests).
-const DECLARED_SPEC_ID_RE = /^(?:\s*(?:[-*]|\d+[.)])\s*`([A-Z0-9-]+)`|\|\s*`?(SPEC-[A-Z0-9-]+)`?\s*(?=\|))/gm;
 export function detectDependencyCycles(adjacency: Map<string, string[]>): string[][] {
   const cycles: string[][] = [];
   const visited = new Set<string>();
@@ -419,7 +420,8 @@ export async function discoverSpecFiles(
       if (linkStat?.isSymbolicLink()) {
         brokenSymlinks.push(absPath);
       } else {
-        escapedFiles.push(absPath);
+        // A permission error is not a symlink escape: report it as unreadable.
+        unreadableFiles.push(absPath);
       }
       continue;
     }
@@ -653,22 +655,57 @@ export function findUnpinnedTransitiveDependencies(
   return missing;
 }
 
+/**
+ * Extract SPEC IDs from declaration sites only: requirement bullets (contexts; NFR/CAP bullets
+ * in the overview) and the first cell of AC/Cap ID tables. References such as overview
+ * cross-context mentions or coverage appendices are not declarations and must not create
+ * duplicate-ID failures.
+ */
 export function extractDeclaredSpecIds(content: string, isOverview: boolean): string[] {
-  const visible = scanMarkdownLines(content)
-    .filter(entry => !entry.inFence)
-    .map(entry => entry.outside)
-    .join('\n');
+  const scanned = scanMarkdownLines(content);
   const ids: string[] = [];
-  DECLARED_SPEC_ID_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = DECLARED_SPEC_ID_RE.exec(visible)) !== null) {
-    const id = match[1] ?? match[2];
-    if (!id || !isValidSpecId(id)) continue;
-    const isCap = /^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id);
-    // CAPs are declared canonically in 00-overview.md Master Scope Register and referenced in context Layer 3.
-    if (!isOverview && isCap) {
+  let tableHeader: string[] | null = null;
+  let inTable = false;
+  const isCapKind = (id: string): boolean => /^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id);
+  const isDeclarationTable = (headers: string[] | null): boolean =>
+    Boolean(headers?.some(header => /^(?:AC|Cap(?:ability)?)\s*ID$/i.test(header.trim())));
+
+  for (let i = 0; i < scanned.length; i += 1) {
+    const entry = scanned[i];
+    if (entry.inFence) {
+      inTable = false;
+      tableHeader = null;
       continue;
     }
+    const line = entry.outside;
+    const trimmed = line.trim();
+
+    if (trimmed.includes('|')) {
+      const next = scanned[i + 1];
+      if (!inTable && next && !next.inFence && isMarkdownSeparatorRow(next.outside)) {
+        tableHeader = splitMarkdownTableRow(trimmed);
+        inTable = true;
+        continue;
+      }
+      if (inTable) {
+        const firstCell = (splitMarkdownTableRow(trimmed)[0] ?? '').replace(/`/g, '').trim();
+        if (isValidSpecId(firstCell) && isDeclarationTable(tableHeader)) {
+          if (isOverview || !isCapKind(firstCell)) ids.push(firstCell);
+        }
+        continue;
+      }
+    } else {
+      inTable = false;
+      tableHeader = null;
+    }
+
+    const bullet = line.match(/^\s*(?:[-*]|\d+[.)])\s+`([A-Z0-9-]+)`/);
+    if (!bullet) continue;
+    const id = bullet[1];
+    if (!isValidSpecId(id)) continue;
+    if (!isOverview && isCapKind(id)) continue;
+    // 00-overview.md declares CAPs and cross-cutting NFRs; other kinds there are references.
+    if (isOverview && !isCapKind(id) && !/^SPEC-NFR-/.test(id)) continue;
     ids.push(id);
   }
   return ids;

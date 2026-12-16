@@ -121,7 +121,11 @@ async function resolveSpecCliContext(
 }
 
 function formatTraceMarkdown(report: Awaited<ReturnType<typeof traceSpecs>>): string {
-  const escapeMdCell = (value: string): string => stripControlChars(value).replace(/\|/g, '\\|');
+  const escapeMdCell = (value: string): string =>
+    stripControlChars(value)
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\|/g, '\\|')
+      .replace(/`/g, '\\`');
   const lines: string[] = [
     `| Cap ID | Context | Status | Milestone | Coverage | Impl | Reqs | ACs | Plans | Missing |`,
     `|---|---|---|---|---|---|---|---|---|---|`,
@@ -367,7 +371,7 @@ export function registerSpecCommands(program: Command): void {
     .option('--json', 'Print machine-readable JSON')
     .option('--format <format>', 'Output format: text, json, markdown, or mermaid')
     .option('--milestone <milestones>', 'Filter traceability matrix to target milestone(s) (comma-separated or repeatable)', collectMultiOption, [])
-    .option('--planned-only', 'Ignore unplanned MVP capabilities when computing gaps/status (useful with --strict)')
+    .option('--planned-only', 'Ignore MVP capabilities not yet referenced by a plan when computing partial-coverage gaps (unlinked capabilities still count)')
     .option('--strict', 'Exit non-zero when MVP/EXT coverage is incomplete or scope leaks into plans')
     .action(async (specsDir: string | undefined, options: SpecCommandOptions) => {
       const rawFormat = options.format?.toLowerCase();

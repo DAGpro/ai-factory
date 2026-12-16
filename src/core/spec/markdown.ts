@@ -16,6 +16,7 @@ export function splitFencedSegments(text: string): FencedSegment[] {
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
+  let inHtmlComment = false;
 
   const flush = (): void => {
     if (currentLines.length > 0) {
@@ -26,21 +27,26 @@ export function splitFencedSegments(text: string): FencedSegment[] {
 
   for (const line of lines) {
     if (!inFence) {
-      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
-      if (openMatch) {
-        const marker = openMatch[1];
-        const ch = marker[0];
-        const rest = line.slice(openMatch[0].length);
-        // Backtick info strings cannot contain backticks in CommonMark.
-        if (ch !== '`' || !rest.includes('`')) {
-          flush();
-          inFence = true;
-          fenceChar = ch;
-          fenceLen = marker.length;
-          currentLines.push(line);
-          continue;
+      // CommonMark: an HTML comment block ends at `-->`; a fence-looking line inside it is
+      // literal text, not a fence opener.
+      if (!inHtmlComment) {
+        const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+        if (openMatch) {
+          const marker = openMatch[1];
+          const ch = marker[0];
+          const rest = line.slice(openMatch[0].length);
+          // Backtick info strings cannot contain backticks in CommonMark.
+          if (ch !== '`' || !rest.includes('`')) {
+            flush();
+            inFence = true;
+            fenceChar = ch;
+            fenceLen = marker.length;
+            currentLines.push(line);
+            continue;
+          }
         }
       }
+      inHtmlComment = stripHtmlCommentsFromLine(line, inHtmlComment).inHtmlComment;
       currentLines.push(line);
     } else {
       currentLines.push(line);
@@ -78,7 +84,7 @@ export function findUnclosedHtmlCommentOpener(text: string): { lineIndex: number
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     const line = lines[lineIndex];
     if (!inFence) {
-      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      const openMatch = !inComment && line.match(/^ {0,3}(`{3,}|~{3,})/);
       if (openMatch) {
         const marker = openMatch[1];
         const ch = marker[0];
@@ -163,7 +169,7 @@ export function scanMarkdownLines(content: string): ScannedMarkdownLine[] {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     if (!inFence) {
-      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      const openMatch = !inHtmlComment && line.match(/^ {0,3}(`{3,}|~{3,})/);
       if (openMatch) {
         const marker = openMatch[1];
         const ch = marker[0];
@@ -210,7 +216,7 @@ function findClosingBacktickRunOnLine(index: BacktickRunIndex, start: number, ru
   return pos !== undefined ? pos + runLen : -1;
 }
 
-function stripInlineCodeSpans(line: string): string {
+export function stripInlineCodeSpans(line: string): string {
   const backtickIndex = indexBacktickRuns(line);
   let out = '';
   let i = 0;
@@ -252,17 +258,42 @@ export function visibleSectionLines(lines: string[]): string[] {
 }
 
 export function countMarkerOccurrences(content: string, marker: string): number {
-  const outsideFencesAndInline = stripFencedCodeBlocks(content)
+  const text = stripFencedCodeBlocks(content)
     .split('\n')
     .map(stripInlineCodeSpans)
     .join('\n');
+  // The marker itself is an HTML comment, so count it atomically and track other comments:
+  // a marker nested inside `<!-- ... -->` is not an active marker.
   let count = 0;
-  let index = 0;
-  while (true) {
-    const found = outsideFencesAndInline.indexOf(marker, index);
-    if (found < 0) break;
-    count += 1;
-    index = found + marker.length;
+  let i = 0;
+  let inComment = false;
+  while (i < text.length) {
+    if (inComment) {
+      const end = text.indexOf('-->', i);
+      if (end < 0) break;
+      i = end + 3;
+      inComment = false;
+      continue;
+    }
+    if (text.startsWith(marker, i)) {
+      count += 1;
+      i += marker.length;
+      continue;
+    }
+    if (text.startsWith('<!-->', i)) {
+      i += 5;
+      continue;
+    }
+    if (text.startsWith('<!--->', i)) {
+      i += 6;
+      continue;
+    }
+    if (text.startsWith('<!--', i)) {
+      inComment = true;
+      i += 4;
+      continue;
+    }
+    i += 1;
   }
   return count;
 }
@@ -587,8 +618,27 @@ export function splitMarkdownTableRow(line: string): string[] {
   return cells;
 }
 
-export function isMarkdownSeparatorRow(line: string): boolean {
-  const trimmed = line.trim();
+/**
+ * Line indexes that start a Setext heading (the text line, not the underline).
+ * Only paragraph-like text immediately followed by `===`/`---` counts.
+ */
+export function findSetextHeadingLines(lines: string[]): Set<number> {
+  const indexes = new Set<number>();
+  for (let i = 1; i < lines.length; i += 1) {
+    if (!/^ {0,3}(?:=+|-+)\s*$/.test(lines[i])) continue;
+    const text = lines[i - 1];
+    const trimmed = text.trim();
+    if (!trimmed) continue;
+    if (/^ {0,3}(?:#{1,6}\s|`{3,}|~{3,}|\||>)/.test(text)) continue;
+    if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(text)) continue;
+    if (/^ {0,3}(?:=+|-+)\s*$/.test(text)) continue;
+    if (trimmed.startsWith('<!--') || trimmed.endsWith('-->')) continue;
+    indexes.add(i - 1);
+  }
+  return indexes;
+}
+
+export function isMarkdownSeparatorRow(line: string): boolean {  const trimmed = line.trim();
   // GFM delimiter rows may omit the leading pipe, and allow a single hyphen per cell (`|-|-|`).
   if (!trimmed.includes('|')) return false;
   const cells = splitMarkdownTableRow(trimmed);
