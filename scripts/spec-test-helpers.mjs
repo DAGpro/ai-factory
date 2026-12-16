@@ -117,12 +117,13 @@ export function writeConfig(projectDir, content) {
  * Every spec-aware skill must authorize both hashing entrypoints: the CLI and the bundled helper.
  */
 export function assertSkillAuthorizesSpecTooling(skillName, source) {
+  const specHashAllowances = [...source.matchAll(/Bash\(node ([^)\n]*spec-hash\.mjs \*)\)/g)].map(m => m[1]);
   assert.ok(
     /Bash\(ai-factory spec [^)]*\)/.test(source) &&
       !source.includes('Bash(node *spec-hash.mjs*)') &&
       (source.includes('Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *)') ||
-        source.includes('Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *)') ||
-        /Bash\(node [^*\n]*spec-hash\.mjs \*\)/.test(source)),
-    `${skillName} must authorize ai-factory spec and path-anchored spec-hash.mjs without leading wildcard`,
+        source.includes('Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *)')) &&
+      specHashAllowances.every(allowance => allowance.includes('{{skills_dir}}')),
+    `${skillName} must authorize ai-factory spec and {{skills_dir}}-anchored spec-hash.mjs only (no cwd-relative execution)`,
   );
 }

@@ -87,6 +87,15 @@ export {
 } from './hashing.js';
 
 export const SPEC_MODULAR_MARKER = '<!-- aif:spec-mode:modular -->';
+
+/**
+ * Case-insensitive on purpose: Windows and macOS filesystems are, and a file named
+ * `00-OVERVIEW.MD` is the same artifact there. On case-sensitive filesystems the
+ * lexicographically last candidate wins deterministically.
+ */
+export function isOverviewSpecFile(filePath: string): boolean {
+  return path.basename(filePath).toLowerCase() === '00-overview.md';
+}
 export const VALID_SPEC_STATUSES = new Set(['draft', 'accepted', 'superseded']);
 // Section anchors are the language-independent contract; these heading aliases are a best-effort
 // fallback for specs whose human-readable headings were translated and whose anchor was lost.
@@ -400,7 +409,12 @@ export async function discoverSpecFiles(
         if (targetStat?.isDirectory()) {
           await walkNestedDir(entryAbs);
         } else if (targetStat?.isFile() && /\.md$/i.test(dirEntry.name)) {
-          nestedMarkdownFiles.push(entryAbs);
+          // A nested markdown symlink must get the same containment verdict as a top-level one,
+          // or an escaping link silently degrades from FAIL to WARN with directory depth.
+          const canonicalTarget = await fs.realpath(entryAbs).catch(() => null);
+          if (!canonicalTarget) brokenSymlinks.push(entryAbs);
+          else if (!isInsideProject(canonicalRoot, canonicalTarget)) escapedFiles.push(entryAbs);
+          else nestedMarkdownFiles.push(entryAbs);
         }
       } else if (dirEntry.isFile() && /\.md$/i.test(dirEntry.name)) {
         nestedMarkdownFiles.push(entryAbs);
@@ -443,7 +457,7 @@ export async function discoverSpecFiles(
     }
 
     const active = isActiveSpecContent(content);
-    if (name === '00-overview.md') {
+    if (isOverviewSpecFile(name)) {
       if (active) {
         overviewPath = absPath;
         contentsByPath.set(absPath, content);
@@ -464,11 +478,12 @@ export async function discoverSpecFiles(
   return {
     overviewPath,
     contextPaths,
-    unmarkedFiles,
-    escapedFiles,
-    brokenSymlinks,
-    unreadableFiles,
-    nestedMarkdownFiles: nestedMarkdownFiles.sort(compareCodePoints),
+    // The same path can be reached through the nested-directory walk and the markdown loop.
+    unmarkedFiles: [...new Set(unmarkedFiles)],
+    escapedFiles: [...new Set(escapedFiles)],
+    brokenSymlinks: [...new Set(brokenSymlinks)],
+    unreadableFiles: [...new Set(unreadableFiles)],
+    nestedMarkdownFiles: [...new Set(nestedMarkdownFiles)].sort(compareCodePoints),
     contentsByPath,
   };
 }
@@ -479,13 +494,20 @@ export async function discoverSpecFiles(
  */
 export function assertDiscoveredSpecsReadable(
   canonicalRoot: string,
-  discovered: { escapedFiles: string[]; unreadableFiles: string[] },
+  discovered: { escapedFiles: string[]; brokenSymlinks: string[]; unreadableFiles: string[] },
   caller: string,
 ): void {
   if (discovered.escapedFiles.length > 0) {
     const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
     logDebug(`Escaping spec symlink rejected in ${caller}`, { file: escapedRel });
     throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
+  }
+  if (discovered.brokenSymlinks.length > 0) {
+    const brokenRel = normalizeRelPath(canonicalRoot, discovered.brokenSymlinks[0]);
+    logDebug(`Broken spec symlink rejected in ${caller}`, { file: brokenRel });
+    throw new Error(
+      `Spec symlink "${brokenRel}" has no target. Repair or remove it; silently omitting it would leave stale pins and digests unmarked.`,
+    );
   }
   if (discovered.unreadableFiles.length > 0) {
     const unreadableRel = normalizeRelPath(canonicalRoot, discovered.unreadableFiles[0]);
@@ -669,7 +691,9 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
   const ids: string[] = [];
   let tableHeader: string[] | null = null;
   let inTable = false;
-  let currentHeading = '';
+  // Heading stack: a reference-only ancestor (e.g. `## Coverage` -> `### Notes`) keeps its
+  // descendants reference-only instead of letting an H3 re-enable declarations.
+  const headingStack: string[] = [];
   const isCapKind = (id: string): boolean => /^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id);
   const isDeclarationTable = (headers: string[] | null): boolean =>
     Boolean(headers?.some(header => /^(?:AC|Cap(?:ability)?)\s*ID$/i.test(header.trim())));
@@ -693,11 +717,12 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
     if (headingMatch) {
       inTable = false;
       tableHeader = null;
-      if (headingMatch[1].length <= 2) {
-        currentHeading = headingMatch[2];
-      }
+      const level = headingMatch[1].length;
+      headingStack[level - 1] = headingMatch[2];
+      headingStack.length = level;
       continue;
     }
+    const inReferenceOnlySection = headingStack.some(heading => heading && isReferenceOnlySection(heading));
 
     if (trimmed.includes('|')) {
       const next = scanned[i + 1];
@@ -708,7 +733,7 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
       }
       if (inTable) {
         const firstCell = (splitMarkdownTableRow(trimmed)[0] ?? '').replace(/`/g, '').trim();
-        if (isValidSpecId(firstCell) && isDeclarationTable(tableHeader)) {
+        if (!inReferenceOnlySection && isValidSpecId(firstCell) && isDeclarationTable(tableHeader)) {
           if (isOverview || !isCapKind(firstCell)) ids.push(firstCell);
         }
         continue;
@@ -718,7 +743,7 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
       tableHeader = null;
     }
 
-    if (isReferenceOnlySection(currentHeading)) continue;
+    if (inReferenceOnlySection) continue;
 
     // Only declaration-shaped bullets declare an ID: `- \`ID\` [tag]: statement`. A pure
     // reference bullet (`- \`ID\` - verified by \`AC\``) in a coverage appendix must not turn
@@ -858,7 +883,7 @@ export function parseContextFileToIdMap(overviewSections: MarkdownSection[]): Ma
     const linkMatch = cells[fileCol].match(/\(([^)#]+\.md)(?:#[^)]*)?\)/) ?? cells[fileCol].match(/([^\s`()]+\.md)/);
     const fileBase = linkMatch ? path.basename(linkMatch[1]).toLowerCase() : '';
     if (contextId && fileBase) {
-      map.set(fileBase, contextId);
+      if (!map.has(fileBase)) map.set(fileBase, contextId);
     }
   }
   return map;

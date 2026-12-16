@@ -11,6 +11,12 @@ export interface RoadmapMilestoneEntry {
 // Top-level milestone checkboxes only; indented sub-checkboxes are tasks/notes, not milestones.
 const MILESTONE_CHECKBOX_RE = /^-\s*\[([ xX])\]\s*\*\*(.+?)\*\*\s*(?:[-–—:]\s*)?(.*)$/;
 const CODE_PREFIX_RE = /^(?:M\d+|Milestone\s+\d+|Phase\s+\d+|Этап\s+\d+)$/i;
+// Section headings are human-readable and localized (artifact language is configurable); a
+// translated `## Этапы` must still delimit the milestone section, or every later checkbox
+// (decisions, risks) becomes a milestone.
+const MILESTONES_HEADING_RE =
+  /^##\s+(?:Milestones|Этапы|Вехи|Meilensteine|Jalons|Hitos|Marcos|Traguardi|里程碑|マイルストーン|마일스톤)(?=$|[\s:：])/i;
+const COMPLETED_HEADING_RE = /^##\s+(?:Completed|Завершено|Выполнено|Abgeschlossen|Terminé|Completado|Concluídos|完成|完了|완료)(?=$|[\s:：])/i;
 
 /**
  * Parse milestone checkbox entries from `ROADMAP.md` (`## Milestones` when present,
@@ -20,7 +26,7 @@ const CODE_PREFIX_RE = /^(?:M\d+|Milestone\s+\d+|Phase\s+\d+|Этап\s+\d+)$/i;
 export function parseRoadmapMilestones(roadmapText: string): RoadmapMilestoneEntry[] {
   const scanned = scanMarkdownLines(roadmapText);
   const hasMilestonesHeading = scanned.some(
-    entry => !entry.inFence && /^##\s+Milestones\b/i.test(entry.outside.trim()),
+    entry => !entry.inFence && MILESTONES_HEADING_RE.test(entry.outside.trim()),
   );
   const entries: RoadmapMilestoneEntry[] = [];
   let inActiveSection = !hasMilestonesHeading;
@@ -30,9 +36,9 @@ export function parseRoadmapMilestones(roadmapText: string): RoadmapMilestoneEnt
     const trimmed = entry.outside.trim();
     if (/^##\s+/.test(trimmed)) {
       if (hasMilestonesHeading) {
-        inActiveSection = /^##\s+Milestones\b/i.test(trimmed);
+        inActiveSection = MILESTONES_HEADING_RE.test(trimmed);
       } else {
-        inActiveSection = !/^##\s+(?:Completed|Завершено|Выполнено)\b/i.test(trimmed);
+        inActiveSection = !COMPLETED_HEADING_RE.test(trimmed);
       }
       continue;
     }
@@ -136,14 +142,21 @@ export function extractRoadmapMilestoneDependencies(
     }
     topLevelParts.push(current);
   }
-  return topLevelParts
-    .map(rawPart => {
-      const part = rawPart.trim().replace(/[;.,:]+$/, '').trim();
-      if (!part) return '';
-      if (entries && resolveRoadmapMilestone(entries, part)) {
-        return part;
-      }
-      return part.replace(/\s+[—–-]\s+.*$/, '').replace(/[;.,:]+$/, '').trim();
-    })
-    .filter(Boolean);
+  const expandPart = (rawPart: string): string[] => {
+    const part = rawPart.trim().replace(/[;.,:]+$/, '').trim();
+    if (!part) return [];
+    if (!entries) {
+      const stripped = part.replace(/\s+[—–-]\s+.*$/, '').trim();
+      return stripped ? [stripped] : [];
+    }
+    if (resolveRoadmapMilestone(entries, part)) return [part];
+    // `depends on M1 and M2` / `M1 или M2` lists several milestones in one clause. Every piece
+    // must resolve: a prefix match against a shorter milestone name is deliberately rejected.
+    const conjunctionParts = part.split(/\s+(?:and|or|и|или)\s+/i).map(p => p.trim()).filter(Boolean);
+    if (conjunctionParts.length > 1 && conjunctionParts.every(p => resolveRoadmapMilestone(entries, p))) {
+      return conjunctionParts;
+    }
+    return [part.replace(/\s+[—–-]\s+.*$/, '').replace(/[;.,:]+$/, '').trim()];
+  };
+  return topLevelParts.flatMap(expandPart).filter(Boolean);
 }

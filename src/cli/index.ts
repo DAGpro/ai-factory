@@ -146,4 +146,12 @@ const invokedSubcommand = process.argv.slice(2).find(argument => !argument.start
 if (!BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand)) {
   await loadExtensionCommands();
 }
-program.parse();
+// Await async actions so a rejected command surfaces as one clean error line instead of an
+// unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file).
+try {
+  await program.parseAsync();
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`Error: ${message}`);
+  process.exitCode = 1;
+}

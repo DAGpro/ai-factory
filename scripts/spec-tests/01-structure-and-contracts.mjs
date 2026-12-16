@@ -46,7 +46,7 @@ export async function runPart1(ctx) {
     'findMalformedAcceptanceCriteriaRows', 'findPlanGuardrailMismatches', 'findPlanLeakLineInContent',
     'findPlanLeakLocation', 'findPlanScopeLeaks', 'findSection', 'findSpecContextSectionLines',
     'findUnpinnedTransitiveDependencies', 'formatScopeLeakMessage', 'hashSpecFiles', 'isActiveSpecContent', 'isCapId', 'isChangelogHeading',
-    'isContextsMapHeading', 'isInsideProject', 'logDebug', 'normalizeRelPath', 'normalizeSpecForHash',
+    'isContextsMapHeading', 'isInsideProject', 'isOverviewSpecFile', 'logDebug', 'normalizeRelPath', 'normalizeSpecForHash',
     'parseAcceptanceCriteriaRows', 'parseContextFileToIdMap', 'parseMarkdownTables',
     'parsePlanSpecContext', 'parseScopeTableRows', 'parseSpecFrontmatter', 'readPlanAndPhaseTokens',
     'readTextFilesMap', 'resolveColumnIndex', 'resolveExternalSpecFile', 'resolveScopeRowLinks',

@@ -46,6 +46,7 @@ export const SPEC_FINDING_CODES = [
   'spec-invalid-status',
   'spec-invalid-affects',
   'spec-changelog-unexpected-content',
+  'spec-comment-instruction',
   'spec-malformed-table',
   'spec-accepted-open-questions',
   'spec-invalid-ac-metadata',

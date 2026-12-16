@@ -17,6 +17,7 @@ const CHANGELOG_HEADING_ALIASES = [
   'spec changelog',
   'changelog',
   'change log',
+  'history',
   'журнал изменений',
   'история изменений',
   'änderungsprotokoll',
@@ -55,7 +56,9 @@ const CONTEXTS_MAP_HEADING_ALIASES = [
 
 function headingMatchesAliases(headingLine, aliases) {
   if (!/^ {0,3}##\s+/.test(headingLine)) return false;
+  // Inline section anchors are metadata, not part of the human-readable title.
   const normalized = headingLine
+    .replace(/<!--\s*aif:section:[a-z0-9-]+\s*-->/gi, '')
     .replace(/^ {0,3}##\s+/, '')
     .replace(/^\d+[.)]\s*/, '')
     .trim()
@@ -88,7 +91,7 @@ const KNOWN_NON_CHANGELOG_TAGS = new Set([
 // A changelog section is excluded from the hash, so requirement-shaped text hidden inside one
 // would be invisible to pin drift. Keep such a section in the hash (and fail it in spec check).
 // Mirrored byte-for-byte from src/core/spec/hashing.ts.
-const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b|\b(?:shall|must|should|never|always)\b|(?:^|[^\p{L}\p{N}_])(?:должен|должна|должно|должны|обязан|обязана|обязано|следует|запрещено|нельзя)(?=$|[^\p{L}\p{N}_])/iu;
+const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b|\b(?:shall|must|should|never|always)\b|\b(?:is|are|was|were)\s+not\s+(?:allowed|permitted|supported|implemented|enforced)\b|\b(?:is|are)\s+prohibited\b|(?:^|[^\p{L}\p{N}_])(?:должен|должна|должно|должны|обязан|обязана|обязано|следует|запрещено|нельзя|не\s+допуска(?:ется|ются)|не\s+разреша(?:ется|ются)|запреща(?:ется|ются)|запрещ[её]н[аоы]?|подлежит)(?=$|[^\p{L}\p{N}_])/iu;
 const CHANGELOG_ENTRY_RE =
   /^(?:\[)?v?\d+(?:\.\d+){0,3}(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}/i;
 const CHANGELOG_TABLE_HEADER_RE = /(?:version|date|дата|версия|change|изменен|summary|author|автор)/i;
@@ -97,6 +100,7 @@ function isStructuredChangelogLines(lines) {
   let previousWasEntry = false;
   let inTable = false;
   let previousTableRowWasEntry = false;
+  let inComment = false;
 
   // A table row is an entry when one of its cells starts with a version or a date.
   const tableRowHasEntry = (row) =>
@@ -116,7 +120,14 @@ function isStructuredChangelogLines(lines) {
       previousTableRowWasEntry = false;
       continue;
     }
-    if (/^<!--/.test(trimmed) || /-->\s*$/.test(trimmed) || /^<!--[\s\S]*-->$/.test(trimmed)) {
+    if (inComment) {
+      // Track real comment state: a prose line that merely ends with `-->` is not a comment.
+      if (trimmed.includes('-->')) inComment = false;
+      previousWasEntry = false;
+      continue;
+    }
+    if (trimmed.startsWith('<!--')) {
+      if (!trimmed.includes('-->')) inComment = true;
       previousWasEntry = false;
       continue;
     }
@@ -778,9 +789,6 @@ function stripChangelogSectionsOutsideFences(body) {
         return Boolean(m && m[1].toLowerCase() === tag && markerBelongsToBlock(idx));
       });
 
-    const isKnownNormativeBlock =
-      Boolean(block.headingLine && isKnownNonChangelogHeading(block.headingLine)) ||
-      [...KNOWN_NON_CHANGELOG_TAGS].some(tag => hasSectionTag(tag));
     // Fail closed: only exclude a changelog-looking section when it does not contain
     // requirement-shaped text. Otherwise the exclusion would hide normative edits from pins.
     const hasNormativeChangelogContent =
@@ -789,15 +797,12 @@ function stripChangelogSectionsOutsideFences(body) {
     // Only a structured changelog is excluded: free-form prose (which could hide a normative
     // rule) stays in the hash. An unclosed comment keeps its tail in the hash so the hash never
     // hides text that the ID scanners can see.
+    // Only a heading that actually reads as a changelog is excluded: a marker alone must not
+    // make an arbitrary section (`## Rules`) invisible to pin drift.
     const isStructuredChangelog =
-      (isChangelogHeadingBlock || hasSectionTag('changelog')) &&
+      isChangelogHeadingBlock &&
       isStructuredChangelogLines(block.lines.map(entry => entry.text));
-    if (
-      !hasNormativeChangelogContent &&
-      !block.hasUnclosedTail &&
-      isStructuredChangelog &&
-      (isChangelogHeadingBlock || !isKnownNormativeBlock)
-    ) {
+    if (!hasNormativeChangelogContent && !block.hasUnclosedTail && isStructuredChangelog) {
       continue;
     }
 
@@ -986,7 +991,13 @@ export function normalizeSpecForHash(content) {
     ? `${normalizeFrontmatterForHash(split.rawYaml)}${stripChangelogSectionsOutsideFences(split.body)}`
     : stripChangelogSectionsOutsideFences(normalizedLf);
 
-  const lines = text.split('\n').map(line => line.replace(/[ \t]+$/g, ''));
+  // Trim trailing spaces/tabs with a backward index scan: /[ \t]+$/ restarts at every
+  // position of a long run, which is quadratic on adversarial whitespace (100k run -> seconds).
+  const lines = text.split('\n').map(line => {
+    let end = line.length;
+    while (end > 0 && (line[end - 1] === ' ' || line[end - 1] === '\t')) end -= 1;
+    return end === line.length ? line : line.slice(0, end);
+  });
   while (lines.length > 0 && lines[lines.length - 1] === '') {
     lines.pop();
   }

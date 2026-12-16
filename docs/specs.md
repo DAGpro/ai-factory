@@ -110,6 +110,7 @@ When `paths.specs` is active, specifications feed straight into the standard AI 
 
 **Changelog and open questions**
 - `spec-changelog-unexpected-content` - multiple/misplaced changelog markers or non-changelog content in the changelog.
+- `spec-comment-instruction` - hash-invisible text (HTML comment or excluded changelog entry) contains an agent-directed instruction such as a URL or shell command; pin drift cannot detect later edits. Move it to normative text or remove it.
 - `spec-accepted-open-questions` - `status: accepted` with unresolved open questions.
 
 **Dependency graph**

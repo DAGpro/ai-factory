@@ -103,8 +103,9 @@ export async function traceSpecs(
   }
 
   const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
+  const phaseContentCache = new Map<string, string>();
   const planTokenRecords = await Promise.all(
-    planFiles.map(file => readPlanAndPhaseTokens(canonicalRoot, file)),
+    planFiles.map(file => readPlanAndPhaseTokens(canonicalRoot, file, undefined, phaseContentCache)),
   );
 
   const overviewContent = overviewRaw ?? '';

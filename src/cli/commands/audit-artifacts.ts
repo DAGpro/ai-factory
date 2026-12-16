@@ -484,7 +484,12 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
       artifactType !== 'requirements'
     ) {
       for (const ref of parsePlanSpecContext(content)) {
-        implicitSpecRefs.add(ref.specFile.replace(/^\.\//, ''));
+        const raw = ref.specFile.replaceAll('\\', '/');
+        // Refs are conventionally project-root-relative, but a plan may write them relative to
+        // its own directory; register both canonical forms so the orphan check is not fooled by
+        // spelling (`./x.md`, `a/../x.md`, `../specs/x.md`).
+        implicitSpecRefs.add(path.posix.normalize(raw).replace(/^\.\//, ''));
+        implicitSpecRefs.add(normalizeRelPath(canonicalProjectDir, path.resolve(path.dirname(file), raw)));
       }
     }
 

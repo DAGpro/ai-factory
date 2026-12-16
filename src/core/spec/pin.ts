@@ -34,6 +34,7 @@ import {
   findUnpinnedTransitiveDependencies,
   formatScopeLeakMessage,
   isInsideProject,
+  isOverviewSpecFile,
   logDebug,
   normalizeRelPath,
   parseAcceptanceCriteriaRows,
@@ -605,7 +606,7 @@ export async function pinPlanSpecContext(
   }
 
   const orderedRels = [...selectedRels].sort((a, b) => {
-    const rank = (rel: string): number => (path.basename(rel) === '00-overview.md' ? 0 : 1);
+    const rank = (rel: string): number => (isOverviewSpecFile(rel) ? 0 : 1);
     return rank(a) - rank(b) || compareCodePoints(a, b);
   });
 
@@ -662,7 +663,7 @@ export async function pinPlanSpecContext(
   if (!includeOverviewScope) {
     const seenInScope = new Set<string>();
     for (const pinnedEntry of pinned) {
-      if (path.basename(pinnedEntry.file) === '00-overview.md') continue;
+      if (isOverviewSpecFile(pinnedEntry.file)) continue;
       const content = specByRel.get(pinnedEntry.file)?.content;
       if (!content) continue;
       for (const scanned of scanMarkdownLines(content)) {
@@ -696,7 +697,7 @@ export async function pinPlanSpecContext(
   };
 
   let inScopeOverviewRows = overviewScopeRows;
-  const pinnedContextEntries = pinned.filter(p => path.basename(p.file) !== '00-overview.md');
+  const pinnedContextEntries = pinned.filter(p => !isOverviewSpecFile(p.file));
   if (hasScopedSelection && pinnedContextEntries.length > 0 && overviewScopeRows.length > 0) {
     const allowedContextNames = new Set<string>();
     const allowedSpecTokens = new Set<string>();
@@ -944,7 +945,7 @@ export async function pinPlanSpecContext(
   const planFileRel = normalizeRelPath(canonicalRoot, planAbs);
   if (allOverviewScopeRows.length > 0) {
     const allAcRows = [...specByRel.entries()]
-      .filter(([rel, entry]) => path.basename(rel) !== '00-overview.md' && entry.fm?.status?.toLowerCase() !== 'superseded')
+      .filter(([rel, entry]) => !isOverviewSpecFile(rel) && entry.fm?.status?.toLowerCase() !== 'superseded')
       .flatMap(([rel, entry]) => parseAcceptanceCriteriaRows(getParsedSections(rel, entry.content)));
     const planTokens = await readPlanAndPhaseTokens(canonicalRoot, planAbs, nextContent);
     for (const leak of findPlanScopeLeaks(allOverviewScopeRows, allAcRows, planTokens)) {

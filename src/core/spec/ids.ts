@@ -102,6 +102,10 @@ export function extractSpecTokens(text: string): string[] {
       } else if (brokenAt >= 0) {
         start = brokenAt + 1;
       } else {
+        // The NFR scan just exhausted the whole suffix with no digit and no broken part:
+        // no later start can match either, and rescanning from a nested SPEC-NFR made
+        // crafted `SPEC-1-SPEC-NFR-SPEC-NFR-...` input quadratic.
+        if (parts[start + 1] === 'NFR') break;
         // Non-NFR scan already checked every `KIND + DIGITS` boundary in the tail; only a nested
         // `SPEC-NFR-` can still match without re-scanning non-NFR segments.
         let nextNfrStart = -1;
