@@ -65,7 +65,9 @@ export function splitFencedSegments(text: string): FencedSegment[] {
 }
 
 export function stripBomAndNormalizeLf(text: string): string {
-  return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  // One pass over \r\n and lone \r: replacing only \r\n is not idempotent for `\r\r\n`
+  // (first pass leaves `\r\n`, second pass removes it) and CR-only files never normalize.
+  return text.replace(/^\uFEFF/, '').replace(/\r\n|\r/g, '\n');
 }
 
 /**
@@ -258,10 +260,9 @@ export function visibleSectionLines(lines: string[]): string[] {
 }
 
 export function countMarkerOccurrences(content: string, marker: string): number {
-  const text = stripFencedCodeBlocks(content)
-    .split('\n')
-    .map(stripInlineCodeSpans)
-    .join('\n');
+  // Inline code spans may cross lines (paragraph-aware, like CommonMark): strip them over the
+  // whole text instead of per line, or a multi-line span containing `<!--` swallows the marker.
+  const text = stripInlineCodeSpansParagraphAware(stripFencedCodeBlocks(content));
   // The marker itself is an HTML comment, so count it atomically and track other comments:
   // a marker nested inside `<!-- ... -->` is not an active marker.
   let count = 0;
@@ -358,6 +359,35 @@ function findClosingBacktickRunInParagraph(
   return pos !== undefined && pos < limit ? pos + runLen : -1;
 }
 
+/**
+ * Blank inline code spans over the whole text, matching backtick runs within a paragraph only
+ * (a span cannot cross a blank line). Keeps line structure so comment scanning stays aligned.
+ */
+function stripInlineCodeSpansParagraphAware(text: string): string {
+  let out = '';
+  let i = 0;
+  let backtickIndex: BacktickRunIndex | undefined;
+  while (i < text.length) {
+    if (text[i] === '`') {
+      let runLen = 0;
+      while (i + runLen < text.length && text[i + runLen] === '`') runLen += 1;
+      backtickIndex ??= indexBacktickRuns(text);
+      const closedAt = findClosingBacktickRunInParagraph(backtickIndex, text, i + runLen, runLen);
+      if (closedAt >= 0) {
+        out += text.slice(i, closedAt).replace(/[^\n]/g, ' ');
+        i = closedAt;
+        continue;
+      }
+      out += text.slice(i, i + runLen);
+      i += runLen;
+      continue;
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
 export function stripHtmlCommentsOutsideInlineCode(text: string): string {
   let out = '';
   let i = 0;
@@ -422,6 +452,9 @@ export function extractInlineHeadingSectionTags(headingLine: string): string[] {
 export function extractSectionsOutsideFences(content: string): MarkdownSection[] {
   const stripped = stripFencedCodeBlocks(content);
   const lines = stripped.split('\n');
+  // Marker detection must ignore multi-line inline code spans: a documented example such as
+  // `example \n <!-- aif:section:tasks --> \n text` must not switch the active section.
+  const codeBlankedLines = stripInlineCodeSpansParagraphAware(stripped).split('\n');
   const unclosedOpener = findUnclosedHtmlCommentOpener(stripped);
   const sections: MarkdownSection[] = [];
   let current: MarkdownSection | null = null;
@@ -456,7 +489,10 @@ export function extractSectionsOutsideFences(content: string): MarkdownSection[]
       continue;
     }
 
-    const markerMatch = !inHtmlComment ? line.match(SECTION_MARKER_RE) : null;
+    const markerMatch =
+      !inHtmlComment && codeBlankedLines[lineIndex]?.match(SECTION_MARKER_RE)
+        ? line.match(SECTION_MARKER_RE)
+        : null;
     if (!current) {
       if (markerMatch) {
         pendingTag = markerMatch[1].toLowerCase();
@@ -631,6 +667,9 @@ export function findSetextHeadingLines(lines: string[]): Set<number> {
     if (!trimmed) continue;
     if (/^ {0,3}(?:#{1,6}\s|`{3,}|~{3,}|\||>)/.test(text)) continue;
     if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(text)) continue;
+    // Indented code is not paragraph text: `    code` followed by `---` is a code block plus a
+    // thematic break, not a Setext heading (misclassifying it splits changelog blocks).
+    if (/^(?: {4}|\t)/.test(text)) continue;
     if (/^ {0,3}(?:=+|-+)\s*$/.test(text)) continue;
     if (trimmed.startsWith('<!--') || trimmed.endsWith('-->')) continue;
     indexes.add(i - 1);

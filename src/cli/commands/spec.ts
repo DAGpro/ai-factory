@@ -175,7 +175,15 @@ function formatTraceMermaid(report: Awaited<ReturnType<typeof traceSpecs>>): str
     usedIds.set(candidate, raw);
     return candidate;
   };
-  const safeLabel = (raw: string): string => stripControlChars(raw).replace(/"/g, '&quot;');
+  // Labels are rendered as HTML inside `["..."]`: escape entities so a crafted ID or plan path
+  // cannot inject markup or a mermaid entity code, and collapse line breaks.
+  const safeLabel = (raw: string): string =>
+    stripControlChars(raw)
+      .replace(/\r?\n/g, ' ')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   const lines: string[] = ['flowchart LR'];
   for (let idx = 0; idx < report.capabilities.length; idx += 1) {
     const cap = report.capabilities[idx];
@@ -372,7 +380,7 @@ export function registerSpecCommands(program: Command): void {
     .option('--format <format>', 'Output format: text, json, markdown, or mermaid')
     .option('--milestone <milestones>', 'Filter traceability matrix to target milestone(s) (comma-separated or repeatable)', collectMultiOption, [])
     .option('--planned-only', 'Ignore MVP capabilities not yet referenced by a plan when computing partial-coverage gaps (unlinked capabilities still count)')
-    .option('--strict', 'Exit non-zero when MVP/EXT coverage is incomplete or scope leaks into plans')
+    .option('--strict', 'Exit non-zero when MVP/EXT coverage is incomplete, scope leaks into plans, or trace warnings are present')
     .action(async (specsDir: string | undefined, options: SpecCommandOptions) => {
       const rawFormat = options.format?.toLowerCase();
       try {

@@ -85,7 +85,7 @@ export function extractRoadmapMilestoneDependencies(
   rawLine: string,
   entries?: RoadmapMilestoneEntry[],
 ): string[] {
-  const withoutSpecs = rawLine.replace(/\s*\(Specs:[^)]*\)/gi, '');
+  const withoutSpecs = rawLine.replace(/\s*\(Specs\s*:[^)]*\)/gi, '');
   const depMatch = withoutSpecs.match(/(\()?\bdepends on\s*:?\s+(.+)$/i);
   if (!depMatch) return [];
 

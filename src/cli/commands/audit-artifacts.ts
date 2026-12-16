@@ -9,6 +9,7 @@ import {
   isInsideProject,
   parsePlanSpecContext,
   resolveSpecPaths,
+  resolveSpecProjectRoot,
 } from '../../core/spec.js';
 
 type RelationField = 'depends_on' | 'affects' | 'implements' | 'verifies' | 'documents' | 'supersedes';
@@ -75,6 +76,18 @@ function normalizeRelPath(projectDir: string, filePath: string): string {
   return path.relative(projectDir, filePath).replaceAll('\\', '/');
 }
 
+// Frontmatter values are printed by the human report and may come from an untrusted repository
+// artifact. YAML double-quoted scalars decode escapes, so `id: "x\nPASS …"` would forge an
+// output line and `\e]52;…` would emit real terminal control sequences (OSC-52 clipboard).
+// Strip ANSI/control characters and collapse line breaks at the boundary.
+function sanitizeFieldText(value: string): string {
+  return value
+    .replace(/\u001B\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+    .replace(/[\r\n\u2028\u2029]+/g, ' ')
+    .trim();
+}
+
 function toFieldValues(value: unknown): string[] {
   if (Array.isArray(value)) {
     return value.flatMap(item => toFieldValues(item));
@@ -83,7 +96,7 @@ function toFieldValues(value: unknown): string[] {
     return [];
   }
   if (typeof value === 'string') {
-    const trimmed = value.trim();
+    const trimmed = sanitizeFieldText(value);
     return trimmed ? [trimmed] : [];
   }
   if (typeof value === 'number' || typeof value === 'boolean') {
@@ -144,7 +157,12 @@ async function realpathOrNull(filePath: string): Promise<string | null> {
   }
 }
 
-async function collectMarkdownFiles(projectDir: string, targets: string[], isExplicit: boolean): Promise<CollectResult> {
+async function collectMarkdownFiles(
+  projectDir: string,
+  targets: string[],
+  isExplicit: boolean,
+  targetBase: string = projectDir,
+): Promise<CollectResult> {
   const canonicalProjectDir = await fs.realpath(projectDir);
   const files = new Set<string>();
   const findings: Finding[] = [];
@@ -208,7 +226,9 @@ async function collectMarkdownFiles(projectDir: string, targets: string[], isExp
 
   const resolvedProjectDir = path.resolve(projectDir);
   for (const target of targets) {
-    const absTarget = path.resolve(projectDir, target);
+    // Explicit targets resolve against the caller's cwd (kept for display as written), while
+    // default targets resolve against the project root.
+    const absTarget = path.resolve(targetBase, target);
     if (!isInsideProject(canonicalProjectDir, absTarget) && !isInsideProject(resolvedProjectDir, absTarget)) {
       findings.push({
         level: targetFindingLevel(isExplicit),
@@ -383,8 +403,14 @@ function printHumanReport(artifacts: ArtifactRecord[], findings: Finding[], mark
 }
 
 export async function auditArtifactsCommand(paths: string[] = [], options: AuditOptions = {}): Promise<void> {
-  const projectDir = process.cwd();
+  const cwd = process.cwd();
+  // Resolve the enclosing project root so running from a subdirectory still audits the project
+  // (previously cwd was used directly and a subdirectory run silently audited nothing).
+  const projectDir = await resolveSpecProjectRoot(cwd);
   const canonicalProjectDir = await fs.realpath(projectDir);
+  // Explicit positional targets are relative to the caller's cwd, canonicalized so a cwd
+  // reached through a symlink/junction still resolves inside the project boundary.
+  const canonicalCwd = await fs.realpath(cwd);
 
   // Only real plan artifacts may implicitly reference specs: documentation examples of
   // `## Spec Context` must not suppress orphan-spec warnings for unrelated artifacts.
@@ -420,7 +446,12 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
   }
   const targets = paths.length > 0 ? paths : resolvedTargets;
   const explicitTargets = paths.length > 0;
-  const { files: markdownFiles, findings: collectionFindings } = await collectMarkdownFiles(projectDir, targets, explicitTargets);
+  const { files: markdownFiles, findings: collectionFindings } = await collectMarkdownFiles(
+    projectDir,
+    targets,
+    explicitTargets,
+    explicitTargets ? canonicalCwd : projectDir,
+  );
   const artifacts: ArtifactRecord[] = [];
   const implicitSpecRefs = new Set<string>();
   const frontmatterFindings: Finding[] = [];

@@ -96,6 +96,16 @@ function buildPlanSpecContextBlock(
     }
   }
 
+  const sanitizeInline = (value: string): string =>
+    value
+      .replace(/[\r\n]+/g, ' ')
+      // Values here are echoed into plan markdown read by agents: drop delimiters that could
+      // turn the value into a link, code span, HTML tag/comment, heading, or a new
+      // `Version:`/`Status:`/`SHA256:` metadata field (comma/colon/semicolon separators).
+      .replace(/[`[\]()<>:;,]/g, '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+      .trim();
+
   const mvpInScopeIds: string[] = [];
   const mvpInScopeSeen = new Set<string>();
   for (const row of inScopeOverviewRows) {
@@ -123,7 +133,13 @@ function buildPlanSpecContextBlock(
   const extSeen = new Set<string>();
   for (const row of inScopeOverviewRows) {
     if (row.statusTag !== 'ext') continue;
-    const contract = row.extensionContract.replace(/`/g, '').trim();
+    const contract = sanitizeInline(row.extensionContract.replace(/`/g, '').trim());
+    if (contract !== row.extensionContract.trim()) {
+      logDebug('[FIX] Sanitized extension-contract text before embedding it in ## Spec Context', {
+        raw: row.extensionContract.trim(),
+        sanitized: contract,
+      });
+    }
     const hasContract = Boolean(contract && contract !== '—' && contract !== '-' && !/^tbd$/i.test(contract));
     for (const id of extractSpecTokens(row.linkedReqs)) {
       if (!/-EXT-\d+$/.test(id) || extSeen.has(id)) continue;
@@ -134,15 +150,6 @@ function buildPlanSpecContextBlock(
   const backlogIds = [...new Set(overviewScopeRows.filter(r => r.statusTag === 'backlog' && r.capId).map(r => r.capId!))];
   const excludedIds = [...new Set(overviewScopeRows.filter(r => r.statusTag === 'out_of_scope' && r.capId).map(r => r.capId!))];
 
-  const sanitizeInline = (value: string): string =>
-    value
-      .replace(/[\r\n]+/g, ' ')
-      // Version/status are echoed into plan markdown read by agents: drop delimiters that
-      // could turn the value into a link, code span, HTML tag, heading, or a new
-      // `Version:`/`Status:`/`SHA256:` metadata field (comma/colon/semicolon separators).
-      .replace(/[`[\]()<>:;,]/g, '')
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
-      .trim();
   const specsList = pinned
     .map(p => {
       // A file name is attacker-controlled repository content: CR/LF or other control characters
@@ -301,13 +308,17 @@ export async function pinPlanSpecContext(
 
   const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
   assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'pinPlanSpecContext');
+  const knownSpecRels = [
+    ...(discovered.overviewPath ? [discovered.overviewPath] : []),
+    ...discovered.contextPaths,
+  ].map(abs => normalizeRelPath(canonicalRoot, abs));
   const specContextSectionLines = findSpecContextSectionLines(planContent);
   if (specContextSectionLines.length > 1) {
     throw new Error(
       `Plan "${planTarget}" contains ${specContextSectionLines.length} ## Spec Context sections (lines ${specContextSectionLines.join(', ')}); merge them into one before pinning.`,
     );
   }
-  const existingRefs = parsePlanSpecContext(planContent);
+  const existingRefs = parsePlanSpecContext(planContent, { knownSpecFiles: knownSpecRels });
   const hasExplicitSpecs = Boolean(options.specs && options.specs.length > 0);
   const hasExplicitContexts = Boolean(options.contexts && options.contexts.length > 0);
   if (!discovered.overviewPath && !hasExplicitSpecs && !(hasExplicitContexts && discovered.contextPaths.length > 0) && existingRefs.length === 0) {
@@ -770,6 +781,7 @@ export async function pinPlanSpecContext(
       /^\s*[-*+]\s+[^\s`]+\.md\s*(?:\([^)]*\))?\s*$/.test(line);
     let normalizedPinLines = 0;
     const refRegion = findSpecContextRefRegion(scannedLines, specCtxStartLine);
+    const parsedRefFiles = new Set(existingRefs.map(ref => ref.specFile));
     const subsectionStartLine = scannedLines.findIndex(
       (entry, idx) =>
         idx > specCtxStartLine &&
@@ -795,13 +807,21 @@ export async function pinPlanSpecContext(
       const inSubsection = subsectionStartLine >= 0 && i >= subsectionStartLine;
       if (!inSubsection && isRegeneratedControlLine(line)) continue;
       const inRefRegion = refRegion !== null && i >= refRegion.start && i < refRegion.end;
-      const hasPinMetadata = /\([^)]*(?:Version|Status|SHA256|Norm):/i.test(line);
-      // A note bullet that merely mentions a `.md` path outside the `Specs:` region (or below a
-      // `###` subsection) is user content: dropping it (or counting it as a pin) made re-pin
-      // refuse and --prune delete it.
-      if (!inSubsection && isPinLikeSpecContextLine(line) && (inRefRegion || hasPinMetadata)) {
+      // Only lines whose file references were actually parsed are regenerated canonically.
+      // Anything else that merely looks like a pin (a pin above the `Specs:` label, a note with
+      // `(Version: …)`, a duplicated label's tail) must survive: dropping it lost spec
+      // references silently while `--check` still passed.
+      const candidateFiles = [...line.matchAll(/[^\s`()<>]+\.md/gi)].map(m => m[0].replaceAll('\\', '/'));
+      const allCandidatesParsed =
+        candidateFiles.length > 0 && candidateFiles.every(file => parsedRefFiles.has(file));
+      if (!inSubsection && isPinLikeSpecContextLine(line) && inRefRegion && allCandidatesParsed) {
         normalizedPinLines += 1;
         continue;
+      }
+      if (!inSubsection && isPinLikeSpecContextLine(line)) {
+        logDebug('[FIX] Preserving pin-like Spec Context line that was not parsed as a reference', {
+          line: line.trim(),
+        });
       }
       preservedSpecContextLines.push(line);
     }
@@ -976,6 +996,10 @@ export async function checkPlanSpecPins(
   const specsDirRel = normalizeRelPath(canonicalRoot, paths.specsDir);
   const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
   assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'checkPlanSpecPins');
+  const knownSpecRels = [
+    ...(discovered.overviewPath ? [discovered.overviewPath] : []),
+    ...discovered.contextPaths,
+  ].map(abs => normalizeRelPath(canonicalRoot, abs));
 
   if (options.allPlans && planTarget) {
     logDebug('[FIX] Rejected mutually exclusive allPlans and planTarget in checkPlanSpecPins', {
@@ -987,6 +1011,12 @@ export async function checkPlanSpecPins(
   const targetPlans: string[] = [];
   if (options.allPlans) {
     targetPlans.push(...await collectActivePlanFiles(canonicalRoot, paths));
+    if (targetPlans.length === 0) {
+      // A green gate that checked nothing is worse than a red one: CI would trust it.
+      throw new Error(
+        `--all-plans was requested but no active plans were found under "${paths.plansDir}"; nothing would be checked.`,
+      );
+    }
   } else if (planTarget) {
     targetPlans.push(await resolvePlanEntrypoint(canonicalRoot, planTarget, paths));
   } else {
@@ -1040,7 +1070,7 @@ export async function checkPlanSpecPins(
       });
       continue;
     }
-    const refs = parsePlanSpecContext(planContent);
+    const refs = parsePlanSpecContext(planContent, { knownSpecFiles: knownSpecRels });
     const isStandaloneFastOrFix = planAbs === paths.planPath || planAbs === paths.fixPlanPath;
 
     const specContextSectionLines = findSpecContextSectionLines(planContent);
@@ -1123,12 +1153,18 @@ export async function checkPlanSpecPins(
         });
       }
       if (isUnverifiedOrUnpinned) {
+        const normalizationMismatch = Boolean(
+          ref.normalizationVersion &&
+          ref.normalizationVersion.toLowerCase() !== SPEC_HASH_NORMALIZATION_VERSION,
+        );
         issues.push({
           planFile: planRel,
           ...lineProp,
           specFile: normalizedRef,
           state: 'unpinned',
-          message: `Plan reference "${normalizedRef}" lacks a verified SHA256 pin.`,
+          message: normalizationMismatch
+            ? `Plan reference "${normalizedRef}" was pinned with normalization ${ref.normalizationVersion}, but the current contract is ${SPEC_HASH_NORMALIZATION_VERSION}; re-pin it.`
+            : `Plan reference "${normalizedRef}" lacks a verified SHA256 pin.`,
         });
       } else if (isMalformedMetadata) {
         issues.push({
@@ -1175,6 +1211,23 @@ export async function checkPlanSpecPins(
         state: 'dependency-pin-missing',
         message: `Plan pins "${dep.requiredBy}" but not its transitive dependency "${dep.dependency}" (${dep.dependencyFile}); pin the dependency so its changes are detected as drift.`,
       });
+    }
+
+    // A `depends_on` entry that resolves to no spec cannot be pinned or verified: the pin
+    // closure would silently stay incomplete while this gate reports pass.
+    const knownSpecIds = new Set(
+      [...currentSpecs.values()].map(info => info.id).filter((id): id is string => Boolean(id)),
+    );
+    for (const rel of resolvedPinnedRels) {
+      for (const depId of currentSpecs.get(rel)?.dependsOn ?? []) {
+        if (knownSpecIds.has(depId)) continue;
+        issues.push({
+          planFile: planRel,
+          specFile: rel,
+          state: 'dependency-pin-missing',
+          message: `Pinned spec "${rel}" declares depends_on "${depId}", which does not resolve to any spec in ${specsDirRel}; the pin closure cannot be verified.`,
+        });
+      }
     }
   }
 

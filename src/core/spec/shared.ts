@@ -354,7 +354,7 @@ export async function discoverSpecFiles(
   const mdFiles = entries
     .filter(entry => entry.isFile() || entry.isSymbolicLink())
     .map(entry => entry.name)
-    .filter(name => name.endsWith('.md'))
+    .filter(name => /\.md$/i.test(name))
     .sort(compareCodePoints);
 
   let overviewPath: string | undefined;
@@ -375,6 +375,9 @@ export async function discoverSpecFiles(
     } catch {
       const linkStat = await fs.lstat(dirAbs).catch(() => null);
       if (linkStat?.isSymbolicLink()) brokenSymlinks.push(dirAbs);
+      // A permission error is not a symlink escape: report it as unreadable instead of
+      // silently skipping the directory.
+      else unreadableFiles.push(dirAbs);
       return;
     }
     if (visitedNestedDirs.has(canonicalDir)) return;
@@ -396,10 +399,10 @@ export async function discoverSpecFiles(
         const targetStat = await fs.stat(entryAbs).catch(() => null);
         if (targetStat?.isDirectory()) {
           await walkNestedDir(entryAbs);
-        } else if (targetStat?.isFile() && dirEntry.name.endsWith('.md')) {
+        } else if (targetStat?.isFile() && /\.md$/i.test(dirEntry.name)) {
           nestedMarkdownFiles.push(entryAbs);
         }
-      } else if (dirEntry.isFile() && dirEntry.name.endsWith('.md')) {
+      } else if (dirEntry.isFile() && /\.md$/i.test(dirEntry.name)) {
         nestedMarkdownFiles.push(entryAbs);
       }
     }
@@ -666,9 +669,15 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
   const ids: string[] = [];
   let tableHeader: string[] | null = null;
   let inTable = false;
+  let currentHeading = '';
   const isCapKind = (id: string): boolean => /^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id);
   const isDeclarationTable = (headers: string[] | null): boolean =>
     Boolean(headers?.some(header => /^(?:AC|Cap(?:ability)?)\s*ID$/i.test(header.trim())));
+  // Reference-only sections (coverage appendices, trace matrices, changelogs) mention IDs;
+  // they do not declare them - otherwise an appendix bullet both duplicates a declaration and
+  // "resolves" an AC link to a requirement that exists nowhere else.
+  const isReferenceOnlySection = (heading: string): boolean =>
+    /(?:coverage|appendix|references?|trace(?:ability)?|matrix|changelog|open questions|покрыт|приложени|ссылк|трассиров|матриц|журнал|открытые вопросы)/i.test(heading);
 
   for (let i = 0; i < scanned.length; i += 1) {
     const entry = scanned[i];
@@ -679,6 +688,16 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
     }
     const line = entry.outside;
     const trimmed = line.trim();
+
+    const headingMatch = line.match(/^ {0,3}(#{1,6})\s+(.*)$/);
+    if (headingMatch) {
+      inTable = false;
+      tableHeader = null;
+      if (headingMatch[1].length <= 2) {
+        currentHeading = headingMatch[2];
+      }
+      continue;
+    }
 
     if (trimmed.includes('|')) {
       const next = scanned[i + 1];
@@ -699,7 +718,12 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
       tableHeader = null;
     }
 
-    const bullet = line.match(/^\s*(?:[-*]|\d+[.)])\s+`([A-Z0-9-]+)`/);
+    if (isReferenceOnlySection(currentHeading)) continue;
+
+    // Only declaration-shaped bullets declare an ID: `- \`ID\` [tag]: statement`. A pure
+    // reference bullet (`- \`ID\` - verified by \`AC\``) in a coverage appendix must not turn
+    // into a second declaration (false duplicate) nor satisfy a broken-link check.
+    const bullet = line.match(/^\s*(?:[-*]|\d+[.)])\s+`([A-Z0-9-]+)`\s*(?:\[[^\]]*\])?\s*:/);
     if (!bullet) continue;
     const id = bullet[1];
     if (!isValidSpecId(id)) continue;

@@ -88,25 +88,32 @@ const KNOWN_NON_CHANGELOG_TAGS = new Set([
 // A changelog section is excluded from the hash, so requirement-shaped text hidden inside one
 // would be invisible to pin drift. Keep such a section in the hash (and fail it in spec check).
 // Mirrored byte-for-byte from src/core/spec/hashing.ts.
-const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b/i;
+const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b|\b(?:shall|must|should|never|always)\b|(?:^|[^\p{L}\p{N}_])(?:должен|должна|должно|должны|обязан|обязана|обязано|следует|запрещено|нельзя)(?=$|[^\p{L}\p{N}_])/iu;
 const CHANGELOG_ENTRY_RE =
   /^(?:\[)?v?\d+(?:\.\d+){0,3}(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}/i;
 const CHANGELOG_TABLE_HEADER_RE = /(?:version|date|дата|версия|change|изменен|summary|author|автор)/i;
 
 function isStructuredChangelogLines(lines) {
   let previousWasEntry = false;
-  let previousTableLine = '';
-  let tableHeaderSeen = false;
-  let tableHeaderValid = false;
+  let inTable = false;
+  let previousTableRowWasEntry = false;
+
+  // A table row is an entry when one of its cells starts with a version or a date.
+  const tableRowHasEntry = (row) =>
+    row.split('|').some(cell => CHANGELOG_ENTRY_RE.test(cell.trim()));
 
   for (const raw of lines) {
     const trimmed = raw.trim();
     if (!trimmed) {
       previousWasEntry = false;
+      inTable = false;
+      previousTableRowWasEntry = false;
       continue;
     }
     if (/^ {0,3}#{1,2}\s+/.test(raw)) {
       previousWasEntry = false;
+      inTable = false;
+      previousTableRowWasEntry = false;
       continue;
     }
     if (/^<!--/.test(trimmed) || /-->\s*$/.test(trimmed) || /^<!--[\s\S]*-->$/.test(trimmed)) {
@@ -115,20 +122,39 @@ function isStructuredChangelogLines(lines) {
     }
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       previousWasEntry = false;
+      inTable = false;
+      previousTableRowWasEntry = false;
       continue;
     }
     if (trimmed.startsWith('|')) {
-      if (isMarkdownSeparatorRow(trimmed)) {
-        if (!tableHeaderSeen) {
-          tableHeaderSeen = true;
-          tableHeaderValid = CHANGELOG_TABLE_HEADER_RE.test(previousTableLine);
+      if (!inTable) {
+        inTable = true;
+        // A new table: a changelog-shaped header row, or a headerless row that is itself an
+        // entry. Anything else is free-form and could hide a contract change.
+        if (CHANGELOG_TABLE_HEADER_RE.test(trimmed)) {
+          previousTableRowWasEntry = false;
+          previousWasEntry = false;
+          continue;
         }
-      } else {
-        previousTableLine = trimmed;
+        if (!tableRowHasEntry(trimmed)) return false;
+        previousTableRowWasEntry = true;
+        previousWasEntry = false;
+        continue;
       }
+      if (isMarkdownSeparatorRow(trimmed)) {
+        previousWasEntry = false;
+        continue;
+      }
+      // Data rows must be entries (or continuation of one): free-form rows could hide a
+      // contract change in a section that is excluded from the hash.
+      const hasEntry = tableRowHasEntry(trimmed);
+      if (!hasEntry && !previousTableRowWasEntry) return false;
+      previousTableRowWasEntry = hasEntry;
       previousWasEntry = false;
       continue;
     }
+    inTable = false;
+    previousTableRowWasEntry = false;
     const bullet = trimmed.match(/^(?:[-*+]|\d+[.)])\s+(.*)$/);
     if (bullet) {
       if (!CHANGELOG_ENTRY_RE.test(bullet[1].trim())) return false;
@@ -139,7 +165,6 @@ function isStructuredChangelogLines(lines) {
     return false;
   }
 
-  if (tableHeaderSeen && !tableHeaderValid) return false;
   return true;
 }
 
@@ -538,6 +563,8 @@ function findSetextHeadingLines(lines) {
     if (!trimmed) continue;
     if (/^ {0,3}(?:#{1,6}\s|`{3,}|~{3,}|\||>)/.test(text)) continue;
     if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(text)) continue;
+    // Indented code is not paragraph text (mirror of src/core/spec/markdown.ts).
+    if (/^(?: {4}|\t)/.test(text)) continue;
     if (/^ {0,3}(?:=+|-+)\s*$/.test(text)) continue;
     if (trimmed.startsWith('<!--') || trimmed.endsWith('-->')) continue;
     indexes.add(i - 1);
@@ -950,7 +977,9 @@ function stripHtmlCommentsOutsideInlineCode(text) {
 export const NORMALIZATION_VERSION = 'v2';
 
 export function normalizeSpecForHash(content) {
-  const normalizedLf = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  // One pass over \r\n and lone \r (mirror of stripBomAndNormalizeLf): replacing only \r\n is
+  // not idempotent for `\r\r\n` and never normalizes CR-only files.
+  const normalizedLf = content.replace(/^\uFEFF/, '').replace(/\r\n|\r/g, '\n');
   const split = extractFrontmatterSplit(normalizedLf);
 
   const text = split

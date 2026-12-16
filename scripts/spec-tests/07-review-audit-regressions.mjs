@@ -2271,5 +2271,510 @@ status: accepted
     'A real cross-file duplicate bullet declaration must still fail',
   );
 
+  // 35. Double BOM before frontmatter must hash identically in TS and the skill mirror.
+  const doubleBom = '\uFEFF\uFEFF---\nid: x\n---\nBody\n';
+  assert.equal(
+    normalizeSpecForHash(doubleBom),
+    normalizeRefSpecForHash(doubleBom),
+    'Double BOM before frontmatter must not diverge between src/core/spec and spec-hash.mjs',
+  );
+  assert.equal(
+    normalizeSpecForHash('\uFEFF---\nid: x\n---\nBody\n'),
+    normalizeRefSpecForHash('\uFEFF---\nid: x\n---\nBody\n'),
+    'Single-BOM parity control must keep matching',
+  );
+
+  // 36. Normalization must be idempotent for `\r\r\n` and agree with the mirror.
+  const crcrlfOnce = normalizeSpecForHash('a\r\r\nb');
+  assert.equal(normalizeSpecForHash(crcrlfOnce), crcrlfOnce, 'Normalization must be idempotent for \\r\\r\\n');
+  assert.equal(normalizeRefSpecForHash('a\r\r\nb'), crcrlfOnce, 'Mirror must agree on \\r\\r\\n');
+
+  // 37. Re-pinning must not drop pin-like lines it never parsed (above the `Specs:` label).
+  const pinLossDir = path.join(TEMP_DIR, 'pin-preservation-outside-region');
+  ensureSpecProject(pinLossDir);
+  writeOverview(pinLossDir);
+  writeContext(pinLossDir, '01-auth.md', 'spec-auth');
+  writeContext(pinLossDir, '02-billing.md', 'spec-billing');
+  const pinLossPlanRel = '.ai-factory/plans/pin-loss-plan.md';
+  writePlanFile(pinLossDir, 'pin-loss-plan.md', `# Pin Loss Plan
+
+## Spec Context
+- \`.ai-factory/specs/02-billing.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+Specs:
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+
+## Tasks
+- [ ] Task 1
+`);
+  await pinPlanSpecContext(pinLossDir, pinLossPlanRel);
+  const pinLossPlan = fs.readFileSync(path.join(pinLossDir, pinLossPlanRel), 'utf8');
+  assert.ok(
+    pinLossPlan.includes('02-billing.md'),
+    `Re-pin must not silently drop a pin line above the Specs: label:\n${pinLossPlan}`,
+  );
+
+  // 38. Extension-contract text must not inject an HTML comment into the plan.
+  const contractDir = path.join(TEMP_DIR, 'pin-contract-sanitize');
+  ensureSpecProject(contractDir);
+  writeSpecFile(contractDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-002\` | \`CORE\` | OAuth hook | \`[Backlog + extension point]\` | \`SPEC-CORE-EXT-001\` | \`<!-- hidden\` | \`Backlog\` |
+`);
+  writeContext(contractDir, '01-auth.md', 'spec-auth');
+  const contractPlanRel = '.ai-factory/plans/contract-plan.md';
+  writePlanFile(contractDir, 'contract-plan.md', '# Contract Plan\n\n## Tasks\n- [ ] Task 1\n');
+  await pinPlanSpecContext(contractDir, contractPlanRel);
+  const contractPlan = fs.readFileSync(path.join(contractDir, contractPlanRel), 'utf8');
+  assert.ok(
+    !contractPlan.includes('<!--'),
+    `Extension-contract text must be sanitized so it cannot open an HTML comment:\n${contractPlan}`,
+  );
+
+  // 39. "Do not add X and Y" is a prohibition, not task evidence.
+  const negationDir = path.join(TEMP_DIR, 'negation-scan');
+  ensureSpecProject(negationDir);
+  writePlanFile(negationDir, 'negation-plan.md', `# Negation Plan
+
+## Tasks
+- [ ] Do not add SPEC-AUTH-REQ-001 and SPEC-AUTH-AC-001 yet
+`);
+  const prohibitionTokens = await readPlanAndPhaseTokens(negationDir, path.join(negationDir, '.ai-factory/plans/negation-plan.md'));
+  assert.equal(
+    prohibitionTokens.taskAndPhaseTokens.size,
+    0,
+    `"Do not add X and Y" must not count as task evidence: ${JSON.stringify([...prohibitionTokens.taskAndPhaseTokens])}`,
+  );
+
+  // 40. Checkboxes outside ## Tasks are mentions, not implementation evidence.
+  writePlanFile(negationDir, 'notes-plan.md', `# Notes Plan
+
+## Notes
+- [ ] SPEC-AUTH-CAP-001 is still under discussion; SPEC-AUTH-REQ-001 and SPEC-AUTH-AC-001 not started
+`);
+  const notesMentionTokens = await readPlanAndPhaseTokens(negationDir, path.join(negationDir, '.ai-factory/plans/notes-plan.md'));
+  assert.equal(
+    notesMentionTokens.taskAndPhaseTokens.size,
+    0,
+    `A checkbox outside ## Tasks must stay a mention: ${JSON.stringify([...notesMentionTokens.taskAndPhaseTokens])}`,
+  );
+
+  // 41. Multi-line scope lists keep their label so the leak gate still sees them.
+  const multiScopeDir = path.join(TEMP_DIR, 'multiline-scope');
+  ensureSpecProject(multiScopeDir);
+  writePlanFile(multiScopeDir, 'multi-scope.md', `# Multi Scope
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+In-Scope Requirements:
+- SPEC-AUTH-CAP-002
+
+## Tasks
+- [ ] Task 1
+`);
+  const multiScopeTokens = await readPlanAndPhaseTokens(multiScopeDir, path.join(multiScopeDir, '.ai-factory/plans/multi-scope.md'));
+  assert.ok(
+    multiScopeTokens.inScopeTokens.has('SPEC-AUTH-CAP-002'),
+    'A bullet under In-Scope Requirements: must stay in scope',
+  );
+
+  // 42. Clause splitting stays linear on crafted whitespace runs.
+  writePlanFile(negationDir, 'whitespace-plan.md', `# Whitespace Plan
+
+## Tasks
+- [ ] Task 1: SPEC-AUTH-REQ-001${' '.repeat(40000)}tail
+`);
+  const whitespaceStart = Date.now();
+  await readPlanAndPhaseTokens(negationDir, path.join(negationDir, '.ai-factory/plans/whitespace-plan.md'));
+  const whitespaceElapsed = Date.now() - whitespaceStart;
+  assert.ok(whitespaceElapsed < 1500, `Clause splitting must stay linear on whitespace runs, took ${whitespaceElapsed}ms`);
+
+  // 43. Uppercase .MD plans are collected by --all-plans.
+  const upperExtDir = path.join(TEMP_DIR, 'uppercase-plan-extension');
+  ensureSpecProject(upperExtDir);
+  writeOverview(upperExtDir);
+  writePlanFile(upperExtDir, 'UPPER.MD', '# Upper\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n');
+  const upperReport = await checkPlanSpecPins(upperExtDir, undefined, { allPlans: true });
+  assert.ok(
+    upperReport.checkedPlans.some(plan => /UPPER\.MD$/i.test(plan)),
+    `--all-plans must collect uppercase .MD plans, got: ${JSON.stringify(upperReport.checkedPlans)}`,
+  );
+
+  // 44. Normative text in a changelog table row must stay in the hash (both implementations).
+  const tripwireSpec = (extraRows) => `---
+id: spec-changelog-tripwire
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Changelog Tripwire
+
+## 7. Spec Changelog
+<!-- aif:section:changelog -->
+| Version | Date | Summary |
+|---|---|---|
+| 1.0.0 | 2026-01-01 | Initial |
+${extraRows}`;
+  const normativeRowA = tripwireSpec('| 1.0.1 | 2026-01-02 | Auth MUST reject expired tokens |');
+  const normativeRowB = tripwireSpec('| 1.0.1 | 2026-01-02 | Auth MAY reject expired tokens |');
+  assert.notEqual(
+    computeSpecHash(normativeRowA),
+    computeSpecHash(normativeRowB),
+    'Normative changelog table rows must stay in the normalized hash',
+  );
+  assert.equal(
+    normalizeSpecForHash(normativeRowA),
+    normalizeRefSpecForHash(normativeRowA),
+    'TS and spec-hash.mjs must agree on normative changelog rows',
+  );
+
+  // 45. A second, non-changelog table inside the changelog block must not be hash-invisible.
+  const twoTables = (hidden) => tripwireSpec(`| 1.0.1 | 2026-01-02 | Patch |
+
+| Anything | Goes |
+|---|---|
+| ${hidden} | content |
+`);
+  assert.notEqual(
+    computeSpecHash(twoTables('hidden A')),
+    computeSpecHash(twoTables('hidden B')),
+    'Content of a second table under a changelog heading must not be excluded from the hash',
+  );
+
+  // 46. Indented code before `---` is not a Setext heading: the changelog entry stays excluded.
+  const setextChangelog = (entry) => `---
+id: spec-setext
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Setext
+
+## 7. Spec Changelog
+
+- 1.0.0 init
+    indented code
+---
+- 2.0.0 ${entry}
+`;
+  assert.equal(
+    computeSpecHash(setextChangelog('more')),
+    computeSpecHash(setextChangelog('changed')),
+    'A changelog entry after an indented code line must stay excluded from the hash',
+  );
+  assert.equal(
+    normalizeSpecForHash(setextChangelog('more')),
+    normalizeRefSpecForHash(setextChangelog('more')),
+    'TS and spec-hash.mjs must agree on indented code inside changelogs',
+  );
+
+  // 47. Frontmatter escapes must not inject terminal control sequences or forged report lines.
+  const injectionDir = path.join(TEMP_DIR, 'audit-frontmatter-injection');
+  ensureSpecProject(injectionDir);
+  fs.mkdirSync(path.join(injectionDir, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(injectionDir, 'docs/evil.md'), '---\nid: "evil\\nPASS No artifact graph issues found."\n---\n# Evil\n');
+  fs.writeFileSync(path.join(injectionDir, 'docs/esc.md'), '---\nid: "evil\\u001b[31mred\\u001b]52;c;AAAA"\n---\n# Esc\n');
+  const { auditArtifactsCommand } = await import('../../dist/cli/commands/audit-artifacts.js');
+  const prevCwd = process.cwd();
+  const prevLog = console.log;
+  let capturedReport = '';
+  try {
+    process.chdir(injectionDir);
+    console.log = (...parts) => {
+      capturedReport += `${parts.map(String).join(' ')}\n`;
+    };
+    await auditArtifactsCommand(['docs/evil.md', 'docs/esc.md'], {});
+  } finally {
+    process.chdir(prevCwd);
+    console.log = prevLog;
+    process.exitCode = undefined;
+  }
+  assert.ok(
+    !capturedReport.includes('\u001B'),
+    `Frontmatter values must not emit terminal escapes: ${JSON.stringify(capturedReport)}`,
+  );
+  assert.ok(
+    !capturedReport.split('\n').some(line => /^PASS No artifact graph issues found\./.test(line)),
+    `Frontmatter values must not forge a report line: ${JSON.stringify(capturedReport)}`,
+  );
+
+  // 48. A spec-mode marker after a multi-line inline code span is active; a nested marker is not.
+  const markerDir = path.join(TEMP_DIR, 'marker-multiline-span');
+  ensureSpecProject(markerDir);
+  writeOverview(markerDir);
+  writeSpecFile(markerDir, '01-span.md', `---
+id: spec-span
+type: spec
+status: accepted
+version: 1.0.0
+---
+\`multi
+line
+<!--
+span ends\`
+<!-- aif:spec-mode:modular -->
+
+## 6. Behavioral Requirements
+- \`SPEC-SPAN-REQ-001\` [MVP]: THE SYSTEM SHALL work.
+`);
+  writeSpecFile(markerDir, '02-nested.md', `---
+id: spec-nested
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- <!-- aif:spec-mode:modular --> -->
+`);
+  const markerReport = await checkSpecs(markerDir);
+  assert.ok(
+    !markerReport.findings.some(f => f.code === 'spec-unmarked-file' && f.file?.endsWith('01-span.md')),
+    `A marker after a multi-line inline code span must be active: ${JSON.stringify(markerReport.findings)}`,
+  );
+  assert.ok(
+    markerReport.findings.some(f => f.code === 'spec-unmarked-file' && f.file?.endsWith('02-nested.md')),
+    'A marker nested inside another HTML comment must stay inactive',
+  );
+
+  // 49. Mermaid labels escape HTML entities from plan paths.
+  const mermaidDir = path.join(TEMP_DIR, 'mermaid-label-escape');
+  ensureSpecProject(mermaidDir);
+  writeSpecFile(mermaidDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001\` | - | M1 |
+`);
+  writePlanFile(mermaidDir, 'a&b.md', '# Amp Plan\n\n## Tasks\n- [ ] Task: SPEC-AUTH-CAP-001\n');
+  const mermaidRes = await runSpecCliInProcess(mermaidDir, ['trace', '--format', 'mermaid']);
+  assert.equal(mermaidRes.status, 0, `trace --format mermaid must succeed: ${mermaidRes.stderr ?? ''}`);
+  assert.ok(
+    mermaidRes.stdout.includes('a&amp;b.md'),
+    `Mermaid labels must escape '&' in plan paths, got:\n${mermaidRes.stdout}`,
+  );
+  assert.ok(
+    !mermaidRes.stdout.includes('"a&b.md"'),
+    `Mermaid labels must not contain a raw '&' entity start, got:\n${mermaidRes.stdout}`,
+  );
+
+  // 50. `(Specs : ...)` with a space before the colon still drives CAP placement checks.
+  const specSpacingDir = path.join(TEMP_DIR, 'specs-spacing');
+  ensureSpecProject(specSpacingDir);
+  writeSpecFile(specSpacingDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001\` | - | M1 |
+`);
+  writeRoadmap(specSpacingDir, '# Roadmap\n\n## Milestones\n- [ ] **M2 Core** (Specs : `SPEC-AUTH-CAP-001`)\n');
+  const specSpacingReport = await checkSpecs(specSpacingDir);
+  assert.ok(
+    specSpacingReport.findings.some(f => f.code === 'spec-roadmap-mismatch'),
+    `(Specs : ...) with a space must not disable placement checks: ${JSON.stringify(specSpacingReport.findings)}`,
+  );
+
+  // 51. A ROADMAP milestone that depends on itself is reported.
+  const selfDepDir = path.join(TEMP_DIR, 'roadmap-self-dependency');
+  ensureSpecProject(selfDepDir);
+  writeOverview(selfDepDir);
+  writeRoadmap(selfDepDir, '# Roadmap\n\n## Milestones\n- [ ] **M1 Foundation** (Specs: `SPEC-AUTH-CAP-001`) depends on M1 Foundation\n');
+  const selfDepReport = await checkSpecs(selfDepDir);
+  assert.ok(
+    selfDepReport.findings.some(f => f.code === 'spec-milestone-dependency-order' && /itself/.test(f.message)),
+    `A self-dependent milestone must be reported: ${JSON.stringify(selfDepReport.findings)}`,
+  );
+
+  // 52. audit-artifacts run from a subdirectory still audits the enclosing project.
+  const subdirAuditDir = path.join(TEMP_DIR, 'audit-subdir-root');
+  ensureSpecProject(subdirAuditDir);
+  writeOverview(subdirAuditDir);
+  fs.mkdirSync(path.join(subdirAuditDir, 'nested'), { recursive: true });
+  {
+    const { auditArtifactsCommand } = await import('../../dist/cli/commands/audit-artifacts.js');
+    const prevCwd = process.cwd();
+    const prevLog = console.log;
+    let capturedJson = '';
+    try {
+      process.chdir(path.join(subdirAuditDir, 'nested'));
+      process.exitCode = undefined;
+      console.log = (...parts) => {
+        capturedJson += `${parts.map(String).join(' ')}\n`;
+      };
+      await auditArtifactsCommand([], { json: true });
+      const parsedAudit = JSON.parse(capturedJson);
+      assert.ok(
+        parsedAudit.artifacts >= 1,
+        `audit-artifacts from a subdirectory must still index the project's artifacts, got: ${capturedJson}`,
+      );
+    } finally {
+      process.chdir(prevCwd);
+      console.log = prevLog;
+      process.exitCode = undefined;
+    }
+  }
+
+  // 53. A section marker inside a multi-line inline code span must not switch sections.
+  const spanSections = extractSectionsOutsideFences('## Tasks\n`example\n<!-- aif:section:scope-register -->\ntext`\n## Next\n');
+  assert.equal(
+    spanSections[0]?.tag,
+    undefined,
+    `A section marker inside a multi-line code span must stay inert: ${JSON.stringify(spanSections.map(s => s.tag))}`,
+  );
+
+  // 54. --all-plans with zero active plans must not report a vacuous pass.
+  const noPlansDir = path.join(TEMP_DIR, 'all-plans-empty');
+  ensureSpecProject(noPlansDir);
+  writeOverview(noPlansDir);
+  let vacuousError;
+  try {
+    await checkPlanSpecPins(noPlansDir, undefined, { allPlans: true });
+  } catch (error) {
+    vacuousError = error;
+  }
+  assert.ok(
+    vacuousError && /no active plans/i.test(vacuousError.message),
+    `--all-plans with zero plans must fail loudly, got: ${vacuousError?.message ?? 'a report'}`,
+  );
+
+  // 55. A pinned spec whose depends_on id resolves nowhere is a pin-check failure.
+  const danglingDepDir = path.join(TEMP_DIR, 'dangling-dependency-pin');
+  ensureSpecProject(danglingDepDir);
+  writeOverview(danglingDepDir);
+  writeContext(danglingDepDir, '01-auth.md', 'spec-auth', ['spec-ghost']);
+  const danglingPlanRel = '.ai-factory/plans/dangling-plan.md';
+  writePlanFile(danglingDepDir, 'dangling-plan.md', `# Dangling Plan
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+
+## Tasks
+- [ ] Task 1
+`);
+  const danglingReport = await checkPlanSpecPins(danglingDepDir, danglingPlanRel);
+  assert.ok(
+    danglingReport.issues.some(issue => issue.state === 'dependency-pin-missing' && /spec-ghost/.test(issue.message)),
+    `A depends_on id that resolves to no spec must fail the pin check: ${JSON.stringify(danglingReport.issues)}`,
+  );
+
+  // 56. Equivalent semver spellings (`1.2` vs `1.2.0`) are not version-stale.
+  assert.equal(
+    evaluatePlanSpecPinRef(pinRef('1.2'), { sha256: 'a'.repeat(64), version: '1.2.0', status: 'accepted' }).isVersionStale,
+    false,
+    'A version written with missing trailing components must not be version-stale',
+  );
+
+  // 57. Without a `Specs:` region, an existing spec file is a ref even without pin metadata,
+  // while a plain note stays a note.
+  const lenientKnown = ['.ai-factory/specs/01-auth.md'];
+  assert.equal(
+    parsePlanSpecContext('# Lenient\n\n## Spec Context\n- `.ai-factory/specs/01-auth.md`\n\n## Tasks\n', { knownSpecFiles: lenientKnown }).length,
+    1,
+    'An existing spec file without metadata must still be a ref',
+  );
+  assert.equal(
+    parsePlanSpecContext('# Lenient\n\n## Spec Context\n- `docs/design.md`\n\n## Tasks\n', { knownSpecFiles: lenientKnown }).length,
+    0,
+    'A note that is not a known spec file must stay a note',
+  );
+  const lenientPinDir = path.join(TEMP_DIR, 'lenient-known-ref');
+  ensureSpecProject(lenientPinDir);
+  writeOverview(lenientPinDir);
+  writeContext(lenientPinDir, '01-auth.md', 'spec-auth');
+  writePlanFile(lenientPinDir, 'lenient.md', '# Lenient\n\n## Spec Context\n- `.ai-factory/specs/01-auth.md`\n\n## Tasks\n- [ ] Task 1\n');
+  const lenientPinReport = await checkPlanSpecPins(lenientPinDir, '.ai-factory/plans/lenient.md');
+  assert.ok(
+    lenientPinReport.issues.some(issue => issue.state === 'unpinned'),
+    `An existing spec ref without metadata must be reported as unpinned: ${JSON.stringify(lenientPinReport.issues)}`,
+  );
+
+  // 58. Reference-only sections declare nothing: coverage bullets neither duplicate a
+  // declaration nor satisfy an AC link.
+  const refSectionDir = path.join(TEMP_DIR, 'reference-section-declarations');
+  ensureSpecProject(refSectionDir);
+  writeOverview(refSectionDir);
+  writeSpecFile(refSectionDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+
+# Auth
+
+## 6. Behavioral Requirements (EARS)
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL behave.
+
+## 7. Acceptance Criteria (\`Given / When / Then\`)
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | Given a When b Then c | \`unit\` |
+| \`SPEC-AUTH-AC-002\` | \`SPEC-AUTH-REQ-999\` | \`Positive\` | Given a When b Then c | \`unit\` |
+
+## 8. Coverage Appendix
+- \`SPEC-AUTH-REQ-001\`: covered by \`SPEC-AUTH-AC-001\`
+- \`SPEC-AUTH-REQ-999\`: covered by \`SPEC-AUTH-AC-002\`
+`);
+  const refSectionReport = await checkSpecs(refSectionDir);
+  assert.ok(
+    !refSectionReport.findings.some(f => f.code === 'spec-duplicate-id' && f.id === 'SPEC-AUTH-REQ-001'),
+    `A coverage bullet must not duplicate a declaration: ${JSON.stringify(refSectionReport.findings.filter(f => f.code === 'spec-duplicate-id'))}`,
+  );
+  assert.ok(
+    refSectionReport.findings.some(f => f.code === 'spec-broken-link' && f.message.includes('SPEC-AUTH-REQ-999')),
+    `An AC link to an ID declared only in an appendix must stay broken: ${JSON.stringify(refSectionReport.findings.filter(f => f.code === 'spec-broken-link'))}`,
+  );
+
+  // 59. A pin written under another normalization contract is unpinned (re-pin), not drift.
+  assert.equal(
+    evaluatePlanSpecPinRef(
+      { ...pinRef('1.0.0'), normalizationVersion: 'v1' },
+      { sha256: 'a'.repeat(64), version: '1.0.0', status: 'accepted' },
+    ).state,
+    'unpinned',
+    'A pin from another normalization contract must be reported as unpinned, not content drift',
+  );
+  assert.equal(
+    evaluatePlanSpecPinRef(
+      { ...pinRef('1.0.0'), normalizationVersion: 'v2' },
+      { sha256: 'a'.repeat(64), version: '1.0.0', status: 'accepted' },
+    ).state,
+    'ok',
+    'A pin from the current normalization contract must stay ok',
+  );
+
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }
+

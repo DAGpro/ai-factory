@@ -4,6 +4,7 @@ import * as semver from 'semver';
 import type { ParsedPlanSpecRef, SpecPaths } from './types.js';
 import { readTextFile } from '../../utils/fs.js';
 import { logDebug } from './log.js';
+import { SPEC_HASH_NORMALIZATION_VERSION } from './hashing.js';
 import {
   compareCodePoints,
   countMarkerOccurrences,
@@ -82,7 +83,13 @@ export function findSpecContextRefRegion(
 /**
  * Parse pinned `## Spec Context` references from a plan markdown file (ignoring fenced code blocks and HTML comments).
  */
-export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
+export function parsePlanSpecContext(
+  planContent: string,
+  options: { knownSpecFiles?: Iterable<string> } = {},
+): ParsedPlanSpecRef[] {
+  const knownSpecFiles = new Set(
+    [...(options.knownSpecFiles ?? [])].map(file => file.replaceAll('\\', '/').replace(/^\.\//, '')),
+  );
   const scanned = scanMarkdownLines(planContent);
   const headingIndex = scanned.findIndex(
     entry => !entry.inFence && /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i.test(entry.outside),
@@ -106,12 +113,20 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
 
     const pushRef = (rawFile: string, meta: string): void => {
       const specFile = rawFile.replaceAll('\\', '/');
-      // Without a `Specs:` region, only entries carrying pin metadata are references;
-      // a bare `- \`docs/note.md\`` bullet is a note, not a pin.
-      if (refRegion === null && !/(?:Version|Status|SHA256|Norm):/i.test(meta)) return;
+      // Without a `Specs:` region, entries carrying pin metadata are references, and so are
+      // paths that resolve to existing spec files (an unpinned ref must still be checked).
+      // A bare `- \`docs/note.md\`` bullet is a note, not a pin.
+      if (
+        refRegion === null &&
+        !/(?:Version|Status|SHA256|Norm):/i.test(meta) &&
+        !knownSpecFiles.has(specFile.replace(/^\.\//, ''))
+      ) {
+        return;
+      }
       const versionMatch = meta.match(/Version:\s*([^,\s)]+)/i);
       const statusMatch = meta.match(/Status:\s*([A-Za-z0-9_-]+)/i);
       const shaTokenMatch = meta.match(/SHA256:\s*([^,\s)]+)/i);
+      const normMatch = meta.match(/Norm:\s*([^,\s)]+)/i);
       const rawSha256 = shaTokenMatch?.[1]?.trim();
       const pinnedSha256 = rawSha256 && SHA256_HEX_RE.test(rawSha256) ? rawSha256.toLowerCase() : undefined;
       refs.push({
@@ -120,6 +135,7 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
         pinnedStatus: statusMatch?.[1]?.toLowerCase(),
         pinnedSha256,
         rawSha256,
+        normalizationVersion: normMatch?.[1]?.trim(),
         hasMetadataBlock: Boolean(meta),
       });
     };
@@ -134,7 +150,7 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
       const connector = parsedOnLine ? slice.match(/^\s*(?:,|;|and|и)\s+/i) : null;
       if (parsedOnLine && !connector) break;
       const offset = connector ? connector[0].length : 0;
-      const match = slice.slice(offset).match(/^`([^`]+\.md)`(?:\s*\(([^)]*)\))?/);
+      const match = slice.slice(offset).match(/^`([^`]+\.md)`(?:\s*\(([^)]*)\))?/i);
       if (!match) break;
       cursor += offset + match[0].length;
       parsedOnLine = true;
@@ -143,7 +159,7 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
     if (parsedOnLine) continue;
 
     // Lenient fallback for hand-written entries without backticks (`- path/to/spec.md (Version: …)`).
-    const lenient = rest.match(/^([^\s`]+\.md)\s*(?:\(([^)]*)\))?\s*$/);
+    const lenient = rest.match(/^([^\s`]+\.md)\s*(?:\(([^)]*)\))?\s*$/i);
     if (lenient) pushRef(lenient[1], lenient[2] ?? '');
   }
   return refs;
@@ -152,11 +168,11 @@ export function parsePlanSpecContext(planContent: string): ParsedPlanSpecRef[] {
 const NEGATIVE_GUARDRAIL_LINE_RE =
   /^\s*(?:[-*+]\s*(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?(?:Deferred\s*\(Backlog\)|Excluded\s*\(Out of Scope\)|Out of Scope|Deferred|Excluded|Отложено(?:\s*\(Backlog\))?|Исключено(?:\s*\(Out of Scope\))?|Вне\s+области(?:\s*\(Out of Scope\))?|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外):/i;
 const ACTIVE_NEGATIVE_TRIGGER_RE =
-  /(?:\b(?:do|does|did|must|should|shall|will|would|can|could|may|might)\s+not\s+implement\b|won't\s+implement\b|can't\s+implement\b|cannot\s+implement\b|never\s+implement\b|don't\s+implement\b|doesn't\s+implement\b|didn't\s+implement\b|(?:^|[^\p{L}\p{N}_])(?:не\s+реализовывать|не\s+внедрять|не\s+добавлять|запрещено\s+реализовывать)(?=$|[^\p{L}\p{N}_]))/iu;
+  /(?:\b(?:do|does|did|must|should|shall|will|would|can|could|may|might)\s+not\s+(?:implement|add|create|ship|include|introduce|touch)\b|won't\s+(?:implement|add|ship)\b|can't\s+(?:implement|add)\b|cannot\s+(?:implement|add)\b|never\s+(?:implement|add|ship)\b|don't\s+(?:implement|add)\b|doesn't\s+(?:implement|add)\b|didn't\s+(?:implement|add)\b|\b(?:but|except)\s+not\b|\bwithout\b|\bskip(?:ping)?\b|(?:^|[^\p{L}\p{N}_])(?:не\s+реализовывать|не\s+внедрять|не\s+добавлять|запрещено\s+реализовывать)(?=$|[^\p{L}\p{N}_]))/iu;
 // Passive prohibitions put the subject before the trigger ("SPEC-X must not be implemented"),
 // so the clause holding the trigger must not count as positive scope.
 const PASSIVE_NEGATIVE_TRIGGER_RE =
-  /(?:\b(?:must|should|shall|will|would|can|could|may|might)\s+not\s+(?:be\s+)?implemented\b|won't\s+be\s+implemented\b|can't\s+be\s+implemented\b|cannot\s+be\s+implemented\b|never\s+(?:be\s+)?implemented\b|(?:^|[^\p{L}\p{N}_])(?:не\s+(?:должен|должна|должно|следует)\s+(?:быть\s+)?(?:реализов|внедр|добавл)\p{L}*|не\s+подлежит\s+реализации)(?=$|[^\p{L}\p{N}_]))/iu;
+  /(?:\b(?:must|should|shall|will|would|can|could|may|might)\s+not\s+(?:be\s+|get\s+)?implemented\b|won't\s+be\s+implemented\b|can't\s+be\s+implemented\b|cannot\s+be\s+implemented\b|never\s+(?:be\s+)?implemented\b|(?:^|[^\p{L}\p{N}_])(?:не\s+(?:должен|должна|должно|следует)\s+(?:быть\s+)?(?:реализов|внедр|добавл)\p{L}*|не\s+подлежит\s+реализации)(?=$|[^\p{L}\p{N}_]))/iu;
 const CLAUSE_BOUNDARY_RE =
   /(?:[.!?;](?=\s|$)|[,;]?\s*\b(?:but|however|yet|although|whereas|но|однако)\b\s*)/gi;
 const CLAUSE_SPLIT_RE =
@@ -181,6 +197,11 @@ function firstAtOrAfter(sorted: number[], target: number): number | undefined {
  * "X must not be implemented and Y must be implemented" yields a positive second clause.
  */
 function splitIntoClauses(line: string): string[] {
+  // Collapse whitespace runs before splitting: the separator regex backtracks over `\s*`, which
+  // is quadratic on crafted runs (a 1 MB line of spaces hangs the whole spec command). After
+  // collapsing, every run is one character and the same regex is linear. Clauses only feed
+  // classification and token extraction, so the lost spacing carries no meaning.
+  line = line.replace(/\s+/g, ' ');
   const clauses: string[] = [];
   let last = 0;
   CLAUSE_SPLIT_RE.lastIndex = 0;
@@ -307,6 +328,7 @@ interface PlanScanState {
   phaseTaskState: 'done' | 'pending' | null;
   currentTaskState: 'done' | 'pending' | null;
   outOfSectionCheckboxIndent: number | null;
+  specContextSource: 'in-scope' | 'ext-reserved' | 'deferred' | 'excluded' | null;
   pendingTaskTag: boolean;
   inHtmlComment: boolean;
 }
@@ -324,6 +346,7 @@ function createInitialPlanScanState(): PlanScanState {
     phaseTaskState: null,
     currentTaskState: null,
     outOfSectionCheckboxIndent: null,
+    specContextSource: null,
     pendingTaskTag: false,
     inHtmlComment: false,
   };
@@ -346,6 +369,7 @@ function applyPlanH2Heading(
     : null;
   state.currentTaskState = state.phaseTaskState;
   state.outOfSectionCheckboxIndent = null;
+  state.specContextSource = null;
   state.inSpecContext = /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i.test(trimmed);
   state.inSkippedH2 = !state.inSpecContext && isSkippedChecklistH2(trimmed);
   const inlineHeadingTags = extractInlineHeadingSectionTags(trimmed);
@@ -388,10 +412,28 @@ function scanPositivePlanBodyLine(
             ? 'excluded'
             : null;
     if (source) {
+      state.specContextSource = source;
       const tokens = extractSpecTokens(activeLine);
       if (tokens.length > 0 && onMatch({ lineNo, line: activeLine, source, taskState: null, tokens })) {
         return true;
       }
+      return false;
+    }
+    // Multi-line scope lists (`In-Scope Requirements:` followed by bullets) continue the last
+    // label; without this a `[Backlog]` reference on its own bullet bypasses the leak gate.
+    if (state.specContextSource) {
+      if (/^ {0,3}#{1,6}\s+/.test(activeTrimmed)) {
+        state.specContextSource = null;
+        return false;
+      }
+      if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(activeLine)) {
+        const tokens = extractSpecTokens(activeLine);
+        if (tokens.length > 0 && onMatch({ lineNo, line: activeLine, source: state.specContextSource, taskState: null, tokens })) {
+          return true;
+        }
+        return false;
+      }
+      if (activeTrimmed !== '') state.specContextSource = null;
     }
     return false;
   }
@@ -442,11 +484,14 @@ function scanPositivePlanBodyLine(
       state.currentTaskState = checkboxMatch[1].toLowerCase() === 'x' ? 'done' : 'pending';
       state.outOfSectionCheckboxIndent = null;
     } else {
-      // A checkbox outside Tasks is an ordinary mention; it must not flip task done/pending state.
+      // A checkbox outside Tasks is an ordinary mention: it must not flip task done/pending
+      // state, and it must not count as implementation evidence for spec tokens.
       state.outOfSectionCheckboxIndent = indent;
+      return false;
     }
   } else if (state.outOfSectionCheckboxIndent !== null && indent > state.outOfSectionCheckboxIndent) {
-    // Indented sub-bullet/continuation under an out-of-section checklist item inherits its state.
+    // Indented sub-bullet/continuation under an out-of-section checklist item inherits its
+    // state: it is still scanned so a scope leak cannot hide under a Notes checklist.
   } else {
     state.outOfSectionCheckboxIndent = null;
     if (!state.inTaskSection) {
@@ -893,7 +938,7 @@ export async function collectActivePlanFiles(canonicalRoot: string, paths: SpecP
   if (await fs.pathExists(paths.plansDir)) {
     const entries = await fs.readdir(paths.plansDir, { withFileTypes: true });
     for (const entry of entries) {
-      if ((entry.isFile() || entry.isSymbolicLink()) && entry.name.endsWith('.md')) {
+      if ((entry.isFile() || entry.isSymbolicLink()) && /\.md$/i.test(entry.name)) {
         const candidatePath = path.join(paths.plansDir, entry.name);
         let canonicalPlan: string;
         try {
@@ -938,15 +983,9 @@ export async function collectActivePlanFiles(canonicalRoot: string, paths: SpecP
           logDebug('Skipping escaping plan directory symlink in plansDir', { dir: entry.name });
           continue;
         }
-        // A directory alias must resolve to a direct child of plansDir: `plans/x -> docs/` would
-        // otherwise smuggle an arbitrary project directory in as a plan bundle.
-        if (path.dirname(canonicalDir) !== paths.plansDir) {
-          logDebug('Skipping plan directory alias outside canonical bundle shape', {
-            dir: entry.name,
-            canonicalDir,
-          });
-          continue;
-        }
+        // Directory aliases may point anywhere inside the project: the bundle-shape check below
+        // (index.md as a direct child with exactly one ultra marker) is what decides whether the
+        // target is a plan bundle, so `plans/x -> docs/` cannot smuggle a non-bundle directory in.
         const dirStat = await fs.stat(canonicalDir);
         if (!dirStat.isDirectory()) continue;
 
@@ -1006,12 +1045,23 @@ export interface EvaluatedPlanSpecPin {
  * Shared pin-metadata and drift state machine used by both `checkSpecs` and `checkPlanSpecPins`.
  */
 function versionsEqual(pinned: string, current: string): boolean {
-  const cleanPinned = pinned.trim().replace(/^v/i, '');
-  const cleanCurrent = current.trim().replace(/^v/i, '');
+  // Pad short numeric forms (`1.2` -> `1.2.0`) so the same release written with missing
+  // trailing components is not reported as stale; non-numeric forms stay string-compared.
+  const normalizeVersion = (value: string): string => {
+    const clean = value.trim().replace(/^v/i, '');
+    const match = clean.match(/^(\d+)(?:\.(\d+))?(?:\.(\d+))?(.*)$/);
+    if (!match) return clean;
+    const [, major, minor = '0', patch = '0', rest] = match;
+    const padded = `${major}.${minor}.${patch}${rest}`;
+    return semver.valid(padded) ? padded : clean;
+  };
+  const cleanPinned = normalizeVersion(pinned);
+  const cleanCurrent = normalizeVersion(current);
+  if (cleanPinned === cleanCurrent) return true;
   if (semver.valid(cleanPinned) && semver.valid(cleanCurrent)) {
     return semver.eq(cleanPinned, cleanCurrent);
   }
-  return cleanPinned === cleanCurrent;
+  return false;
 }
 
 export function evaluatePlanSpecPinRef(
@@ -1026,7 +1076,11 @@ export function evaluatePlanSpecPinRef(
       ref.pinnedSha256,
   );
   const isUnverifiedOrUnpinned =
-    !ref.rawSha256 || ref.rawSha256.toLowerCase() === 'unverified';
+    !ref.rawSha256 ||
+    ref.rawSha256.toLowerCase() === 'unverified' ||
+    // A digest pinned under another normalization contract cannot be verified against the
+    // current one: treat it as unpinned (re-pin), not as content drift.
+    Boolean(ref.normalizationVersion && ref.normalizationVersion.toLowerCase() !== SPEC_HASH_NORMALIZATION_VERSION);
   const isMalformedMetadata =
     !isUnverifiedOrUnpinned && !hasValidPinFormat;
   const isSuperseded = currentStatus === 'superseded';

@@ -129,6 +129,7 @@ export interface ParsedPlanSpecRef {
   pinnedStatus?: string;
   pinnedSha256?: string;
   rawSha256?: string;
+  normalizationVersion?: string;
   hasMetadataBlock: boolean;
 }
 

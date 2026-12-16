@@ -15,11 +15,13 @@ export interface FrontmatterSplit {
  */
 export function splitFrontmatter(
   content: string,
-  options: { normalizeLineEndings?: boolean } = {},
+  options: { normalizeLineEndings?: boolean; stripBom?: boolean } = {},
 ): FrontmatterSplit | null {
   // Callers that already normalized line endings (spec hashing) must opt out: a second
   // `\r\n` pass would turn `\r\r\n` into `\n` here but not in the bundled spec-hash mirror.
-  const withoutBom = content.replace(/^\uFEFF/, '');
+  // The BOM strip is also opt-out: the spec hashing path already stripped exactly one BOM, and
+  // stripping a second one here made `\uFEFF\uFEFF---` hash differently from the mirror.
+  const withoutBom = options.stripBom === false ? content : content.replace(/^\uFEFF/, '');
   const normalized = options.normalizeLineEndings === false ? withoutBom : withoutBom.replace(/\r\n/g, '\n');
   if (!normalized.startsWith('---\n')) return null;
 

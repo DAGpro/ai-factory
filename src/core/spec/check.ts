@@ -61,7 +61,7 @@ import {
   tryResolveExternalSpec,
   VALID_SPEC_STATUSES,
 } from './shared.js';
-import { isKnownNonChangelogHeading, isStructuredChangelogLines, KNOWN_NON_CHANGELOG_TAGS, NORMATIVE_CHANGELOG_CONTENT_RE } from './hashing.js';
+import { isKnownNonChangelogHeading, isStructuredChangelogLines, KNOWN_NON_CHANGELOG_TAGS, NORMATIVE_CHANGELOG_CONTENT_RE, SPEC_HASH_NORMALIZATION_VERSION } from './hashing.js';
 import { visibleSectionLines, stripInlineCodeSpans } from './markdown.js';
 import {
   extractRoadmapMilestoneDependencies,
@@ -1420,6 +1420,16 @@ function checkRoadmapAlignment(
         });
         continue;
       }
+      if (dependency.name === entry.name) {
+        findings.push({
+          level: 'warn',
+          file: roadmapRel,
+          line: entry.line,
+          code: 'spec-milestone-dependency-order',
+          message: `Milestone "${entry.name}" depends on itself; remove the self-dependency.`,
+        });
+        continue;
+      }
       if (!dependency.done && dependency.order > entry.order) {
         findings.push({
           level: 'warn',
@@ -1440,7 +1450,7 @@ function checkRoadmapAlignment(
   }
   const milestoneForCap = new Map<string, string>();
   for (const entry of milestoneEntries) {
-    const specsMatch = entry.rawLine.match(/\(Specs:([^)]*)\)/i);
+    const specsMatch = entry.rawLine.match(/\(Specs\s*:([^)]*)\)/i);
     if (!specsMatch) continue;
     for (const token of extractSpecTokens(specsMatch[1])) {
       if (!isCapId(token)) continue;
@@ -1982,12 +1992,18 @@ async function checkPlanSpecIntegrity(
         });
       }
       if (isUnverifiedOrUnpinned) {
+        const normalizationMismatch = Boolean(
+          ref.normalizationVersion &&
+          ref.normalizationVersion.toLowerCase() !== SPEC_HASH_NORMALIZATION_VERSION,
+        );
         findings.push({
           level: policyGateLevel,
           file: planRel,
           ...refLineProp,
           code: 'spec-unpinned',
-          message: `Plan reference to "${normalizedRef}" lacks a verified SHA256 pin.`,
+          message: normalizationMismatch
+            ? `Plan reference to "${normalizedRef}" was pinned with normalization ${ref.normalizationVersion}, but the current contract is ${SPEC_HASH_NORMALIZATION_VERSION}; re-pin it.`
+            : `Plan reference to "${normalizedRef}" lacks a verified SHA256 pin.`,
         });
       } else if (isMalformedMetadata) {
         findings.push({

@@ -24,8 +24,10 @@ import {
 export const SPEC_HASH_NORMALIZATION_VERSION = 'v2';
 // A changelog section is excluded from the hash, so requirement-shaped text hidden inside one
 // would be invisible to pin drift. Keep such a section in the hash (and fail it in spec check).
-// Mirrored byte-for-byte in spec-hash.mjs.
-export const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b/i;
+// Covers English modals (SHALL/MUST/SHOULD/NEVER/ALWAYS, case-insensitive) and common Russian
+// obligation words, since artifact language is configurable. Mirrored byte-for-byte in
+// spec-hash.mjs.
+export const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b|\b(?:shall|must|should|never|always)\b|(?:^|[^\p{L}\p{N}_])(?:должен|должна|должно|должны|обязан|обязана|обязано|следует|запрещено|нельзя)(?=$|[^\p{L}\p{N}_])/iu;
 
 // A changelog entry starts with a version or a date (`1.2.3`, `v1.2.3`, `[1.2.3]`,
 // `2026-12-15`, `15.12.2026`). Free-form prose is not a changelog entry and stays in the hash.
@@ -40,18 +42,25 @@ const CHANGELOG_TABLE_HEADER_RE = /(?:version|date|дата|версия|change|
  */
 export function isStructuredChangelogLines(lines: string[]): boolean {
   let previousWasEntry = false;
-  let previousTableLine = '';
-  let tableHeaderSeen = false;
-  let tableHeaderValid = false;
+  let inTable = false;
+  let previousTableRowWasEntry = false;
+
+  // A table row is an entry when one of its cells starts with a version or a date.
+  const tableRowHasEntry = (row: string): boolean =>
+    row.split('|').some(cell => CHANGELOG_ENTRY_RE.test(cell.trim()));
 
   for (const raw of lines) {
     const trimmed = raw.trim();
     if (!trimmed) {
       previousWasEntry = false;
+      inTable = false;
+      previousTableRowWasEntry = false;
       continue;
     }
     if (/^ {0,3}#{1,2}\s+/.test(raw)) {
       previousWasEntry = false;
+      inTable = false;
+      previousTableRowWasEntry = false;
       continue;
     }
     if (/^<!--/.test(trimmed) || /-->\s*$/.test(trimmed) || /^<!--[\s\S]*-->$/.test(trimmed)) {
@@ -60,20 +69,39 @@ export function isStructuredChangelogLines(lines: string[]): boolean {
     }
     if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
       previousWasEntry = false;
+      inTable = false;
+      previousTableRowWasEntry = false;
       continue;
     }
     if (trimmed.startsWith('|')) {
-      if (isMarkdownSeparatorRow(trimmed)) {
-        if (!tableHeaderSeen) {
-          tableHeaderSeen = true;
-          tableHeaderValid = CHANGELOG_TABLE_HEADER_RE.test(previousTableLine);
+      if (!inTable) {
+        inTable = true;
+        // A new table: a changelog-shaped header row, or a headerless row that is itself an
+        // entry. Anything else is free-form and could hide a contract change.
+        if (CHANGELOG_TABLE_HEADER_RE.test(trimmed)) {
+          previousTableRowWasEntry = false;
+          previousWasEntry = false;
+          continue;
         }
-      } else {
-        previousTableLine = trimmed;
+        if (!tableRowHasEntry(trimmed)) return false;
+        previousTableRowWasEntry = true;
+        previousWasEntry = false;
+        continue;
       }
+      if (isMarkdownSeparatorRow(trimmed)) {
+        previousWasEntry = false;
+        continue;
+      }
+      // Data rows must be entries (or continuation of one): free-form rows could hide a
+      // contract change in a section that is excluded from the hash.
+      const hasEntry = tableRowHasEntry(trimmed);
+      if (!hasEntry && !previousTableRowWasEntry) return false;
+      previousTableRowWasEntry = hasEntry;
       previousWasEntry = false;
       continue;
     }
+    inTable = false;
+    previousTableRowWasEntry = false;
     const bullet = trimmed.match(/^(?:[-*+]|\d+[.)])\s+(.*)$/);
     if (bullet) {
       if (!CHANGELOG_ENTRY_RE.test(bullet[1].trim())) return false;
@@ -84,7 +112,6 @@ export function isStructuredChangelogLines(lines: string[]): boolean {
     return false;
   }
 
-  if (tableHeaderSeen && !tableHeaderValid) return false;
   return true;
 }
 const CHANGELOG_HEADING_ALIASES = [
@@ -489,8 +516,9 @@ export function toStringArray(value: unknown): string[] {
 }
 
 export function extractFrontmatterSplit(normalizedLf: string): { rawYaml: string; body: string } | null {
-  // `normalizedLf` already went through stripBomAndNormalizeLf; do not normalize twice.
-  return splitFrontmatter(normalizedLf, { normalizeLineEndings: false });
+  // `normalizedLf` already went through stripBomAndNormalizeLf; do not normalize twice
+  // (line endings or BOM) or the result diverges from the spec-hash mirror.
+  return splitFrontmatter(normalizedLf, { normalizeLineEndings: false, stripBom: false });
 }
 
 export function stripYamlInlineComment(value: string): string {
