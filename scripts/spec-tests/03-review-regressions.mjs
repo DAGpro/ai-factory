@@ -528,6 +528,22 @@ supersedes: [spec-v0]
   const emptySpecsRes = await runSpecCliInProcess(scopedDir, ['pin', identityPlanRel, '--specs', '', '--dry-run']);
   assert.equal(emptySpecsRes.status, 1, 'spec pin --specs "" must fail with exit code 1');
 
+  // Comma-separated --specs paths carrying directory separators must split into a list
+  const csvPlanRel = '.ai-factory/plans/csv-specs.md';
+  fs.writeFileSync(path.join(scopedDir, csvPlanRel), '# CSV Plan\n\n## Tasks\n- [ ] Task 1\n');
+  const csvSpecsRes = await runSpecCliInProcess(scopedDir, [
+    'pin', csvPlanRel,
+    '--specs', '.ai-factory/specs/00-overview.md,.ai-factory/specs/01-auth.md',
+    '--dry-run', '--json',
+  ]);
+  assert.equal(csvSpecsRes.status, 0, `spec pin --specs <csv paths> must succeed, got:\n${csvSpecsRes.stdout}\n${csvSpecsRes.stderr}`);
+  const csvPinReport = JSON.parse(csvSpecsRes.stdout);
+  assert.ok(
+    csvPinReport.pinned.some(p => p.file.endsWith('00-overview.md')) &&
+      csvPinReport.pinned.some(p => p.file.endsWith('01-auth.md')),
+    `Comma-separated --specs must pin both paths, got: ${JSON.stringify(csvPinReport.pinned)}`,
+  );
+
   // Pre-heading prose clears pending section tag, and empty section tag does not leak to following section
   const tagLeakDir = path.join(TEMP_DIR, 'section-tag-leak');
   ensureSpecsDir(tagLeakDir);

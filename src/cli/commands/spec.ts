@@ -1,5 +1,7 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
+import path from 'path';
+import fs from 'fs-extra';
 import {
   analyzeSpecImpact,
   checkPlanSpecPins,
@@ -478,7 +480,7 @@ export function registerSpecCommands(program: Command): void {
     .command('pin [planPath]')
     .description('Deterministically generate, refresh, or verify ## Spec Context (versions, statuses, normalized SHA-256) in a plan')
     .option('--dir <specsDir>', 'Override paths.specs directory')
-    .option('--specs <files>', 'Explicit spec file paths to pin (comma-separated or repeatable)', collectMultiOption, [])
+    .option('--specs <files>', 'Explicit spec file paths to pin (comma-separated or repeatable; an existing path containing a comma stays whole)', collectMultiOption, [])
     .option('--context <contexts>', 'Context slugs or IDs to pin alongside 00-overview.md (comma-separated or repeatable)', collectMultiOption, [])
     .option('--dry-run', 'Preview generated ## Spec Context without modifying the plan file')
     .option('--prune', 'Allow dropping missing, inactive, superseded, or explicitly unselected spec references from ## Spec Context')
@@ -531,9 +533,17 @@ export function registerSpecCommands(program: Command): void {
         if (!resolvedPlanPath) {
           throw new Error('Missing required argument <planPath> (or pass --check --all-plans).');
         }
-        const rawSpecs = normalizeMultiOption(options.specs, '--specs');
-        const normalizedSpecs = rawSpecs
-          ? await Promise.all(rawSpecs.map(s => resolveSpecInputPath(cwd, projectRoot, s)))
+        const rawSpecs = normalizeMultiOption(options.specs, '--specs', { splitCommas: false });
+        // Paths contain separators, so the generic "no slash means comma list" heuristic never
+        // split documented `--specs a/x.md,b/y.md` lists. A comma is a separator unless the whole
+        // value is an existing path: `dir/a,b.md` is a legal file name and stays one path.
+        const expandedSpecs = rawSpecs?.flatMap(value => {
+          if (!value.includes(',')) return [value];
+          if (fs.existsSync(path.resolve(cwd, value))) return [value];
+          return value.split(',').map(part => part.trim()).filter(Boolean);
+        });
+        const normalizedSpecs = expandedSpecs
+          ? await Promise.all(expandedSpecs.map(s => resolveSpecInputPath(cwd, projectRoot, s)))
           : undefined;
         const report = await pinPlanSpecContext(projectRoot, resolvedPlanPath, {
           specs: normalizedSpecs,
