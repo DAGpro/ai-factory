@@ -174,6 +174,18 @@ await writeManifest({ ...base, commands: [{ name: 'evil', description: '', modul
 await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /resolves outside the extension directory/,
   'command modules reached through a symlink must not escape the extension directory');
 
+await writeManifest({ ...base, agentFiles: [{ runtime: 'claude', source: 'escape-assets/context.md', target: 'escape-agent.md' }] });
+await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /resolves outside the extension directory/,
+  'agent file sources reached through a symlink must not escape the extension directory');
+
+await writeManifest({ ...base, skills: ['escape-assets'] });
+await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /resolves outside the extension directory/,
+  'skill roots reached through a symlink must not escape the extension directory');
+
+await writeManifest({ ...base, replaces: { 'escape-assets': 'aif-plan' } });
+await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /resolves outside the extension directory/,
+  'replacement skill roots reached through a symlink must not escape the extension directory');
+
 if (process.platform !== 'win32') {
   await fs.symlink(path.join(outsideAssets, 'context.md'), path.join(extDir, 'escape-file.md'));
   await writeManifest({ ...base, injections: [{ target: 'aif', position: 'append', file: 'escape-file.md' }] });

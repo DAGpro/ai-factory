@@ -462,6 +462,18 @@ async function assertExtensionAssetPathsConfined(extensionDir: string, manifest:
       assets.push({ label: `MCP server "${server.key}" template`, relativePath: server.template });
     }
   }
+  for (const agentFile of manifest.agentFiles ?? []) {
+    assets.push({
+      label: `agent file source for runtime "${agentFile.runtime}"`,
+      relativePath: agentFile.source,
+    });
+  }
+  for (const skillPath of manifest.skills ?? []) {
+    assets.push({ label: `skill "${skillPath}"`, relativePath: skillPath });
+  }
+  for (const skillPath of Object.keys(manifest.replaces ?? {})) {
+    assets.push({ label: `replacement skill "${skillPath}"`, relativePath: skillPath });
+  }
 
   for (const asset of assets) {
     const absolute = path.resolve(extensionDir, asset.relativePath);
@@ -590,8 +602,23 @@ function validateExtensionManifest(manifest: ExtensionManifest): void {
   }
 
   if (manifest.replaces) {
-    for (const baseSkillName of Object.values(manifest.replaces)) {
+    if (typeof manifest.replaces !== 'object' || Array.isArray(manifest.replaces)) {
+      throw new Error('replaces must be a mapping from extension skill paths to base skill names.');
+    }
+    for (const [extSkillPath, baseSkillName] of Object.entries(manifest.replaces)) {
+      if (!isSafeRelativeAssetPath(extSkillPath)) {
+        throw new Error(`Extension replacement skill path ${JSON.stringify(extSkillPath)} is unsafe: skills must resolve inside the extension directory.`);
+      }
       validateSkillName(baseSkillName);
+    }
+  }
+
+  if (manifest.skills !== undefined) {
+    if (!Array.isArray(manifest.skills)) throw new Error('skills must be an array.');
+    for (const skillPath of manifest.skills) {
+      if (typeof skillPath !== 'string' || !isSafeRelativeAssetPath(skillPath)) {
+        throw new Error(`Extension skill path ${JSON.stringify(skillPath)} is unsafe: skills must resolve inside the extension directory.`);
+      }
     }
   }
 
