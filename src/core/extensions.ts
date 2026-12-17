@@ -436,6 +436,51 @@ function isSafeRelativeAssetPath(filePath: string): boolean {
   return !normalized.split('/').some(segment => segment === '..' || segment.length === 0);
 }
 
+function isPathInsideDirectory(directory: string, candidate: string): boolean {
+  const relative = path.relative(directory, candidate);
+  if (relative === '') return true;
+  if (path.isAbsolute(relative)) return false;
+  return relative.split(/[\\/]/)[0] !== '..';
+}
+
+/**
+ * A lexical path check cannot see symlinks: `assets/context.md -> ../../../.env` passes
+ * isSafeRelativeAssetPath but reads outside the extension. Resolve every referenced asset
+ * and reject targets whose canonical path leaves the canonical extension directory.
+ */
+async function assertExtensionAssetPathsConfined(extensionDir: string, manifest: ExtensionManifest): Promise<void> {
+  const canonicalDir = await fs.realpath(extensionDir);
+  const assets: Array<{ label: string; relativePath: string }> = [];
+  for (const command of manifest.commands ?? []) {
+    assets.push({ label: `command "${command.name}" module`, relativePath: command.module });
+  }
+  for (const injection of manifest.injections ?? []) {
+    assets.push({ label: `injection for "${injection.target}"`, relativePath: injection.file });
+  }
+  for (const server of manifest.mcpServers ?? []) {
+    if (typeof server.template === 'string') {
+      assets.push({ label: `MCP server "${server.key}" template`, relativePath: server.template });
+    }
+  }
+
+  for (const asset of assets) {
+    const absolute = path.resolve(extensionDir, asset.relativePath);
+    if (!await fs.pathExists(absolute)) continue;
+    const canonical = await fs.realpath(absolute);
+    if (!isPathInsideDirectory(canonicalDir, canonical)) {
+      logExtension('warn', '[FIX] Extension asset resolves outside its directory', {
+        extension: manifest.name,
+        asset: asset.label,
+        relativePath: asset.relativePath,
+        resolved: canonical,
+      });
+      throw new Error(
+        `Extension "${manifest.name}" ${asset.label} resolves outside the extension directory via a symlink: "${asset.relativePath}" -> "${canonical}".`,
+      );
+    }
+  }
+}
+
 function isCanonicalRelativeAssetPath(filePath: string): boolean {
   const normalized = path.posix.normalize(filePath.replaceAll('\\', '/'));
   return normalized === filePath;
@@ -685,6 +730,7 @@ export async function loadExtensionManifest(
     manifest = normalizeLegacyExtensionManifestTargets(manifest, extensionDir);
   }
   validateExtensionManifest(manifest);
+  await assertExtensionAssetPathsConfined(extensionDir, manifest);
   return manifest;
 }
 

@@ -151,6 +151,41 @@ await writeManifest({ ...base, commands: [{ name: 'safe', description: '', modul
 const loaded = await loadAllExtensions(project, ['aif-ext-evil']);
 assert.equal(loaded.length, 1, 'a safe manifest must still load');
 
+// Symlinked assets must not escape the extension directory (junction works without privileges on Windows).
+const outsideAssets = await fs.mkdtemp(path.join(os.tmpdir(), 'aif-ext-outside-assets-'));
+await fs.writeFile(path.join(outsideAssets, 'context.md'), 'outside content');
+const insideAssets = path.join(extDir, 'inside-assets');
+await fs.mkdir(insideAssets, { recursive: true });
+await fs.writeFile(path.join(insideAssets, 'context.md'), 'inside content');
+const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+await fs.symlink(outsideAssets, path.join(extDir, 'escape-assets'), linkType);
+await fs.symlink(insideAssets, path.join(extDir, 'internal-assets'), linkType);
+
+await writeManifest({ ...base, injections: [{ target: 'aif', position: 'append', file: 'escape-assets/context.md' }] });
+await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /resolves outside the extension directory/,
+  'injection files reached through a symlink must not escape the extension directory');
+
+await writeManifest({ ...base, mcpServers: [{ key: 'x', template: 'escape-assets/context.md' }] });
+await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /resolves outside the extension directory/,
+  'MCP templates reached through a symlink must not escape the extension directory');
+
+await fs.writeFile(path.join(outsideAssets, 'evil.js'), 'export function register() {}');
+await writeManifest({ ...base, commands: [{ name: 'evil', description: '', module: 'escape-assets/evil.js' }] });
+await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /resolves outside the extension directory/,
+  'command modules reached through a symlink must not escape the extension directory');
+
+if (process.platform !== 'win32') {
+  await fs.symlink(path.join(outsideAssets, 'context.md'), path.join(extDir, 'escape-file.md'));
+  await writeManifest({ ...base, injections: [{ target: 'aif', position: 'append', file: 'escape-file.md' }] });
+  await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /resolves outside the extension directory/,
+    'a single-file symlink must not escape the extension directory');
+}
+
+await writeManifest({ ...base, injections: [{ target: 'aif', position: 'append', file: 'internal-assets/context.md' }] });
+const loadedInternal = await loadAllExtensions(project, ['aif-ext-evil']);
+assert.equal(loadedInternal.length, 1, 'a symlink that stays inside the extension directory must still load');
+
+await fs.rm(outsideAssets, { recursive: true, force: true });
 await fs.rm(project, { recursive: true, force: true });
 console.log('extension manifest confinement tests passed');
 EOF
@@ -175,6 +210,34 @@ await assert.rejects(
   'a settings file with invalid JSON must be reported, not silently replaced',
 );
 assert.equal(await fs.readFile(settingsPath, 'utf8'), broken, 'invalid settings JSON must be preserved byte-for-byte');
+
+for (const [label, raw] of [['an array', '[]'], ['null', 'null'], ['a string', '"keep-me"']]) {
+  await fs.writeFile(settingsPath, raw);
+  await assert.rejects(
+    () => configureMcp(project, { filesystem: true }, 'universal'),
+    /must contain a JSON object at the root/,
+    `a settings file whose root is ${label} must be reported, not silently replaced`,
+  );
+  assert.equal(await fs.readFile(settingsPath, 'utf8'), raw, `settings file with ${label} root must be preserved`);
+}
+
+if (process.platform !== 'win32' && typeof process.getuid === 'function' && process.getuid() !== 0) {
+  const guarded = '{\n  "mcpServers": { "mine": { "command": "keep-me" } }\n}\n';
+  await fs.writeFile(settingsPath, guarded);
+  await fs.chmod(settingsPath, 0o000);
+  try {
+    await assert.rejects(
+      () => configureMcp(project, { filesystem: true }, 'universal'),
+      /exists but could not be read/,
+      'an unreadable settings file must be reported, not silently replaced',
+    );
+  } finally {
+    await fs.chmod(settingsPath, 0o644);
+  }
+  assert.equal(await fs.readFile(settingsPath, 'utf8'), guarded, 'unreadable settings JSON must be preserved');
+} else {
+  console.log('WARN: unreadable settings-file test requires POSIX permissions; skipped');
+}
 
 await fs.writeFile(settingsPath, '{\n  "mcpServers": { "mine": { "command": "keep-me" } }\n}\n');
 await configureMcp(project, { filesystem: true }, 'universal');
