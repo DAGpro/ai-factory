@@ -208,7 +208,7 @@ Current task: #4 - Implement search service
 
 ### Task execution
 
-Before each plan-backed task, read [execution and requirement consistency](references/IMPLEMENT-TASK.md) and the full task/ultra phase. Resolve requirements against committed Research Context; live research remains drift-only. On clear conflicts emit `ERROR [requirement-conflict]`, leave the task pending, and STOP; autonomous Handoff returns `handoff_outcome: blocked_external` without a completion/review transition.
+Before each plan-backed task, read [execution and requirement consistency](references/IMPLEMENT-TASK.md) and the full task/ultra phase. Resolve requirements against committed Research Context and `## Spec Context`; live research remains drift-only. On clear conflicts or a blocking spec gap emit `ERROR [requirement-conflict]` or `ERROR [spec-gap]` (route spec gaps to `/aif-roadmap ultra update` in manual mode), leave the task pending, and STOP; autonomous Handoff returns `handoff_outcome: blocked_external` without a completion/review transition.
 
 Before ordinary execution, check whether the actual task checkbox is marked with
 `<!-- aif:task-kind:commit -->` immediately above it. Route marked commit tasks

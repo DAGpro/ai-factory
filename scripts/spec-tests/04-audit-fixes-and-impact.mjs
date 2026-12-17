@@ -107,8 +107,9 @@ depends_on: [spec-secret]
     try {
       fs.symlinkSync(path.join(extEscOutside, 'secret-spec.md'), path.join(extOnlyDir, 'docs/specs/escaped-sibling.md'));
       extSibSymlinkOk = true;
-    } catch {
+    } catch (err) {
       extSibSymlinkOk = false;
+      console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping escaping sibling symlink test`);
     }
     if (extSibSymlinkOk) {
       await assert.rejects(
@@ -163,8 +164,9 @@ Guardrail only.
       path.join(singularPlanDir, '.ai-factory/specs/00-alias.md'),
     );
     specDirAliasOk = true;
-  } catch {
+  } catch (err) {
     specDirAliasOk = false;
+    console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping spec dir alias dedup test`);
   }
   if (specDirAliasOk) {
     const dedupPlanRel = '.ai-factory/plans/dedup-alias.md';

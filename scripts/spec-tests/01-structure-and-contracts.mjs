@@ -235,7 +235,7 @@ export async function runPart1(ctx) {
     'aif-implement must route spec gaps in manual mode to /aif-roadmap ultra update');
 
   const verifySkill = read('skills/aif-verify/SKILL.md');
-  assertSkillAuthorizesSpecTooling('aif-verify', verifySkill);
+  assertSkillAuthorizesSpecTooling('aif-verify', verifySkill, { readOnly: true });
   assert.ok(
     verifySkill.includes('Bash(ai-factory spec pin --check *)') && !verifySkill.includes('Bash(ai-factory spec *)'),
     'aif-verify must authorize read-only spec commands only (pin --check, never pin writes)',
@@ -978,8 +978,9 @@ Body v2
     try {
       fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(symlinkDir, '.ai-factory/specs/01-escape.md'));
       symlinkCreated = true;
-    } catch {
+    } catch (err) {
       symlinkCreated = false;
+      console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping escaping spec symlink test`);
     }
     if (symlinkCreated) {
       const escReport = await checkSpecs(symlinkDir);
@@ -1000,8 +1001,9 @@ Body v2
   try {
     fs.symlinkSync(brokenTarget, path.join(brokenLinkDir, '.ai-factory/specs/01-broken.md'));
     brokenLinkCreated = true;
-  } catch {
+  } catch (err) {
     brokenLinkCreated = false;
+    console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping broken spec symlink test`);
   }
   fs.rmSync(brokenTarget, { force: true });
   if (brokenLinkCreated) {

@@ -968,7 +968,7 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
     `text trace must show per-milestone aggregates, got: ${metadataGuardMilestone.stdout}`);
 
   const implementSkill = read('skills/aif-implement/SKILL.md');
-  assertSkillAuthorizesSpecTooling('aif-implement', implementSkill);
+  assertSkillAuthorizesSpecTooling('aif-implement', implementSkill, { readOnly: true });
   assert.ok(
     implementSkill.includes('Bash(ai-factory spec pin --check *)') && !implementSkill.includes('Bash(ai-factory spec *)'),
     'aif-implement must authorize read-only spec commands only (pin --check, never pin writes)',
@@ -982,6 +982,22 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
     assert.equal(specHashCaseOut.status, 'ok',
       'spec-hash.mjs must run when invoked through a differently-cased Windows path');
   }
+
+  // The helper anchors the project boundary at the enclosing project like `ai-factory spec
+  // hash`: from a subdirectory, cwd-relative inputs inside the project are accepted and the
+  // reported paths stay project-root-relative instead of being rejected as "outside project".
+  const metadataGuardSubdir = path.join(metadataGuardDir, 'nested', 'deeper');
+  fs.mkdirSync(metadataGuardSubdir, { recursive: true });
+  const specRelFromSubdir = path
+    .relative(metadataGuardSubdir, path.join(metadataGuardDir, '.ai-factory/specs/00-overview.md'))
+    .replaceAll('\\', '/');
+  const specHashFromSubdir = JSON.parse(execFileSync(process.execPath, [
+    path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs'), '--json', specRelFromSubdir,
+  ], { cwd: metadataGuardSubdir, encoding: 'utf8' }));
+  assert.equal(specHashFromSubdir.status, 'ok',
+    'spec-hash.mjs must accept cwd-relative spec paths that stay inside the enclosing project');
+  assert.equal(specHashFromSubdir.files[0]?.file, '.ai-factory/specs/00-overview.md',
+    'spec-hash.mjs must report paths relative to the project root, not the cwd');
 
   const statusPlainDir = path.join(TEMP_DIR, 'status-no-version');
   ensureSpecsDir(statusPlainDir);

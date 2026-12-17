@@ -1029,23 +1029,40 @@ if (isMain) {
     process.exit(1);
   }
 
-  // Standalone helper resolves paths relative to process.cwd() (unlike `ai-factory spec hash`, which locates the project root).
-  const canonicalRoot = fs.realpathSync(process.cwd());
+  // Standalone helper: inputs are cwd-relative, but the project boundary (and reported paths)
+  // anchor at the enclosing project like `ai-factory spec hash`, so running from a
+  // subdirectory with project-root-relative paths does not fail with "outside project".
+  const findProjectRoot = (startDir) => {
+    let cursor = startDir;
+    while (true) {
+      try {
+        if (fs.statSync(path.join(cursor, '.ai-factory')).isDirectory()) return cursor;
+      } catch {
+        // Missing or unreadable .ai-factory entry; continue walking upward.
+      }
+      if (fs.existsSync(path.join(cursor, '.git'))) return cursor;
+      const parent = path.dirname(cursor);
+      if (parent === cursor) return startDir;
+      cursor = parent;
+    }
+  };
+  const cwd = fs.realpathSync(process.cwd());
+  const projectRoot = findProjectRoot(cwd);
   const results = [];
   for (const file of files) {
-    const abs = path.resolve(canonicalRoot, file);
-    if (!isInsideProject(canonicalRoot, abs) || !fs.existsSync(abs)) {
+    const abs = path.resolve(cwd, file);
+    if (!isInsideProject(projectRoot, abs) || !fs.existsSync(abs)) {
       console.error(`Spec file not found or outside project: ${file}`);
       process.exit(1);
     }
     const real = fs.realpathSync(abs);
-    if (!isInsideProject(canonicalRoot, real)) {
+    if (!isInsideProject(projectRoot, real)) {
       console.error(`Spec file escapes project via symlink: ${file}`);
       process.exit(1);
     }
     const content = fs.readFileSync(real, 'utf8');
     const sha256 = computeSpecHash(content);
-    const rel = path.relative(canonicalRoot, real).replaceAll('\\', '/');
+    const rel = path.relative(projectRoot, real).replaceAll('\\', '/');
     results.push({ file: rel, sha256 });
   }
 

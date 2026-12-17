@@ -34,6 +34,15 @@ AI Factory 2.x previously documented `paths.specs` as an unused placeholder for 
 - `status` governs downstream authority: `accepted` is binding, `draft` triggers `WARN [spec-draft]` (blocking under `workflow.spec_policy: required`), and `superseded` is historical-only.
 - Unmarked markdown files (such as legacy archived plans) trigger a stop in `/aif-roadmap ultra` and ask the user whether to preserve them untouched alongside, relocate/archive them first, or configure a different `paths.specs` directory — `/aif-roadmap ultra` never overwrites or deletes unrecognized files. When `paths.specs` contains only unmarked legacy files with no active specs, `ai-factory spec check` treats the spec suite as inactive (`WARN [spec-inactive-dir]`, or `FAIL` under `workflow.spec_policy: required`). A file that carries the modular marker but has invalid or non-spec YAML frontmatter is a broken spec, not a legacy file, and fails as `FAIL [spec-invalid-frontmatter]`.
 
+### Spec Changelog Contract (`## Spec Changelog`)
+
+The normalized `SHA256` excludes only a **structured** changelog, so pin drift cannot hide a contract change inside it:
+
+- A line is a changelog entry when it is a bullet starting with a version-like number or a date (`- 1.2.0: ...`, `- v1.2.0 ...`, `- [1.2.0] ...`, `- 2026-12-15 ...`, `- 15.12.2026 ...`) with indented continuation lines, a table whose header names version/date/change/summary/author (with data rows carrying a version or a date), comments/markers, blank lines, or horizontal rules.
+- Anything else - free-form prose, subsections, normative `SHALL`/`MUST`/`NEVER`/... text (English or Russian), or `SPEC-*` declarations - stays inside the normalized hash and is reported by `ai-factory spec check` as `spec-changelog-unexpected-content`.
+- A `<!-- aif:section:changelog -->` marker alone never excludes a section: the heading must itself read as a changelog (`## Changelog`, `## Журнал изменений`, ...), and the marker cannot be attached to a normative section.
+- The standalone `spec-hash.mjs` mirror implements the same contract; parity is covered by `npm run test:spec`.
+
 ## Pre-Spec Discovery & Three-Layer Methodology
 
 Before creating `00-overview.md` or proposing bounded contexts, `/aif-roadmap ultra init` runs an **Adaptive Domain Discovery, Benchmarking & Clarification** step:

@@ -249,8 +249,9 @@ Specs:
       fs.symlinkSync(path.join(symlinkPlanDir, 'shared-plans/linked-plan.md'), path.join(symlinkPlanDir, '.ai-factory/plans/linked.md'));
       fs.symlinkSync(path.join(outsidePlanDir, 'outside-plan.md'), path.join(symlinkPlanDir, '.ai-factory/plans/escaped.md'));
       planSymlinkOk = true;
-    } catch {
+    } catch (err) {
       planSymlinkOk = false;
+      console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping plans-dir symlink test`);
     }
     if (planSymlinkOk) {
       const symPlanCheck = await checkSpecs(symlinkPlanDir);
@@ -612,10 +613,15 @@ Implements SPEC-TAG-REQ-001 and SPEC-TAG-AC-001.
 `);
   let ultraDirSymlinkOk = false;
   try {
-    fs.symlinkSync(sharedUltraTarget, path.join(tagLeakDir, '.ai-factory/plans/linked-ultra'), 'dir');
+    fs.symlinkSync(
+      sharedUltraTarget,
+      path.join(tagLeakDir, '.ai-factory/plans/linked-ultra'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
     ultraDirSymlinkOk = true;
-  } catch {
+  } catch (err) {
     ultraDirSymlinkOk = false;
+    console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping symlinked ultra bundle trace test`);
   }
   if (ultraDirSymlinkOk) {
     const symUltraTrace = await traceSpecs(tagLeakDir);
@@ -707,8 +713,9 @@ Guardrail only.
   try {
     fs.symlinkSync(path.join(TEMP_DIR, 'nonexistent-outside-target.md'), brokenSpecLink);
     brokenSymlinkCreated = true;
-  } catch {
+  } catch (err) {
     brokenSymlinkCreated = false;
+    console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping broken escaping symlink test`);
   }
   if (brokenSymlinkCreated) {
     writePlanFile(headingTraceDir, 'broken-ref.md', `# Broken Ref

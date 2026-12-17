@@ -180,7 +180,10 @@ export async function resolveSpecProjectRoot(startDir: string): Promise<string> 
       // Missing or unreadable .ai-factory entry; continue walking upward.
     }
     if (await fs.pathExists(path.join(cursor, '.git'))) {
-      return canonicalStart;
+      // The enclosing repository is the project root. Returning canonicalStart here made
+      // default paths cwd-dependent for repositories without a .ai-factory directory.
+      logDebug('[FIX] Resolved spec project root at git boundary', { startDir: canonicalStart, root: cursor });
+      return cursor;
     }
     const parent = path.dirname(cursor);
     if (parent === cursor) {

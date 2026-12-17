@@ -727,6 +727,10 @@ supersedes: [spec-auth]
     'Requirements Reconciliation must not mark SPEC-BILLING-CAP-001 as covered',
   );
   assert.ok(
+    scopedReTrace.capabilities.some(c => c.capId === 'SPEC-BILLING-CAP-002'),
+    'SPEC-BILLING-CAP-002 must be present before asserting its plan attribution',
+  );
+  assert.ok(
     !scopedReTrace.capabilities.find(c => c.capId === 'SPEC-BILLING-CAP-002')?.plans.includes(notifyPlanRel),
     'Re-pinned notify plan must not be attributed to SPEC-BILLING-CAP-002',
   );

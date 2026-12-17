@@ -115,15 +115,41 @@ export function writeConfig(projectDir, content) {
 
 /**
  * Every spec-aware skill must authorize both hashing entrypoints: the CLI and the bundled helper.
+ * Only the frontmatter `allowed-tools` line grants permissions - a prose mention must not pass.
+ * With `{ readOnly: true }`, every `ai-factory spec` allowance must be a read-only subcommand.
  */
-export function assertSkillAuthorizesSpecTooling(skillName, source) {
-  const specHashAllowances = [...source.matchAll(/Bash\(node ([^)\n]*spec-hash\.mjs \*)\)/g)].map(m => m[1]);
+export function assertSkillAuthorizesSpecTooling(skillName, source, options = {}) {
+  const frontmatter = source.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/);
+  assert.ok(frontmatter, `${skillName} must have YAML frontmatter`);
+  const fmLines = frontmatter[1].split(/\r?\n/);
+  const start = fmLines.findIndex(line => /^allowed-tools:/.test(line));
+  assert.ok(start >= 0, `${skillName} must declare allowed-tools`);
+  const allowedToolLines = [fmLines[start]];
+  for (let i = start + 1; i < fmLines.length && /^\s+\S/.test(fmLines[i]); i += 1) {
+    allowedToolLines.push(fmLines[i]);
+  }
+  const allowedTools = allowedToolLines.join(' ');
+
+  const specHashAllowances = [...allowedTools.matchAll(/Bash\(node ("?[^)\n]*spec-hash\.mjs"? \*)\)/g)].map(m => m[1]);
   assert.ok(
-    /Bash\(ai-factory spec [^)]*\)/.test(source) &&
-      !source.includes('Bash(node *spec-hash.mjs*)') &&
-      (source.includes('Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *)') ||
-        source.includes('Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *)')) &&
+    /Bash\(ai-factory spec [^)]*\)/.test(allowedTools) &&
+      !allowedTools.includes('Bash(node *spec-hash.mjs*)') &&
+      (allowedTools.includes('Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *)') ||
+        allowedTools.includes('Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *)')) &&
+      specHashAllowances.length > 0 &&
       specHashAllowances.every(allowance => allowance.includes('{{skills_dir}}')),
     `${skillName} must authorize ai-factory spec and {{skills_dir}}-anchored spec-hash.mjs only (no cwd-relative execution)`,
   );
+
+  if (options.readOnly) {
+    const readOnlyPrefixes = ['hash', 'check', 'status', 'trace', 'impact', 'pin --check'];
+    const specAllowances = [...allowedTools.matchAll(/Bash\(ai-factory spec ([^)]*)\)/g)].map(m => m[1].trim());
+    assert.ok(specAllowances.length > 0, `${skillName} must authorize at least one ai-factory spec command`);
+    for (const allowance of specAllowances) {
+      assert.ok(
+        readOnlyPrefixes.some(prefix => allowance === prefix || allowance.startsWith(`${prefix} `)),
+        `${skillName} must not authorize write-capable spec command "ai-factory spec ${allowance}"`,
+      );
+    }
+  }
 }

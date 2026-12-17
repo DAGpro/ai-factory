@@ -1982,6 +1982,7 @@ async function checkPlanSpecIntegrity(
     }
 
     const resolvedPinnedRels = new Set<string>();
+    const externalPinnedRels = new Set<string>();
     for (const ref of refs) {
       const refLine =
         findLineNumber(planContent, ref.specFile, { startAfterHeading: /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i, isFilename: true }) ??
@@ -1994,6 +1995,7 @@ async function checkPlanSpecIntegrity(
         if (externalResolved.ok) {
           current = externalResolved.entry;
           fileHashes.set(normalizedRef, current);
+          externalPinnedRels.add(normalizedRef);
           logDebug('Resolved external active spec reference in checkSpecs', {
             planRel,
             specFile: normalizedRef,
@@ -2105,6 +2107,24 @@ async function checkPlanSpecIntegrity(
         currentSha256: current.sha256,
         state,
       });
+    }
+
+    // An unresolved depends_on id cannot be pinned or verified. `pin --check` already fails
+    // it; the audit used to stay silent for externally resolved pinned specs because they are
+    // not part of the discovered frontmatter graph.
+    const knownSpecIds = new Set(
+      [...fileHashes.values()].map(info => info.id).filter((id): id is string => Boolean(id)),
+    );
+    for (const rel of externalPinnedRels) {
+      for (const depId of fileHashes.get(rel)?.dependsOn ?? []) {
+        if (knownSpecIds.has(depId)) continue;
+        findings.push({
+          level: policyGateLevel,
+          file: planRel,
+          code: 'spec-context-invalid',
+          message: `Pinned spec "${rel}" declares depends_on "${depId}", which does not resolve to any spec in ${specsDirRel}; the pin closure cannot be verified.`,
+        });
+      }
     }
 
     for (const dep of findUnpinnedTransitiveDependencies(resolvedPinnedRels, fileHashes)) {
