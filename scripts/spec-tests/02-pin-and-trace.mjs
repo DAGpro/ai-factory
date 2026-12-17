@@ -148,6 +148,16 @@ Covers SPEC-AUTH-AC-001 and SPEC-AUTH-AC-099.
   assert.equal(traceReservedReport.summary.extCovered, 0);
   assert.equal(traceReservedReport.summary.extReserved, 1);
 
+  // A task mentioning only the deferred CAP ID must NOT count as extension-seam implementation.
+  fs.writeFileSync(
+    phase01Path,
+    `${originalPhase01}\n- [ ] Implement SPEC-AUTH-CAP-003\n`,
+  );
+  const traceCapOnlyReport = await traceSpecs(tracePinDir);
+  assert.equal(traceCapOnlyReport.summary.extCovered, 0, 'CAP-only task must not mark an extension point as covered');
+  assert.equal(traceCapOnlyReport.summary.extReserved, 1, 'CAP-only task must keep the extension point reserved');
+  fs.writeFileSync(phase01Path, originalPhase01);
+
   let traceStrictStatus = 0;
   try {
     execFileSync(process.execPath, [cliPath, 'spec', 'trace', '--strict', '--json'], {
@@ -812,6 +822,42 @@ Specs:
     repinnedCurated.specContextBlock.includes('In-Scope Requirements: SPEC-AUTH-CAP-001\n') &&
       repinnedCurated.specContextBlock.includes('Extension Points Reserved: —\n'),
     `Re-pin without flags must preserve curated In-Scope and Extension Points Reserved: —, got:\n${repinnedCurated.specContextBlock}`,
+  );
+
+  // A spec path containing a space must not duplicate its pin line on every re-pin: the
+  // canonical pin line has to be recognized as parsed and regenerated, not preserved.
+  const spacedSpecDir = path.join(TEMP_DIR, 'spaced-spec-pin');
+  ensureSpecProject(spacedSpecDir);
+  writeSpecFile(spacedSpecDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+`);
+  writeSpecFile(spacedSpecDir, '01-auth context.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Auth
+`);
+  const spacedPlanRel = '.ai-factory/plans/spaced.md';
+  fs.writeFileSync(path.join(spacedSpecDir, spacedPlanRel), '# Spaced Plan\n\n## Tasks\n- [ ] Task 1\n');
+  await pinPlanSpecContext(spacedSpecDir, spacedPlanRel);
+  const spacedRepin = await pinPlanSpecContext(spacedSpecDir, spacedPlanRel);
+  const spacedRepinAgain = await pinPlanSpecContext(spacedSpecDir, spacedPlanRel);
+  const spacedPlanText = fs.readFileSync(path.join(spacedSpecDir, spacedPlanRel), 'utf8');
+  assert.equal(spacedRepin.updated, false, 'Re-pin of a spec path with a space must be a no-op');
+  assert.equal(spacedRepinAgain.updated, false, 'Repeated re-pin of a spec path with a space must stay a no-op');
+  assert.equal(
+    (spacedPlanText.match(/01-auth context\.md/g) ?? []).length,
+    1,
+    `A spec path with a space must be pinned exactly once, got:\n${spacedPlanText}`,
   );
 
   // Explicit --specs selection without 00-overview.md must not wipe curated scope lines

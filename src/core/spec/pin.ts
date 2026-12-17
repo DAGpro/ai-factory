@@ -812,7 +812,13 @@ export async function pinPlanSpecContext(
       // Anything else that merely looks like a pin (a pin above the `Specs:` label, a note with
       // `(Version: …)`, a duplicated label's tail) must survive: dropping it lost spec
       // references silently while `--check` still passed.
-      const candidateFiles = [...line.matchAll(/[^\s`()<>]+\.md/gi)].map(m => m[0].replaceAll('\\', '/'));
+      // Backticked refs are matched as whole code spans: a spec path may contain spaces or
+      // punctuation, and whitespace-splitting made the canonical line look unparsed, so every
+      // re-pin appended a duplicate. Bare `.md` tokens outside backticks still count.
+      const backtickedFiles = [...line.matchAll(/`([^`]+\.md)`/gi)].map(m => m[1].replaceAll('\\', '/'));
+      const bareFiles = [...line.replace(/`[^`]+\.md`/gi, ' ').matchAll(/[^\s`()<>]+\.md/gi)]
+        .map(m => m[0].replaceAll('\\', '/'));
+      const candidateFiles = [...backtickedFiles, ...bareFiles];
       const allCandidatesParsed =
         candidateFiles.length > 0 && candidateFiles.every(file => parsedRefFiles.has(file));
       if (!inSubsection && isPinLikeSpecContextLine(line) && inRefRegion && allCandidatesParsed) {

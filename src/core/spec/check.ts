@@ -1268,12 +1268,30 @@ async function checkSpecsWithContext(
         }
 
         if (row.statusTag === 'mvp') {
-          const hasDeclaredReq = linkedTokens.some(
+          const rowReqTokens = linkedTokens.filter(
             token => activeDeclaredIds.has(token) && REQ_LIKE_SPEC_ID_RE.test(token),
           );
-          const hasDeclaredAc = linkedTokens.some(
+          const rowAcTokens = linkedTokens.filter(
             token => activeDeclaredIds.has(token) && /^SPEC-[A-Z0-9-]+-AC-\d+$/.test(token),
           );
+          // A linked AC only counts when it verifies one of the row's requirements: an AC for
+          // a different requirement made the capability look covered while nothing verified
+          // its REQ. ACs whose metadata is unavailable (e.g. declared in the overview) are
+          // kept, since the mismatch cannot be proven.
+          const acVerifiesRowReq = (acId: string): boolean => {
+            const ac = allAcRows.find(rowAc => rowAc.acId === acId);
+            return !ac || ac.linkedReqIds.some(reqId => rowReqTokens.includes(reqId));
+          };
+          const hasDeclaredReq = rowReqTokens.length > 0;
+          const hasDeclaredAc = rowAcTokens.some(acVerifiesRowReq);
+          const mismatchedAcs = rowAcTokens.filter(acId => !acVerifiesRowReq(acId));
+          if (mismatchedAcs.length > 0) {
+            logDebug('[FIX] [MVP] capability links ACs that verify none of its requirements', {
+              capId: row.capId,
+              mismatchedAcs,
+              rowReqTokens,
+            });
+          }
           if (!hasDeclaredReq || !hasDeclaredAc) {
             findings.push({
               level: 'fail',
@@ -1281,7 +1299,11 @@ async function checkSpecsWithContext(
               ...optionalLineProp(row.capId ? findLineNumber(overviewContent, row.capId) : undefined),
               id: row.capId,
               code: 'spec-mvp-missing-links',
-              message: `[MVP] capability ${row.capId ?? '(unknown)'} must link both an existing REQ/INV/NFR and an existing AC in Linked Reqs.`,
+              message: !hasDeclaredReq
+                ? `[MVP] capability ${row.capId ?? '(unknown)'} must link an existing REQ/INV/NFR in Linked Reqs.`
+                : rowAcTokens.length > 0
+                  ? `[MVP] capability ${row.capId ?? '(unknown)'} links acceptance criterion(s) ${mismatchedAcs.join(', ')} that verify none of its requirements (${rowReqTokens.join(', ')}); link an AC that verifies one of them.`
+                  : `[MVP] capability ${row.capId ?? '(unknown)'} must link an existing AC in Linked Reqs.`,
             });
           }
 

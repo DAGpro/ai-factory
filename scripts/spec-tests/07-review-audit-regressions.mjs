@@ -933,6 +933,21 @@ depends_on: [spec-overview]
     'Context-less non-NFR IDs (SPEC-AC-001/SPEC-REQ-001) must be rejected consistently across token extraction and consumers',
   );
   assert.deepEqual(
+    extractSpecTokens('SPEC-AUTH-REQ-001-999'),
+    [],
+    'A numeric tail after a complete ID must not silently resolve to the ID prefix',
+  );
+  assert.deepEqual(
+    extractSpecTokens('SPEC-AUTH-REQ-001-FOO'),
+    [],
+    'An uppercase non-SPEC tail after a complete ID must not silently resolve to the ID prefix',
+  );
+  assert.deepEqual(
+    extractSpecTokens('SPEC-AUTH-REQ-001-based approach'),
+    ['SPEC-AUTH-REQ-001'],
+    'A lowercase prose suffix after a complete ID must keep the reference',
+  );
+  assert.deepEqual(
     extractSpecTokens('SPEC-API-SPEC-REQ-001 SPEC-MYSPEC-CAP-001 SPEC-NFR-SPEC-001 SPEC-SPEC-REQ-001 SPEC-FOO-SPEC-NFR-AUTH-001 SPEC-AUTH-CAP-001-SPEC-AUTH-AC-001 SPEC--SPEC-AUTH-REQ-001'),
     ['SPEC-API-SPEC-REQ-001', 'SPEC-MYSPEC-CAP-001', 'SPEC-NFR-SPEC-001', 'SPEC-SPEC-REQ-001', 'SPEC-NFR-AUTH-001', 'SPEC-AUTH-CAP-001', 'SPEC-AUTH-AC-001', 'SPEC-AUTH-REQ-001'],
     'extractSpecTokens must preserve valid SPEC IDs whose context segment contains SPEC as well as nested SPEC-NFR and concatenated/broken tokens',
