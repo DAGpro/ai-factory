@@ -73,7 +73,7 @@ Rationale: [one sentence]
 Specs:
 - `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v2)
 - `.ai-factory/specs/01-<context>.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v2)
-In-Scope Requirements: SPEC-<CTX>-CAP-001, SPEC-<CTX>-REQ-001, SPEC-<CTX>-INV-001, SPEC-NFR-PAGE-001
+In-Scope Requirements: SPEC-<CTX>-CAP-001, SPEC-<CTX>-REQ-001, SPEC-<CTX>-INV-001, SPEC-APP-NFR-001
 Extension Points Reserved: SPEC-<CTX>-EXT-001 (<PortOrField>)
 Deferred (Backlog): SPEC-<CTX>-CAP-003
 Excluded (Out of Scope): SPEC-<CTX>-CAP-004

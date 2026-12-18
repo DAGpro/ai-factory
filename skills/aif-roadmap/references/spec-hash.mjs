@@ -181,7 +181,7 @@ function isStructuredChangelogLines(lines) {
 
 function isKnownNonChangelogHeading(headingLine) {
   if (isContextsMapHeading(headingLine)) return true;
-  return /^ {0,3}##\s+(?:\d+[.)]\s*)?(?:Product Goal|Domain Glossary|Cross-Context Interactions|Master Scope Register|Cross-Cutting Non-Functional Requirements|Purpose and Boundaries|Layer 1|Layer 2|Layer 3\s*[—–-]\s*Extensions|Entity Lifecycles|Behavioral Requirements|Acceptance Criteria|Open Questions|Цель продукта|Глоссарий|Взаимодействие контекстов|Мастер-реестр границ|Нефункциональные требования|Назначение и границы|Уровень 1|Уровень 2|Уровень 3|Жизненные циклы|Поведенческие требования|Критерии при[её]мки|Открытые вопросы|Produktziel|Domänenglossar|Kontextübergreifende Interaktionen|Master-Scope-Register|Übergreifende nicht-funktionale Anforderungen|Zweck und Grenzen|Ebene 1|Ebene 2|Ebene 3|Entitätslebenszyklen|Verhaltensanforderungen|Akzeptanzkriterien|Offene Fragen|Objectif produit|Glossaire du domaine|Interactions inter-contextes|Registre de portée|Exigences non fonctionnelles|Objectif et limites|Couche 1|Couche 2|Couche 3|Cycles de vie|Exigences comportementales|Critères d['’]acceptation|Questions ouvertes|Objetivo del producto|Glosario del dominio|Interacciones entre contextos|Registro maestro de alcance|Requisitos no funcionales|Propósito y límites|Capa 1|Capa 2|Capa 3|Ciclos de vida|Requisitos de comportamiento|Criterios de aceptación|Preguntas abiertas|产品目标|领域词汇表|跨上下文交互|主范围登记表|非功能性需求|目的与边界|第1层|第2层|第3层|实体生命周期|行为需求|验收标准|未决问题)(?=$|[\s,:(/—–-])/i.test(
+  return /^ {0,3}##\s+(?:\d+[.)]\s*)?(?:Product Goal|Domain Glossary|Cross-Context Interactions|Master Scope Register|Cross-Cutting Non-Functional Requirements|Cross-Cutting Requirements|Сквозные требования|Übergreifende Anforderungen|Exigences transverses|Requisitos transversales|横切需求|Purpose and Boundaries|Layer 1|Layer 2|Layer 3\s*[—–-]\s*Extensions|Entity Lifecycles|Behavioral Requirements|Acceptance Criteria|Open Questions|Цель продукта|Глоссарий|Взаимодействие контекстов|Мастер-реестр границ|Нефункциональные требования|Назначение и границы|Уровень 1|Уровень 2|Уровень 3|Жизненные циклы|Поведенческие требования|Критерии при[её]мки|Открытые вопросы|Produktziel|Domänenglossar|Kontextübergreifende Interaktionen|Master-Scope-Register|Übergreifende nicht-funktionale Anforderungen|Zweck und Grenzen|Ebene 1|Ebene 2|Ebene 3|Entitätslebenszyklen|Verhaltensanforderungen|Akzeptanzkriterien|Offene Fragen|Objectif produit|Glossaire du domaine|Interactions inter-contextes|Registre de portée|Exigences non fonctionnelles|Objectif et limites|Couche 1|Couche 2|Couche 3|Cycles de vie|Exigences comportementales|Critères d['’]acceptation|Questions ouvertes|Objetivo del producto|Glosario del dominio|Interacciones entre contextos|Registro maestro de alcance|Requisitos no funcionales|Propósito y límites|Capa 1|Capa 2|Capa 3|Ciclos de vida|Requisitos de comportamiento|Criterios de aceptación|Preguntas abiertas|产品目标|领域词汇表|跨上下文交互|主范围登记表|非功能性需求|目的与边界|第1层|第2层|第3层|实体生命周期|行为需求|验收标准|未决问题)(?=$|[\s,:(/—–-])/i.test(
     headingLine.trim(),
   );
 }
@@ -700,17 +700,23 @@ function stripChangelogSectionsOutsideFences(body) {
     // Only a `##` section adopts a trailing marker: carrying it onto an H1 would drop
     // unrelated top-level content from the hash.
     const nextHeading = blocks[i + 1].headingLine ?? '';
-    const nextInlineTags = nextHeading ? extractInlineHeadingSectionTags(nextHeading) : [];
     const markerTag = match ? match[1].toLowerCase() : '';
-    const nextConflictsWithChangelog =
-      markerTag === 'changelog' &&
-      (isKnownNonChangelogHeading(nextHeading) ||
-        nextInlineTags.some(t => KNOWN_NON_CHANGELOG_TAGS.has(t)));
+    // A marker placed before a heading may only tag the section it names: a changelog marker
+    // must precede a changelog heading and a contexts-map marker must precede a contexts map.
+    // Heading aliases are localized, so this is language-independent, and a marker that matches
+    // nothing stays in the hash (fail-safe) instead of stripping a normative section. Authors of
+    // custom-named sections can still place the marker inside the section.
+    const markerTargetsNextHeading =
+      markerTag === 'changelog'
+        ? isChangelogHeading(nextHeading)
+        : markerTag === 'contexts-map'
+          ? isContextsMapHeading(nextHeading)
+          : false;
     if (
       match &&
       (markerTag === 'changelog' || markerTag === 'contexts-map') &&
       /^ {0,3}##\s+/.test(nextHeading) &&
-      !nextConflictsWithChangelog
+      markerTargetsNextHeading
     ) {
       const contentStart = block.headingLine ? 1 : 0;
       const hasBodyContentBeforeTail = block.lines

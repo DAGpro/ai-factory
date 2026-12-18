@@ -544,9 +544,9 @@ version: 1.0.0
 <!-- aif:section:scope-register -->
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
-| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, SPEC-NFR-SEC-001\` | — | M1 |
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, SPEC-APP-NFR-102\` | — | M1 |
 | \`SPEC-AUTH-CAP-002\` | \`AUTH\` | MFA | \`[MVP]\` | \`SPEC-AUTH-REQ-002, SPEC-AUTH-AC-002\` | — | M1 |
-| \`SPEC-AUTH-CAP-003\` | \`AUTH\` | Audit | \`[Backlog]\` | \`SPEC-NFR-SEC-001\` | — | Backlog |
+| \`SPEC-AUTH-CAP-003\` | \`AUTH\` | Audit | \`[Backlog]\` | \`SPEC-APP-NFR-102\` | — | Backlog |
 `);
   writeSpecFile(traceFixDir, '01-auth.md', `---
 id: spec-auth
@@ -562,7 +562,7 @@ depends_on: [spec-overview]
 ## 6. Requirements
 - \`SPEC-AUTH-REQ-001\` [MVP]: WHEN login runs, THE SYSTEM SHALL verify credentials.
 - \`SPEC-AUTH-REQ-002\` [MVP]: WHEN MFA runs, THE SYSTEM SHALL verify TOTP.
-- \`SPEC-NFR-SEC-001\` [MVP]: THE SYSTEM SHALL audit security events.
+- \`SPEC-APP-NFR-102\` [MVP]: THE SYSTEM SHALL audit security events.
 
 ## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
@@ -606,12 +606,12 @@ supersedes: [spec-auth]
   assert.deepEqual(emptyTrace.orphanAcs, [], 'Superseded spec ACs must not appear in orphanAcs');
 
   // Non-checkbox bullet inside ## Tasks + REQ/AC/NFR covers CAP-001 without leaking CAP-003,
-  // while touching only SPEC-NFR-SEC-001 keeps CAP-001 partial with missingReqs/missingAcs.
+  // while touching only SPEC-APP-NFR-102 keeps CAP-001 partial with missingReqs/missingAcs.
   writePlanFile(traceFixDir, 'empty-pinned.md', `# Full Plan
 
 ## Tasks
 - [ ] Task 1: Enforce security logging
-  - Implements SPEC-NFR-SEC-001
+  - Implements SPEC-APP-NFR-102
 `);
   await pinPlanSpecContext(traceFixDir, '.ai-factory/plans/empty-pinned.md');
   const partialNfrOnlyTrace = await traceSpecs(traceFixDir);
@@ -622,12 +622,12 @@ supersedes: [spec-auth]
 
 ## Tasks
 - [ ] Task 1: Enforce security logging
-  - Implements SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, and SPEC-NFR-SEC-001
+  - Implements SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, and SPEC-APP-NFR-102
 `);
   await pinPlanSpecContext(traceFixDir, '.ai-factory/plans/empty-pinned.md');
   const fullSubBulletTrace = await traceSpecs(traceFixDir);
   assert.equal(fullSubBulletTrace.summary.mvpCovered, 1, 'Task sub-bullet inside ## Tasks must count toward MVP coverage');
-  assert.equal(fullSubBulletTrace.summary.leaked, 0, 'Shared SPEC-NFR-SEC-001 linked by MVP must not trigger Backlog leak');
+  assert.equal(fullSubBulletTrace.summary.leaked, 0, 'Shared SPEC-APP-NFR-102 linked by MVP must not trigger Backlog leak');
 
   writePlanFile(traceFixDir, 'ultra-ru/index.md', `<!-- aif:plan-mode:ultra -->
 # Ultra RU
@@ -747,7 +747,7 @@ supersedes: [spec-auth]
   assert.equal(scopedReTrace.summary.leaked, 0, 'Table row in Requirements Reconciliation must not trigger false Backlog leak');
 
   // 17. Review suggestion regressions: localized/multiline negative mentions, phase ## Tasks plural,
-  //     --context Context ID lookup, curated Extension Points preservation, hyphenated SPEC-NFR-<AREA>-NNN,
+  //     --context Context ID lookup, curated Extension Points preservation, hyphenated cross-cutting NFR IDs,
   //     and trace --strict / dry-run CLI fixes.
   fs.writeFileSync(
     path.join(scopedDir, '.ai-factory/specs/00-overview.md'),
@@ -758,8 +758,8 @@ supersedes: [spec-auth]
       )
       .replace(
         '| `SPEC-NOTIFY-CAP-001` | `NOTIFY` | Alerts | `[MVP]` | `SPEC-NOTIFY-REQ-001, SPEC-NOTIFY-AC-001` | — | M1 |',
-        '| `SPEC-NOTIFY-CAP-001` | `NOTIFY` | Alerts | `[MVP]` | `SPEC-NOTIFY-REQ-001, SPEC-NOTIFY-AC-001, SPEC-NFR-RATE-LIMIT-001` | — | M1 |\n| `SPEC-IDENTITY-CAP-001` | `IDENTITY` | SSO ID | `[MVP]` | `SPEC-IDENTITY-REQ-001, SPEC-IDENTITY-AC-001` | — | M1 |',
-      ) + '\n## 6. Cross-Cutting NFRs\n- `SPEC-NFR-RATE-LIMIT-001` [MVP]: THE SYSTEM SHALL rate-limit endpoints.\n',
+        '| `SPEC-NOTIFY-CAP-001` | `NOTIFY` | Alerts | `[MVP]` | `SPEC-NOTIFY-REQ-001, SPEC-NOTIFY-AC-001, SPEC-APP-NFR-106` | — | M1 |\n| `SPEC-IDENTITY-CAP-001` | `IDENTITY` | SSO ID | `[MVP]` | `SPEC-IDENTITY-REQ-001, SPEC-IDENTITY-AC-001` | — | M1 |',
+      ) + '\n## 6. Cross-Cutting NFRs\n- `SPEC-APP-NFR-106` [MVP]: THE SYSTEM SHALL rate-limit endpoints.\n\n## 7. Cross-Cutting Acceptance Criteria\n<!-- aif:section:acceptance-criteria -->\n| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |\n|---|---|---|---|---|\n| `SPEC-APP-AC-106` | `SPEC-APP-NFR-106` | `Security` | **Given** a **When** b **Then** c | `unit` |\n',
   );
   writeSpecFile(scopedDir, '06-user-identity.md', `---
 id: spec-user-identity
@@ -986,11 +986,11 @@ version: 1.0.0
     'Flagless re-pin must preserve previously pinned active spec outside paths.specs',
   );
 
-  // Hyphenated SPEC-NFR-RATE-LIMIT-001 passes spec check --strict and localized negative mentions do not leak
+  // Hyphenated SPEC-APP-NFR-106 passes spec check --strict and localized negative mentions do not leak
   const scopedCheck = await checkSpecs(scopedDir);
   assert.ok(
-    !scopedCheck.findings.some(f => f.id === 'SPEC-NFR-RATE-LIMIT-001' || f.message.includes('SPEC-NFR-RATE-LIMIT-001')),
-    `Hyphenated SPEC-NFR-RATE-LIMIT-001 must be recognized cleanly, got: ${JSON.stringify(scopedCheck.findings)}`,
+    !scopedCheck.findings.some(f => f.id === 'SPEC-APP-NFR-106' || f.message.includes('SPEC-APP-NFR-106')),
+    `Hyphenated SPEC-APP-NFR-106 must be recognized cleanly, got: ${JSON.stringify(scopedCheck.findings)}`,
   );
   const finalScopedTrace = await traceSpecs(scopedDir);
   assert.equal(finalScopedTrace.summary.leaked, 0, 'Localized and multiline negative mentions must not trigger leaked');
@@ -1000,8 +1000,8 @@ version: 1.0.0
     'Ultra phase file with plural ## Tasks heading must trace MVP coverage',
   );
   assert.ok(
-    finalScopedTrace.capabilities.find(c => c.capId === 'SPEC-NOTIFY-CAP-001')?.linkedReqs.includes('SPEC-NFR-RATE-LIMIT-001'),
-    'Hyphenated SPEC-NFR-RATE-LIMIT-001 must appear in trace linkedReqs',
+    finalScopedTrace.capabilities.find(c => c.capId === 'SPEC-NOTIFY-CAP-001')?.linkedReqs.includes('SPEC-APP-NFR-106'),
+    'Hyphenated SPEC-APP-NFR-106 must appear in trace linkedReqs',
   );
 
   // CLI dry-run wording & non-strict required trace warning & strict unknown coverage failure

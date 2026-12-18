@@ -33,6 +33,8 @@ import {
   findSpecContextSectionLines,
   findUnpinnedTransitiveDependencies,
   formatScopeLeakMessage,
+  isCapId,
+  isExtId,
   isInsideProject,
   isOverviewSpecFile,
   logDebug,
@@ -70,6 +72,7 @@ function buildPlanSpecContextBlock(
   inScopeOverviewRows: ScopeRow[] = overviewScopeRows,
   preserveExistingScope = true,
   extraInScopeIds: string[] = [],
+  overriddenGlobals: Array<{ id: string; file: string }> = [],
 ): string {
   const existingLines = new Map<string, string>();
   const scopeLineRe = /^(In-Scope Requirements|Extension Points Reserved|Deferred \(Backlog\)|Excluded \(Out of Scope\)):\s*(.*)$/i;
@@ -143,7 +146,7 @@ function buildPlanSpecContextBlock(
     }
     const hasContract = Boolean(contract && contract !== '—' && contract !== '-' && !/^tbd$/i.test(contract));
     for (const id of extractSpecTokens(row.linkedReqs)) {
-      if (!/-EXT-\d+$/.test(id) || extSeen.has(id)) continue;
+      if (!isExtId(id) || extSeen.has(id)) continue;
       extSeen.add(id);
       extItems.push(hasContract ? `${id} (${contract})` : id);
     }
@@ -184,6 +187,13 @@ function buildPlanSpecContextBlock(
   const excludedLine = hasOverviewRows
     ? `Excluded (Out of Scope): ${excludedIds.length > 0 ? excludedIds.join(', ') : '—'}`
     : existingLines.get('excluded (out of scope)') ?? 'Excluded (Out of Scope): —';
+  // Global requirements stay in scope, but the plan must show which ones the pinned
+  // contexts override so the reader sees both rules and their relationship.
+  const overriddenLine = overriddenGlobals.length > 0
+    ? `Overridden Global Requirements: ${overriddenGlobals
+        .map(o => `${sanitizeInline(o.id)} (${sanitizeInline(path.basename(o.file))})`)
+        .join(', ')}`
+    : null;
 
   return [
     '## Spec Context',
@@ -193,6 +203,7 @@ function buildPlanSpecContextBlock(
     extLine,
     deferredLine,
     excludedLine,
+    ...(overriddenLine ? [overriddenLine] : []),
   ].join('\n');
 }
 
@@ -675,7 +686,7 @@ export async function pinPlanSpecContext(
         for (const token of extractSpecTokens(scanned.outside)) {
           if (
             seenInScope.has(token) ||
-            (!/^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(token) && !REQ_LIKE_SPEC_ID_RE.test(token))
+            (!isCapId(token) && !REQ_LIKE_SPEC_ID_RE.test(token))
           ) {
             continue;
           }
@@ -773,7 +784,7 @@ export async function pinPlanSpecContext(
       const trimmed = line.trim();
       if (trimmed === '') return true;
       if (/^Specs:\s*$/i.test(trimmed)) return true;
-      return /^(In-Scope Requirements|Extension Points Reserved|Deferred \(Backlog\)|Excluded \(Out of Scope\)):/i.test(trimmed);
+      return /^(In-Scope Requirements|Extension Points Reserved|Deferred \(Backlog\)|Excluded \(Out of Scope\)|Overridden Global Requirements):/i.test(trimmed);
     };
     // Parsed references are regenerated canonically; keeping their raw line too would duplicate
     // them. Cover both the backticked form and the lenient no-backtick fallback from plan-scan.
@@ -857,6 +868,17 @@ export async function pinPlanSpecContext(
     }
   }
 
+  const overriddenGlobals: Array<{ id: string; file: string }> = [];
+  const seenOverriddenGlobal = new Set<string>();
+  for (const rel of orderedRels) {
+    if (isOverviewSpecFile(rel)) continue;
+    for (const id of specByRel.get(rel)?.fm?.overrides ?? []) {
+      if (seenOverriddenGlobal.has(id)) continue;
+      seenOverriddenGlobal.add(id);
+      overriddenGlobals.push({ id, file: rel });
+    }
+  }
+
   const canonicalSpecContextBlock = buildPlanSpecContextBlock(
     pinned,
     existingSpecBody,
@@ -864,6 +886,7 @@ export async function pinPlanSpecContext(
     inScopeOverviewRows,
     !hasExplicitSelector,
     externalInScopeIds,
+    overriddenGlobals,
   );
   const specContextBlock = preservedSpecContextLines.length > 0
     ? `${canonicalSpecContextBlock}\n\n${preservedSpecContextLines.join('\n')}`
@@ -951,8 +974,8 @@ export async function pinPlanSpecContext(
   const planFileRel = normalizeRelPath(canonicalRoot, planAbs);
   if (allOverviewScopeRows.length > 0) {
     const allAcRows = [...specByRel.entries()]
-      .filter(([rel, entry]) => !isOverviewSpecFile(rel) && entry.fm?.status?.toLowerCase() !== 'superseded')
-      .flatMap(([rel, entry]) => parseAcceptanceCriteriaRows(getParsedSections(rel, entry.content)));
+      .filter(([, entry]) => entry.fm?.status?.toLowerCase() !== 'superseded')
+      .flatMap(([rel, entry]) => parseAcceptanceCriteriaRows(getParsedSections(rel, entry.content), rel));
     const planTokens = await readPlanAndPhaseTokens(canonicalRoot, planAbs, nextContent);
     for (const leak of findPlanScopeLeaks(allOverviewScopeRows, allAcRows, planTokens)) {
       const leakLocation = findPlanLeakLocation(planFileRel, nextContent, leak.matchedTokens, planTokens.phaseFiles);

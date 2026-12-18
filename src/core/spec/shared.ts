@@ -11,7 +11,7 @@ import type {
   SpecPolicy,
 } from './types.js';
 import { computeSpecHash, isContextsMapHeading, SPEC_HASH_NORMALIZATION_VERSION, toScalarString, toStringArray } from './hashing.js';
-import { isValidSpecId } from './ids.js';
+import { isCapId, isValidSpecId } from './ids.js';
 import { logDebug } from './log.js';
 import {
   compareCodePoints,
@@ -50,7 +50,9 @@ export {
   SPEC_ID_EXACT_RE,
   TRACE_REQ_LIKE_SPEC_ID_RE,
   extractSpecTokens,
+  isAcId,
   isCapId,
+  isExtId,
 } from './ids.js';
 export { assertBoundedPath, isInsideProject, normalizeRelPath } from './paths.js';
 export {
@@ -152,6 +154,7 @@ export function parseSpecFrontmatter(content: string): SpecFrontmatter | null {
     depends_on: toStringArray(parsed.depends_on),
     affects: toStringArray(parsed.affects),
     supersedes: toStringArray(parsed.supersedes),
+    overrides: toStringArray(parsed.overrides),
   };
 }
 
@@ -684,6 +687,14 @@ export function findUnpinnedTransitiveDependencies(
 }
 
 /**
+ * APP-context IDs that `00-overview.md` may declare. AC is excluded because the overview is
+ * never scanned for AC table rows (check and trace both skip it), so a declared APP AC would
+ * only satisfy scope-row link filters with no acceptance criterion behind it. CAP is handled
+ * separately via `isCapId`.
+ */
+const OVERVIEW_APP_REQUIREMENT_RE = /^SPEC-APP-(?:REQ|INV|NFR|EXT)-\d+$/;
+
+/**
  * Extract SPEC IDs from declaration sites only: requirement bullets (contexts; NFR/CAP bullets
  * in the overview) and the first cell of AC/Cap ID tables. References such as overview
  * cross-context mentions or coverage appendices are not declarations and must not create
@@ -697,13 +708,18 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
   // Heading stack: a reference-only ancestor (e.g. `## Coverage` -> `### Notes`) keeps its
   // descendants reference-only instead of letting an H3 re-enable declarations.
   const headingStack: string[] = [];
-  const isCapKind = (id: string): boolean => /^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id);
+  // A marker only tags a section while that section has no body content yet: a marker left
+  // after prose must not retroactively make the whole section reference-only.
+  const headingHasContent: boolean[] = [];
   const isDeclarationTable = (headers: string[] | null): boolean =>
     Boolean(headers?.some(header => /^(?:AC|Cap(?:ability)?)\s*ID$/i.test(header.trim())));
   // Reference-only sections (coverage appendices, trace matrices, changelogs) mention IDs;
   // they do not declare them - otherwise an appendix bullet both duplicates a declaration and
-  // "resolves" an AC link to a requirement that exists nowhere else.
+  // "resolves" an AC link to a requirement that exists nowhere else. The explicit
+  // `<!-- aif:section:references -->` marker (or a known reference-only tag) is
+  // language-independent; the heading keywords remain the fallback.
   const isReferenceOnlySection = (heading: string): boolean =>
+    /aif:section:(?:references?|coverage|trace(?:ability)?|changelog|open-questions)\b/i.test(heading) ||
     /(?:coverage|appendix|references?|trace(?:ability)?|matrix|changelog|open questions|покрыт|приложени|ссылк|трассиров|матриц|журнал|открытые вопросы)/i.test(heading);
 
   for (let i = 0; i < scanned.length; i += 1) {
@@ -723,7 +739,24 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
       const level = headingMatch[1].length;
       headingStack[level - 1] = headingMatch[2];
       headingStack.length = level;
-      continue;
+      headingHasContent[level - 1] = false;
+      headingHasContent.length = level;
+    }
+    // Section markers are HTML comments, which `outside` strips: inspect the raw line so an
+    // explicit `<!-- aif:section:references -->` tags the deepest open section (inline on the
+    // heading or on its own line) regardless of heading language.
+    if (headingStack.length > 0) {
+      const deepest = headingStack.length - 1;
+      const markerTags = [...entry.line.matchAll(/<!--\s*aif:section:([a-z0-9-]+)\s*-->/gi)]
+        .map(m => m[1].toLowerCase());
+      if (markerTags.length > 0 && (headingMatch || !headingHasContent[deepest])) {
+        headingStack[deepest] =
+          `${headingStack[deepest]} ${markerTags.map(t => `aif:section:${t}`).join(' ')}`;
+      }
+    }
+    if (headingMatch) continue;
+    if (trimmed !== '' && headingStack.length > 0) {
+      headingHasContent[headingStack.length - 1] = true;
     }
     const inReferenceOnlySection = headingStack.some(heading => heading && isReferenceOnlySection(heading));
 
@@ -737,7 +770,7 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
       if (inTable) {
         const firstCell = (splitMarkdownTableRow(trimmed)[0] ?? '').replace(/`/g, '').trim();
         if (!inReferenceOnlySection && isValidSpecId(firstCell) && isDeclarationTable(tableHeader)) {
-          if (isOverview || !isCapKind(firstCell)) ids.push(firstCell);
+          if (isOverview || !isCapId(firstCell)) ids.push(firstCell);
         }
         continue;
       }
@@ -755,9 +788,11 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
     if (!bullet) continue;
     const id = bullet[1];
     if (!isValidSpecId(id)) continue;
-    if (!isOverview && isCapKind(id)) continue;
-    // 00-overview.md declares CAPs and cross-cutting NFRs; other kinds there are references.
-    if (isOverview && !isCapKind(id) && !/^SPEC-NFR-/.test(id)) continue;
+    if (!isOverview && isCapId(id)) continue;
+    // 00-overview.md declares CAPs and global APP-context requirements. AC bullets are
+    // excluded because APP ACs are declared from the overview AC table itself (the table
+    // branch below), not from prose bullets. Other kinds there are references.
+    if (isOverview && !isCapId(id) && !OVERVIEW_APP_REQUIREMENT_RE.test(id)) continue;
     ids.push(id);
   }
   return ids;

@@ -59,6 +59,7 @@ affects: []
 
 ## 3. Bounded Contexts Map
 <!-- aif:section:contexts-map -->
+<!-- APP is reserved for global requirements and must not appear as a bounded context. -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
 |---|---|---|---|---|---|
 | 01 | `CTX` | [01-ctx.md](01-ctx.md) | [Core responsibility] | [Preset name] | `draft` |
@@ -78,16 +79,27 @@ affects: []
 | `SPEC-<CTX>-CAP-003` | `CTX` | [Deferred item] | `[Backlog]` | `—` | `—` | `Backlog` |
 | `SPEC-<CTX>-CAP-004` | `CTX` | [Excluded item] | `[Out of Scope]` | `—` | `—` | `Excluded` |
 
-## 6. Cross-Cutting Non-Functional Requirements (EARS)
-- `SPEC-NFR-AUTH-001` [MVP]: [Auth/session/ownership rule]
-- `SPEC-NFR-SEC-001` [MVP]: [Input validation, secret/PII redaction, client-safe errors]
-- `SPEC-NFR-RATE-001` [MVP]: [Rate limiting & abuse protection]
-- `SPEC-NFR-PAGE-001` [MVP]: THE SYSTEM SHALL paginate all list/search endpoints and UI tables with default limit `<N>`, hard maximum `<M>`, and deterministic sorting.
-- `SPEC-NFR-DEL-001` [MVP]: [Default deletion/archiving/snapshot policy]
-- `SPEC-NFR-CONC-001` [MVP]: [Concurrency/idempotency policy]
-- `SPEC-NFR-LOG-001` [MVP]: [Structured logging & audit trail]
+## 6. Cross-Cutting Requirements (EARS)
+<!-- Global requirements use the APP (whole application) context: SPEC-APP-<KIND>-NNN.
+     NFR is the baseline kind. Every context follows them unless its own spec overrides them. -->
+- `SPEC-APP-NFR-001` [MVP]: [Auth/session/ownership rule]
+- `SPEC-APP-NFR-002` [MVP]: [Input validation, secret/PII redaction, client-safe errors]
+- `SPEC-APP-NFR-003` [MVP]: [Rate limiting & abuse protection]
+- `SPEC-APP-NFR-004` [MVP]: THE SYSTEM SHALL paginate all list/search endpoints and UI tables with default limit `<N>`, hard maximum `<M>`, and deterministic sorting.
+- `SPEC-APP-NFR-005` [MVP]: [Default deletion/archiving/snapshot policy]
+- `SPEC-APP-NFR-006` [MVP]: [Concurrency/idempotency policy]
+- `SPEC-APP-NFR-007` [MVP]: [Structured logging & audit trail]
 
-## 7. Spec Changelog
+## 7. Cross-Cutting Acceptance Criteria (Given / When / Then)
+<!-- The APP context owns ACs for its global requirements, exactly like any other context. -->
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| `SPEC-APP-AC-001` | `SPEC-APP-NFR-001, SPEC-APP-NFR-002` | `Security` | **Given** a request without a session **When** it reaches any context **Then** it is rejected and secrets are redacted | `integration` |
+| `SPEC-APP-AC-002` | `SPEC-APP-NFR-003, SPEC-APP-NFR-006` | `Concurrency` | **Given** repeated concurrent calls **When** the rate limit is exceeded **Then** the response is an idempotent `429` | `integration` |
+| `SPEC-APP-AC-003` | `SPEC-APP-NFR-004, SPEC-APP-NFR-005, SPEC-APP-NFR-007` | `Boundary` | **Given** a list endpoint **When** no limit is supplied **Then** the default limit applies and deletion/audit follow policy | `e2e` |
+
+## 8. Spec Changelog
 <!-- aif:section:changelog -->
 | Version | Date | Author / Session | Summary of Changes | Affected Downstream Artifacts |
 |---|---|---|---|---|
@@ -108,6 +120,7 @@ version: 1.0.0
 updated: YYYY-MM-DD
 depends_on: [spec-overview]
 affects: []
+overrides: []
 ---
 <!-- aif:spec-mode:modular -->
 

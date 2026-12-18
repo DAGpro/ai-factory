@@ -438,11 +438,14 @@ export function registerSpecCommands(program: Command): void {
               const missingSuffix = cap.coverage === 'partial' && missing.length > 0
                 ? ` | Missing=${missing.join(', ')}`
                 : '';
+              const overriddenSuffix = cap.overriddenReqs.length > 0
+                ? ` | Overridden=${cap.overriddenReqs.map(safeText).join(', ')}`
+                : '';
               const implSuffix = cap.implementationState && cap.implementationState !== 'unplanned'
                 ? ` [${cap.implementationState}]`
                 : '';
               console.log(
-                `- ${safeText(cap.capId)} [${cap.statusTag ?? 'unknown'}] (${cap.coverage}${implSuffix}): Reqs=${cap.linkedReqs.length}, ACs=${cap.linkedAcs.length}, Plans=${planInfo}${missingSuffix}`,
+                `- ${safeText(cap.capId)} [${cap.statusTag ?? 'unknown'}] (${cap.coverage}${implSuffix}): Reqs=${cap.linkedReqs.length}, ACs=${cap.linkedAcs.length}, Plans=${planInfo}${missingSuffix}${overriddenSuffix}`,
               );
             }
             console.log(

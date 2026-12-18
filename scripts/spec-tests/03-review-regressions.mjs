@@ -40,12 +40,12 @@ version: 1.0.0
 <!-- aif:section:scope-register -->
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
-| \`SPEC-CORE-CAP-001\` | \`CORE\` | Core | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001, SPEC-NFR-SEC-001\` | — | M1 |
-| \`SPEC-CORE-CAP-002\` | \`CORE\` | ExtHook | \`[Backlog + extension point]\` | \`SPEC-CORE-EXT-001, SPEC-CORE-AC-002, SPEC-NFR-SEC-001\` | \`HookPort\` | Backlog |
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Core | \`[MVP]\` | \`SPEC-CORE-REQ-001, SPEC-CORE-AC-001, SPEC-APP-NFR-102\` | — | M1 |
+| \`SPEC-CORE-CAP-002\` | \`CORE\` | ExtHook | \`[Backlog + extension point]\` | \`SPEC-CORE-EXT-001, SPEC-CORE-AC-002, SPEC-APP-NFR-102\` | \`HookPort\` | Backlog |
 | \`SPEC-CORE-CAP-003\` | \`CORE\` | Later | \`[Backlog]\` | — | — | Backlog |
 
 ## 6. Cross-Cutting NFRs
-- \`SPEC-NFR-SEC-001\` [MVP]: THE SYSTEM SHALL validate inputs.
+- \`SPEC-APP-NFR-102\` [MVP]: THE SYSTEM SHALL validate inputs.
 `);
   writeSpecFile(checklistLeakDir, '01-core.md', `---
 id: spec-core
@@ -94,7 +94,7 @@ supersedes: [spec-core]
 1. [Phase 1](phase-01.md) — Task 1
 
 ## Tasks
-- [ ] Task 1: Implement SPEC-CORE-REQ-001 and SPEC-NFR-SEC-001
+- [ ] Task 1: Implement SPEC-CORE-REQ-001 and SPEC-APP-NFR-102
 - [ ] Do not implement:
   - [ ] SPEC-CORE-CAP-003
 
@@ -105,13 +105,13 @@ supersedes: [spec-core]
 - [ ] Confirm SPEC-CORE-CAP-003 is absent
 `);
   writePlanFile(checklistLeakDir, 'ultra-leak/phase-01.md', `## Task 1: Core
-Implements SPEC-CORE-REQ-001 and SPEC-NFR-SEC-001.
+Implements SPEC-CORE-REQ-001 and SPEC-APP-NFR-102.
 
 ### Out of Scope
 - [ ] Keep SPEC-CORE-CAP-003 out of MVP
 `);
   await pinPlanSpecContext(checklistLeakDir, '.ai-factory/plans/ultra-leak');
-  // Clear Extension Points Reserved so CAP-002 should remain reserved despite shared SPEC-NFR-SEC-001 in Task 1
+  // Clear Extension Points Reserved so CAP-002 should remain reserved despite shared SPEC-APP-NFR-102 in Task 1
   const ultraLeakIdx = path.join(checklistLeakDir, '.ai-factory/plans/ultra-leak/index.md');
   fs.writeFileSync(
     ultraLeakIdx,
@@ -121,7 +121,7 @@ Implements SPEC-CORE-REQ-001 and SPEC-NFR-SEC-001.
   assert.equal(leakAndExtTrace.summary.leaked, 0,
     'Checkboxes under ### Out of Scope, negative parent bullets, or ## Definition of Done must not trigger leaked');
   assert.equal(leakAndExtTrace.capabilities.find(c => c.capId === 'SPEC-CORE-CAP-002')?.coverage, 'reserved',
-    'Shared SPEC-NFR-SEC-001 must not mark [Backlog + extension point] capability as covered');
+    'Shared SPEC-APP-NFR-102 must not mark [Backlog + extension point] capability as covered');
 
   const checkWithSupersededCtx = await checkSpecs(checklistLeakDir);
   assert.ok(
@@ -366,7 +366,7 @@ Example changelog block
     'Editing changelog preceded by blank-line marker must not change hash',
   );
 
-  // Shared cross-cutting SPEC-NFR-* across multiple [MVP] CAPs must not cause false-positive coverage
+  // Shared cross-cutting SPEC-APP-NFR-* across multiple [MVP] CAPs must not cause false-positive coverage
   const sharedNfrDir = path.join(TEMP_DIR, 'shared-nfr-trace');
   ensureSpecProject(sharedNfrDir);
   writeSpecFile(sharedNfrDir, '00-overview.md', `---
@@ -380,12 +380,12 @@ version: 1.0.0
 <!-- aif:section:scope-register -->
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
-| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, SPEC-NFR-SEC-001\` | — | M1 |
-| \`SPEC-BILLING-CAP-001\` | \`BILLING\` | Invoice | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001, SPEC-NFR-SEC-001\` | — | M2 |
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, SPEC-APP-NFR-102\` | — | M1 |
+| \`SPEC-BILLING-CAP-001\` | \`BILLING\` | Invoice | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001, SPEC-APP-NFR-102\` | — | M2 |
 | \`SPEC-BILLING-CAP-002\` | \`BILLING\` | TaxExt | \`[Backlog + extension point]\` | \`SPEC-BILLING-EXT-001, SPEC-BILLING-AC-002\` | \`TaxPort\` | Backlog |
 
 ## 6. Cross-Cutting NFRs
-- \`SPEC-NFR-SEC-001\` [MVP]: THE SYSTEM SHALL validate inputs.
+- \`SPEC-APP-NFR-102\` [MVP]: THE SYSTEM SHALL validate inputs.
 `);
   writeSpecFile(sharedNfrDir, '01-auth.md', `---
 id: spec-auth
@@ -440,13 +440,13 @@ supersedes: [spec-billing]
   writePlanFile(sharedNfrDir, 'auth-only.md', `# Auth Plan
 
 ## 1. Tasks
-- [ ] Task 1: Implement SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, and SPEC-NFR-SEC-001
+- [ ] Task 1: Implement SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, and SPEC-APP-NFR-102
 `);
   const sharedNfrTrace = await traceSpecs(sharedNfrDir);
   assert.equal(sharedNfrTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001')?.coverage, 'covered',
     'SPEC-AUTH-CAP-001 referenced via indented REQ in ## 1. Tasks must be covered');
   assert.equal(sharedNfrTrace.capabilities.find(c => c.capId === 'SPEC-BILLING-CAP-001')?.coverage, 'partial',
-    'Shared SPEC-NFR-SEC-001 in Auth plan must not mark unimplemented SPEC-BILLING-CAP-001 as covered');
+    'Shared SPEC-APP-NFR-102 in Auth plan must not mark unimplemented SPEC-BILLING-CAP-001 as covered');
 
   const supAcCheck = await checkSpecs(sharedNfrDir);
   assert.ok(

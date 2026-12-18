@@ -48,7 +48,9 @@
         "spec-depends-on-superseded",
         "spec-affects-superseded",
         "spec-unknown-link",
+        "spec-reserved-context",
         "spec-invalid-supersedes",
+        "spec-invalid-override",
         "spec-dependency-cycle",
         "spec-section-missing",
         "spec-broken-link",
@@ -251,7 +253,7 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["capId", "context", "item", "statusTag", "targetMilestone", "linkedReqs", "linkedAcs", "missingReqs", "missingAcs", "plans", "leakedInPlans", "coverage"],
+            "required": ["capId", "context", "item", "statusTag", "targetMilestone", "linkedReqs", "linkedAcs", "missingReqs", "missingAcs", "overriddenReqs", "plans", "leakedInPlans", "coverage"],
             "properties": {
               "capId": { "type": "string" },
               "context": { "type": "string" },
@@ -262,6 +264,7 @@
               "linkedAcs": { "type": "array", "items": { "type": "string" } },
               "missingReqs": { "type": "array", "items": { "type": "string" } },
               "missingAcs": { "type": "array", "items": { "type": "string" } },
+              "overriddenReqs": { "type": "array", "items": { "type": "string" } },
               "plans": { "type": "array", "items": { "type": "string" } },
               "leakedInPlans": { "type": "array", "items": { "type": "string" } },
               "coverage": { "enum": ["covered", "partial", "unlinked", "reserved", "deferred", "excluded", "leaked", "unknown"] },

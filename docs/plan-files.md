@@ -467,7 +467,7 @@ Open questions: Do we need refresh tokens?
 Specs:
 - `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v2)
 - `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v2)
-In-Scope Requirements: SPEC-AUTH-CAP-001, SPEC-AUTH-REQ-001, SPEC-AUTH-REQ-002, SPEC-AUTH-INV-001, SPEC-NFR-PAGE-001
+In-Scope Requirements: SPEC-AUTH-CAP-001, SPEC-AUTH-REQ-001, SPEC-AUTH-REQ-002, SPEC-AUTH-INV-001, SPEC-APP-NFR-001
 Extension Points Reserved: SPEC-AUTH-EXT-001 (OAuth provider interface)
 Deferred (Backlog): SPEC-AUTH-CAP-003
 Excluded (Out of Scope): SPEC-AUTH-CAP-004

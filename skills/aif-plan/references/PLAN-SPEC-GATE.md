@@ -31,7 +31,7 @@ Inspect `status` independently on `00-overview.md` and every selected `<NN>-<con
 
 ## 4. Transitive Dependencies & Scope Triage Rules
 
-1. Read `00-overview.md` (Glossary, Cross-Cutting NFRs, Domino Matrix, Master Scope Register, Early Security Gate Trigger) and every relevant `<NN>-<context>.md`.
+1. Read `00-overview.md` (Glossary, Cross-Cutting Requirements, Domino Matrix, Master Scope Register, Early Security Gate Trigger) and every relevant `<NN>-<context>.md`.
 2. Follow `depends_on` frontmatter links and `Cross-Context Interactions` transitively so dependent context invariants and NFRs are included in `## Spec Context`.
 3. Enforce the four scope categories strictly:
    - `[MVP]`: authoritative behavioral scope; map explicit `SPEC-*` IDs into `In-Scope Requirements:`.

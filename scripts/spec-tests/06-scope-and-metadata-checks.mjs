@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 4904-5884.
 export async function runPart6(ctx) {
-  const { ROOT_DIR, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, execFileSync, extractSectionsOutsideFences, findLineNumber, fs, lineDiagDir, parseAcceptanceCriteriaRows, path, pinPlanSpecContext, read, reportSchema, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
+  const { ROOT_DIR, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, execFileSync, extractSectionsOutsideFences, findLineNumber, findMalformedAcceptanceCriteriaRows, fs, lineDiagDir, parseAcceptanceCriteriaRows, path, pinPlanSpecContext, read, reportSchema, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
   if (ctx.ROOT_DIR === undefined) throw new Error('spec split: missing context value ROOT_DIR');
   if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
   if (ctx.analyzeSpecImpact === undefined) throw new Error('spec split: missing context value analyzeSpecImpact');
@@ -922,6 +922,53 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
 `));
   assert.deepEqual(acCommentedRows.map(row => row.acId), ['SPEC-X-AC-001'],
     `Commented-out AC tables must not be parsed as live rows, got: ${JSON.stringify(acCommentedRows.map(row => row.acId))}`);
+
+  const acMalformedRows = findMalformedAcceptanceCriteriaRows(extractSectionsOutsideFences(`## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH--AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** d | \`unit\` |
+| \`SPEC-AUTH-AC-002\` |
+|  | \`SPEC-AUTH-REQ-001\` |
+`));
+  assert.deepEqual(acMalformedRows, [
+    { acId: 'SPEC-AUTH--AC-001', reason: 'invalid-id' },
+    { acId: 'SPEC-AUTH-AC-002', reason: 'missing-columns' },
+    { acId: '', reason: 'missing-id' },
+  ], `Malformed AC rows must report every reason, got: ${JSON.stringify(acMalformedRows)}`);
+
+  const acMissingHeader = findMalformedAcceptanceCriteriaRows(extractSectionsOutsideFences(`## 7. Acceptance Criteria
+| Something | Else |
+|---|---|
+| a | b |
+`));
+  assert.deepEqual(acMissingHeader, [{ acId: '', reason: 'missing-header' }],
+    `An AC table without AC ID / Linked Req columns must report missing-header, got: ${JSON.stringify(acMissingHeader)}`);
+
+  const prevLogLevel = process.env.LOG_LEVEL;
+  const prevConsoleError = console.error;
+  const acDebugLines = [];
+  process.env.LOG_LEVEL = 'debug';
+  console.error = (...parts) => acDebugLines.push(parts.map(String).join(' '));
+  try {
+    parseAcceptanceCriteriaRows(extractSectionsOutsideFences(`## 7. Acceptance Criteria
+| AC ID | Linked Req(s) | Category | Verification Method |
+|---|---|---|---|
+| \`SPEC-AUTH--AC-001\` | \`SPEC-AUTH-REQ-001\` | Positive | unit |
+`), '.ai-factory/specs/01-auth.md');
+  } finally {
+    console.error = prevConsoleError;
+    if (prevLogLevel === undefined) delete process.env.LOG_LEVEL;
+    else process.env.LOG_LEVEL = prevLogLevel;
+  }
+  assert.ok(
+    acDebugLines.some(line =>
+      line.includes('Skipping non-canonical AC ID') &&
+      line.includes('.ai-factory/specs/01-auth.md') &&
+      line.includes('SPEC-AUTH--AC-001')),
+    `Skipping a non-canonical AC must debug-log its source file, got: ${JSON.stringify(acDebugLines)}`,
+  );
 
   await assert.rejects(
     pinPlanSpecContext(metadataGuardDir, '.ai-factory/specs/01-auth.md'),

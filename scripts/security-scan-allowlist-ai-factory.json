@@ -177,7 +177,7 @@
       "description": "Dynamic execution: evaluates code or invokes an execution API",
       "match": "exec(",
       "line": 312,
-      "source_sha256": "5799a1aa066e6d3cf0fad274e1e0768e3b28b5b8b5ed63579097486c4ca3afc9",
+      "source_sha256": "4fd3ad8427fa1cc1e5a4e69937927893d043e9208515cedd740275ca3e829917",
       "reason": "Commented vulnerable command-injection example followed by an execFile alternative."
     },
     {

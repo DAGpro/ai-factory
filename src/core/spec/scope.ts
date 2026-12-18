@@ -1,6 +1,7 @@
-import type { MarkdownSection, ScopeRow } from './types.js';
-import { isCapId, TRACE_REQ_LIKE_SPEC_ID_RE, extractSpecTokens } from './ids.js';
+import type { MarkdownSection, MarkdownTable, ScopeRow } from './types.js';
+import { isAcId, isCapId, TRACE_REQ_LIKE_SPEC_ID_RE, extractSpecTokens } from './ids.js';
 import { compareCodePoints, findSection, parseMarkdownTables, visibleSectionLines } from './markdown.js';
+import { logDebug } from './log.js';
 import type { PlanScopeLeak } from './plan-scan.js';
 
 function parseScopeStatusTag(cell: string): 'mvp' | 'ext' | 'backlog' | 'out_of_scope' | null {
@@ -125,11 +126,14 @@ export function resolveScopeRowLinks(
   const linkedAcSet = new Set<string>(
     tokens.filter(
       t =>
-        /^SPEC-[A-Z0-9-]+-AC-\d+$/.test(t) &&
+        isAcId(t) &&
         (!filters?.declaredAcIds || filters.declaredAcIds.has(t)),
     ),
   );
   for (const ac of allAcRows) {
+    // allAcRows values are expected to be canonical already (parseAcceptanceCriteriaRows
+    // rejects non-canonical IDs), but never re-link a malformed AC through a REQ match.
+    if (!isAcId(ac.acId)) continue;
     if (ac.linkedReqIds.some(reqId => linkedReqSet.has(reqId))) {
       linkedAcSet.add(ac.acId);
     }
@@ -250,12 +254,18 @@ export function findPlanGuardrailMismatches(
   return mismatches;
 }
 
-export function parseAcceptanceCriteriaRows(sections: MarkdownSection[]): Array<{
-  acId: string;
-  linkedReqIds: string[];
-  category: string;
-  verificationMethod: string;
-}> {
+interface AcceptanceCriteriaTable {
+  table: MarkdownTable;
+  acCol: number;
+  linkedCol: number;
+}
+
+/**
+ * Resolve the Acceptance Criteria tables (or the first table as a fallback) and their
+ * AC ID / Linked Req(s) columns. Shared by the parser and the malformed-row detector so
+ * both always inspect the same rows.
+ */
+function resolveAcceptanceCriteriaTables(sections: MarkdownSection[]): AcceptanceCriteriaTable[] {
   const section = findSection(sections, 'acceptance-criteria', /Acceptance Criteria/i);
   if (!section) return [];
 
@@ -268,13 +278,29 @@ export function parseAcceptanceCriteriaRows(sections: MarkdownSection[]): Array<
       t.headers.some(h => /^Linked\s*Req/i.test(h)),
   );
   const selectedTables = matchingTables.length > 0 ? matchingTables : [tables[0]];
+  return selectedTables.map(table => ({
+    table,
+    acCol: resolveColumnIndex(table.headers, /^AC\s*ID$/i, 0, 4),
+    linkedCol: resolveColumnIndex(table.headers, /^Linked\s*Req/i, 1, 4),
+  }));
+}
+
+/**
+ * Parse canonical AC rows from the Acceptance Criteria section. Rows whose AC ID is not a
+ * canonical `SPEC-<CTX>-AC-<NNN>` are skipped; `source` (a spec file path) is only used in
+ * the debug log for those skips.
+ */
+export function parseAcceptanceCriteriaRows(sections: MarkdownSection[], source?: string): Array<{
+  acId: string;
+  linkedReqIds: string[];
+  category: string;
+  verificationMethod: string;
+}> {
   const cellText = (cells: string[], col: number): string =>
     col >= 0 && cells[col] !== undefined ? cells[col].replace(/`/g, '').trim() : '';
   const results: Array<{ acId: string; linkedReqIds: string[]; category: string; verificationMethod: string }> = [];
 
-  for (const table of selectedTables) {
-    const acCol = resolveColumnIndex(table.headers, /^AC\s*ID$/i, 0, 4);
-    const linkedCol = resolveColumnIndex(table.headers, /^Linked\s*Req/i, 1, 4);
+  for (const { table, acCol, linkedCol } of resolveAcceptanceCriteriaTables(sections)) {
     const catCol = resolveColumnIndex(table.headers, /^Category$/i, 2, 4);
     const methodCol = resolveColumnIndex(table.headers, /^Verification\s*Method$/i, 4, 5);
     if (acCol < 0 || linkedCol < 0) continue;
@@ -282,7 +308,10 @@ export function parseAcceptanceCriteriaRows(sections: MarkdownSection[]): Array<
     for (const cells of table.rows) {
       if (cells.length <= Math.max(acCol, linkedCol)) continue;
       const acId = cells[acCol].replace(/`/g, '').trim();
-      if (!/^SPEC-[A-Z0-9-]+-AC-\d+$/.test(acId)) continue;
+      if (!isAcId(acId)) {
+        logDebug('[FIX] Skipping non-canonical AC ID in Acceptance Criteria table', { file: source, acId });
+        continue;
+      }
       results.push({
         acId,
         linkedReqIds: [...new Set(extractSpecTokens(cells[linkedCol]))],
@@ -300,29 +329,15 @@ export interface MalformedAcceptanceCriteriaRow {
 }
 
 /**
- * Report Acceptance Criteria rows that `parseAcceptanceCriteriaRows` silently drops
+ * Report Acceptance Criteria rows that `parseAcceptanceCriteriaRows` drops
  * (invalid AC ID, truncated row, or a table without the AC ID / Linked Req(s) columns).
  */
 export function findMalformedAcceptanceCriteriaRows(
   sections: MarkdownSection[],
 ): MalformedAcceptanceCriteriaRow[] {
-  const section = findSection(sections, 'acceptance-criteria', /Acceptance Criteria/i);
-  if (!section) return [];
-
-  const tables = parseMarkdownTables(visibleSectionLines(section.bodyLines));
-  if (tables.length === 0) return [];
-
-  const matchingTables = tables.filter(
-    t =>
-      t.headers.some(h => /^AC\s*ID$/i.test(h)) &&
-      t.headers.some(h => /^Linked\s*Req/i.test(h)),
-  );
-  const selectedTables = matchingTables.length > 0 ? matchingTables : [tables[0]];
   const malformed: MalformedAcceptanceCriteriaRow[] = [];
 
-  for (const table of selectedTables) {
-    const acCol = resolveColumnIndex(table.headers, /^AC\s*ID$/i, 0, 4);
-    const linkedCol = resolveColumnIndex(table.headers, /^Linked\s*Req/i, 1, 4);
+  for (const { table, acCol, linkedCol } of resolveAcceptanceCriteriaTables(sections)) {
     if (acCol < 0 || linkedCol < 0) {
       malformed.push({ acId: '', reason: 'missing-header' });
       continue;
@@ -338,7 +353,7 @@ export function findMalformedAcceptanceCriteriaRows(
         }
         continue;
       }
-      if (!/^SPEC-[A-Z0-9-]+-AC-\d+$/.test(acId)) {
+      if (!isAcId(acId)) {
         malformed.push({ acId, reason: 'invalid-id' });
       } else if (cells.length <= linkedCol) {
         malformed.push({ acId, reason: 'missing-columns' });

@@ -63,6 +63,7 @@ import {
   VALID_SPEC_STATUSES,
 } from './shared.js';
 import { isKnownNonChangelogHeading, isStructuredChangelogLines, KNOWN_NON_CHANGELOG_TAGS, NORMATIVE_CHANGELOG_CONTENT_RE, SPEC_HASH_NORMALIZATION_VERSION } from './hashing.js';
+import { isAcId, isExtId } from './ids.js';
 import { visibleSectionLines, stripInlineCodeSpans, stripHtmlCommentsFromLine } from './markdown.js';
 import {
   extractRoadmapMilestoneDependencies,
@@ -732,6 +733,15 @@ async function checkSpecsWithContext(
                 ? cells[contextIdCol].replace(/`/g, '').trim().toLowerCase()
                 : '';
             const rowContextName = contextId && contextId !== '-' ? contextId : undefined;
+            if (rowContextName === 'app') {
+              findings.push({
+                level: 'fail',
+                file: rel,
+                ...optionalLineProp(findLineNumber(content, cells[contextIdCol].replace(/`/g, '').trim())),
+                code: 'spec-reserved-context',
+                message: '"APP" is the whole-application context and is reserved: it cannot be declared as a bounded context in the Bounded Contexts Map.',
+              });
+            }
             if (fileCol < 0 || cells.length <= fileCol) {
               // No file column: the declared context ID is all we can trust.
               if (rowContextName) knownContextNames.add(rowContextName);
@@ -832,62 +842,7 @@ async function checkSpecsWithContext(
       const openQuestionsCount = countOpenQuestions(sections);
       const status = normalizedStatus && VALID_SPEC_STATUSES.has(normalizedStatus) ? normalizedStatus : 'invalid';
 
-      if (normalizedStatus !== 'superseded') {
-        for (const ac of parseAcceptanceCriteriaRows(sections)) {
-          allAcRows.push({ file: rel, ...ac });
-          const missingCategory = ac.category === '';
-          const missingMethod = ac.verificationMethod === '';
-          const invalidCategory =
-            !missingCategory && !VALID_AC_CATEGORIES.has(ac.category.toLowerCase());
-          const invalidMethod =
-            !missingMethod && !VALID_VERIFICATION_METHODS.has(ac.verificationMethod.toLowerCase());
-          const acLineProp = optionalLineProp(findLineNumber(content, ac.acId));
-          if (missingCategory || missingMethod) {
-            findings.push({
-              level: 'fail',
-              file: rel,
-              ...acLineProp,
-              id: ac.acId,
-              code: 'spec-invalid-ac-metadata',
-              message:
-                missingCategory && missingMethod
-                  ? `Acceptance criterion ${ac.acId} is missing required Category and Verification Method.`
-                  : missingCategory
-                    ? `Acceptance criterion ${ac.acId} is missing required Category (expected Positive, Negative, Boundary, Concurrency, Security, or Extension-Contract).`
-                    : `Acceptance criterion ${ac.acId} is missing required Verification Method (expected unit, integration, e2e, qa-manual, qa-agent, security-audit, or static).`,
-            });
-          }
-          if (invalidCategory || invalidMethod) {
-            findings.push({
-              level: 'warn',
-              file: rel,
-              ...acLineProp,
-              id: ac.acId,
-              code: 'spec-invalid-ac-metadata',
-              message: invalidCategory
-                ? `Acceptance criterion ${ac.acId} has unknown Category "${ac.category}" (expected Positive, Negative, Boundary, Concurrency, Security, or Extension-Contract).`
-                : `Acceptance criterion ${ac.acId} has unknown Verification Method "${ac.verificationMethod}".`,
-            });
-          }
-        }
-        for (const malformedAc of findMalformedAcceptanceCriteriaRows(sections)) {
-          findings.push({
-            level: 'fail',
-            file: rel,
-            ...optionalLineProp(malformedAc.acId ? findLineNumber(content, malformedAc.acId) : undefined),
-            id: fm?.id,
-            code: 'spec-malformed-table',
-            message:
-              malformedAc.reason === 'missing-header'
-                ? 'Acceptance Criteria table is missing the AC ID or Linked Req(s) column; its rows are ignored by traceability checks.'
-                : malformedAc.reason === 'missing-id'
-                  ? 'Acceptance Criteria row has no AC ID (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.'
-                  : malformedAc.reason === 'invalid-id'
-                    ? `Acceptance Criteria row has invalid AC ID "${malformedAc.acId}" (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.`
-                    : `Acceptance Criteria row ${malformedAc.acId} is missing its Linked Req(s) column; the row is ignored by traceability checks.`,
-          });
-        }
-      } else {
+      if (normalizedStatus === 'superseded') {
         logDebug('Skipping superseded context ACs in checkSpecs', { file: rel });
       }
 
@@ -943,6 +898,67 @@ async function checkSpecsWithContext(
             : `Context file "${path.basename(absPath)}" is not linked from 00-overview.md.`,
         });
       }
+    }
+
+    // Acceptance criteria are validated for the overview too: the APP context owns its own
+    // ACs, so global requirements are verified like any other context's requirements.
+    if (normalizedStatus !== 'superseded') {
+      for (const ac of parseAcceptanceCriteriaRows(sections, rel)) {
+        allAcRows.push({ file: rel, ...ac });
+        const missingCategory = ac.category === '';
+        const missingMethod = ac.verificationMethod === '';
+        const invalidCategory =
+          !missingCategory && !VALID_AC_CATEGORIES.has(ac.category.toLowerCase());
+        const invalidMethod =
+          !missingMethod && !VALID_VERIFICATION_METHODS.has(ac.verificationMethod.toLowerCase());
+        const acLineProp = optionalLineProp(findLineNumber(content, ac.acId));
+        if (missingCategory || missingMethod) {
+          findings.push({
+            level: 'fail',
+            file: rel,
+            ...acLineProp,
+            id: ac.acId,
+            code: 'spec-invalid-ac-metadata',
+            message:
+              missingCategory && missingMethod
+                ? `Acceptance criterion ${ac.acId} is missing required Category and Verification Method.`
+                : missingCategory
+                  ? `Acceptance criterion ${ac.acId} is missing required Category (expected Positive, Negative, Boundary, Concurrency, Security, or Extension-Contract).`
+                  : `Acceptance criterion ${ac.acId} is missing required Verification Method (expected unit, integration, e2e, qa-manual, qa-agent, security-audit, or static).`,
+          });
+        }
+        if (invalidCategory || invalidMethod) {
+          findings.push({
+            level: 'warn',
+            file: rel,
+            ...acLineProp,
+            id: ac.acId,
+            code: 'spec-invalid-ac-metadata',
+            message: invalidCategory
+              ? `Acceptance criterion ${ac.acId} has unknown Category "${ac.category}" (expected Positive, Negative, Boundary, Concurrency, Security, or Extension-Contract).`
+              : `Acceptance criterion ${ac.acId} has unknown Verification Method "${ac.verificationMethod}".`,
+          });
+        }
+      }
+      for (const malformedAc of findMalformedAcceptanceCriteriaRows(sections)) {
+        findings.push({
+          level: 'fail',
+          file: rel,
+          ...optionalLineProp(malformedAc.acId ? findLineNumber(content, malformedAc.acId) : undefined),
+          id: fm?.id,
+          code: 'spec-malformed-table',
+          message:
+            malformedAc.reason === 'missing-header'
+              ? 'Acceptance Criteria table is missing the AC ID or Linked Req(s) column; its rows are ignored by traceability checks.'
+              : malformedAc.reason === 'missing-id'
+                ? 'Acceptance Criteria row has no AC ID (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.'
+                : malformedAc.reason === 'invalid-id'
+                  ? `Acceptance Criteria row has invalid AC ID "${malformedAc.acId}" (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.`
+                  : `Acceptance Criteria row ${malformedAc.acId} is missing its Linked Req(s) column; the row is ignored by traceability checks.`,
+        });
+      }
+    } else {
+      logDebug('Skipping superseded spec ACs in checkSpecs', { file: rel });
     }
   }
 
@@ -1133,6 +1149,68 @@ async function checkSpecsWithContext(
     }
   }
 
+  // `overrides` on a context states that it departs from a global APP requirement. The target
+  // must be an APP-context requirement and should resolve to a live declaration; an override
+  // declared on the overview itself is meaningless because APP rules live there.
+  const overviewRelForOverrides = discovered.overviewPath
+    ? normalizeRelPath(canonicalRoot, discovered.overviewPath)
+    : undefined;
+  for (const [id, fm] of frontmatterGraph) {
+    if (fm.overrides.length === 0) continue;
+    const ownerFile = idOwners.get(id)?.[0];
+    const ownerContent = ownerFile ? (fileHashes.get(ownerFile)?.content ?? '') : '';
+    const ownerFileProp = ownerFile ? { file: ownerFile } : {};
+    if (ownerFile && ownerFile === overviewRelForOverrides) {
+      findings.push({
+        level: 'warn',
+        ...ownerFileProp,
+        ...optionalLineProp(findFrontmatterFieldLine(ownerContent, 'overrides', fm.overrides[0])),
+        id,
+        code: 'spec-invalid-override',
+        message: `overrides on "${id}" is declared in 00-overview.md; overrides belong on the context that departs from the global rule.`,
+      });
+    }
+    const seenOverrides = new Set<string>();
+    for (const ref of fm.overrides) {
+      const line = findFrontmatterFieldLine(ownerContent, 'overrides', ref);
+      if (!/^SPEC-APP-(?:REQ|INV|NFR|EXT)-\d+$/.test(ref)) {
+        findings.push({
+          level: 'fail',
+          ...ownerFileProp,
+          ...optionalLineProp(line),
+          id,
+          code: 'spec-invalid-override',
+          message: `overrides on "${id}" references "${ref}", but only global APP requirements (SPEC-APP-<KIND>-NNN) can be overridden.`,
+        });
+        continue;
+      }
+      if (seenOverrides.has(ref)) {
+        findings.push({
+          level: 'warn',
+          ...ownerFileProp,
+          ...optionalLineProp(line),
+          id,
+          code: 'spec-invalid-override',
+          message: `overrides on "${id}" lists "${ref}" more than once.`,
+        });
+        continue;
+      }
+      seenOverrides.add(ref);
+      if (!activeDeclaredIds.has(ref)) {
+        findings.push({
+          level: 'warn',
+          ...ownerFileProp,
+          ...optionalLineProp(line),
+          id,
+          code: 'spec-invalid-override',
+          message: historicalDeclaredIds.has(ref)
+            ? `overrides on "${id}" references superseded global requirement "${ref}".`
+            : `overrides on "${id}" references undeclared global requirement "${ref}".`,
+        });
+      }
+    }
+  }
+
   let overviewScopeRows: ScopeRow[] = [];
 
   // Validate Master Scope Register links and Target Milestones against ROADMAP.md.
@@ -1228,7 +1306,10 @@ async function checkSpecsWithContext(
           continue;
         }
 
-        if (knownContextNames.size > 0 && row.contextName && !knownContextNames.has(row.contextName.toLowerCase())) {
+        // APP is the whole-application context and is always valid even though it is not a
+        // bounded context in the map (global capabilities use SPEC-APP-CAP-NNN).
+        const rowContextLower = row.contextName.toLowerCase();
+        if (knownContextNames.size > 0 && row.contextName && rowContextLower !== 'app' && !knownContextNames.has(rowContextLower)) {
           findings.push({
             level: 'warn',
             file: overviewRel,
@@ -1241,7 +1322,7 @@ async function checkSpecsWithContext(
 
         const linkedTokens = extractSpecTokens(row.linkedReqs);
         for (const tok of linkedTokens) {
-          if (/^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(tok)) referencedExtIds.add(tok);
+          if (isExtId(tok)) referencedExtIds.add(tok);
         }
         const missingLinks = linkedTokens.filter(token => !activeDeclaredIds.has(token));
         const supersededLinks = missingLinks.filter(token => historicalDeclaredIds.has(token));
@@ -1272,7 +1353,7 @@ async function checkSpecsWithContext(
             token => activeDeclaredIds.has(token) && REQ_LIKE_SPEC_ID_RE.test(token),
           );
           const rowAcTokens = linkedTokens.filter(
-            token => activeDeclaredIds.has(token) && /^SPEC-[A-Z0-9-]+-AC-\d+$/.test(token),
+            token => activeDeclaredIds.has(token) && isAcId(token),
           );
           // A linked AC only counts when it verifies one of the row's requirements: an AC for
           // a different requirement made the capability look covered while nothing verified
@@ -1345,7 +1426,7 @@ async function checkSpecsWithContext(
             });
           }
           const extTokens = linkedTokens.filter(
-            token => activeDeclaredIds.has(token) && /^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(token),
+            token => activeDeclaredIds.has(token) && isExtId(token),
           );
           if (extTokens.length === 0) {
             findings.push({
@@ -1642,7 +1723,7 @@ function checkContextLayerExtensions(context: ContextLayerExtensionsContext): Ma
     const parsedCtxScope = parseScopeTableRows(extSection, false);
     for (const row of parsedCtxScope.rows) {
       for (const tok of extractSpecTokens(row.linkedReqs)) {
-        if (/^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(tok)) referencedExtIds.add(tok);
+        if (isExtId(tok)) referencedExtIds.add(tok);
       }
       if (row.statusTag === 'ext' && isPlaceholderExtensionContract(row.extensionContract)) {
         const contract = normalizeExtensionContract(row.extensionContract);
@@ -1783,8 +1864,6 @@ function checkAcceptanceCriteriaCoverage(context: AcceptanceCriteriaCoverageCont
   const reqIdsWithAcs = new Set(allAcRows.flatMap(ac => ac.linkedReqIds));
   for (const [specId, owners] of specIdOwners) {
     if (!REQ_LIKE_SPEC_ID_RE.test(specId) || reqIdsWithAcs.has(specId)) continue;
-    // Cross-cutting NFRs (SPEC-NFR-<AREA>-NNN) are verified across contexts and need not own an AC.
-    if (/^SPEC-NFR-/.test(specId)) continue;
     // Deferred/excluded requirements are intentionally unimplemented until promoted.
     if (!scopeBuckets.active.has(specId) && (scopeBuckets.backlog.has(specId) || scopeBuckets.outOfScope.has(specId))) {
       continue;
@@ -1804,7 +1883,7 @@ function checkAcceptanceCriteriaCoverage(context: AcceptanceCriteriaCoverageCont
 
   // Extension contracts exist only as seams for a capability; an unreferenced one is dead scope.
   for (const [specId, owners] of specIdOwners) {
-    if (!/^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(specId) || referencedExtIds.has(specId)) continue;
+    if (!isExtId(specId) || referencedExtIds.has(specId)) continue;
     const activeOwner = owners.find(ownerRel => fileHashes.get(ownerRel)?.status?.toLowerCase() !== 'superseded');
     if (!activeOwner) continue;
     const ownerContent = fileHashes.get(activeOwner)?.content ?? '';

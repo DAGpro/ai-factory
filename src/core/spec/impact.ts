@@ -11,6 +11,8 @@ import {
   extractSectionsOutsideFences,
   extractSpecTokens,
   findSection,
+  isAcId,
+  isCapId,
   isInsideProject,
   logDebug,
   normalizeRelPath,
@@ -192,7 +194,7 @@ export async function analyzeSpecImpact(
   const scopeRows = parseScopeTableRows(scopeSection, true).rows;
 
   const allAcRows = entries.flatMap(e =>
-    e.isOverview || e.isSuperseded ? [] : parseAcceptanceCriteriaRows(extractSectionsOutsideFences(e.content)),
+    e.isSuperseded ? [] : parseAcceptanceCriteriaRows(extractSectionsOutsideFences(e.content), e.rel),
   );
 
   const affectedCaps = new Set<string>();
@@ -213,8 +215,8 @@ export async function analyzeSpecImpact(
 
   if (specTargetExists) {
     matchedIds.add(needleUpper);
-    if (/-CAP-\d+$/i.test(needleUpper)) affectedCaps.add(needleUpper);
-    else if (/-AC-\d+$/i.test(needleUpper)) affectedAcs.add(needleUpper);
+    if (isCapId(needleUpper)) affectedCaps.add(needleUpper);
+    else if (isAcId(needleUpper)) affectedAcs.add(needleUpper);
     else affectedReqs.add(needleUpper);
   }
 

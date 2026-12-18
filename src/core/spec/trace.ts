@@ -1,4 +1,5 @@
 import fs from 'fs-extra';
+import path from 'path';
 import { readTextFile } from '../../utils/fs.js';
 import type {
   SpecTraceCapabilityEntry,
@@ -21,6 +22,7 @@ import {
   NFR_SPEC_ID_RE,
   normalizeRelPath,
   parseAcceptanceCriteriaRows,
+  parseContextFileToIdMap,
   parseScopeTableRows,
   parseSpecFrontmatter,
   readPlanAndPhaseTokens,
@@ -28,6 +30,7 @@ import {
   resolveSpecPaths,
 } from './shared.js';
 import { parseRoadmapMilestones, resolveRoadmapMilestone } from './roadmap.js';
+import { isAcId, isCapId, isExtId } from './ids.js';
 
 /**
  * Build a deterministic CAP -> REQ/INV/NFR/EXT -> AC -> Plan Tasks traceability matrix.
@@ -79,27 +82,30 @@ export async function traceSpecs(
 
   const declaredReqIds = new Set<string>();
   const declaredAcIds = new Set<string>();
+  const overridesByRel = new Map<string, string[]>();
   const allAcRows: Array<{ acId: string; linkedReqIds: string[]; category: string }> = [];
 
   for (const absPath of [discovered.overviewPath, ...discovered.contextPaths]) {
     const content = discovered.contentsByPath.get(absPath) ?? await readTextFile(absPath);
     if (!content) continue;
     const isOverview = absPath === discovered.overviewPath;
+    const rel = normalizeRelPath(canonicalRoot, absPath);
     const fm = parseSpecFrontmatter(content);
     if (!isOverview && fm?.status?.toLowerCase() === 'superseded') {
-      logDebug('Skipping superseded context in traceSpecs', { file: normalizeRelPath(canonicalRoot, absPath) });
+      logDebug('Skipping superseded context in traceSpecs', { file: rel });
       continue;
     }
     for (const id of extractDeclaredSpecIds(content, isOverview)) {
-      if (/^SPEC-[A-Z0-9-]+-AC-\d+$/.test(id)) {
+      if (isAcId(id)) {
         declaredAcIds.add(id);
-      } else if (!/^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id)) {
+      } else if (!isCapId(id)) {
         declaredReqIds.add(id);
       }
     }
-    if (!isOverview) {
-      allAcRows.push(...parseAcceptanceCriteriaRows(extractSectionsOutsideFences(content)));
-    }
+    // The overview is the APP context: its AC table verifies global requirements, so it is
+    // scanned like any other context's AC table.
+    if (!isOverview && fm && fm.overrides.length > 0) overridesByRel.set(rel, fm.overrides);
+    allAcRows.push(...parseAcceptanceCriteriaRows(extractSectionsOutsideFences(content), rel));
   }
 
   const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
@@ -110,6 +116,20 @@ export async function traceSpecs(
 
   const overviewContent = overviewRaw ?? '';
   const overviewSections = extractSectionsOutsideFences(overviewContent);
+  // A context's `overrides` frontmatter removes the named global APP requirements from its
+  // own required set: the context explicitly departs from them. Other contexts keep following
+  // the global rule.
+  const overviewContextFileToId = parseContextFileToIdMap(overviewSections);
+  const overridesByContext = new Map<string, Set<string>>();
+  for (const [rel, overrideIds] of overridesByRel) {
+    const fileBase = path.basename(rel).toLowerCase();
+    const contextId = (
+      overviewContextFileToId.get(fileBase) ?? fileBase.replace(/^\d+-/, '').replace(/\.md$/, '')
+    ).toLowerCase();
+    const target = overridesByContext.get(contextId) ?? new Set<string>();
+    for (const id of overrideIds) target.add(id);
+    overridesByContext.set(contextId, target);
+  }
   const scopeSection = findSection(overviewSections, 'scope-register', /Master Scope Register/i);
   const parsedOverviewScope = parseScopeTableRows(scopeSection, true);
   const scopeRows = parsedOverviewScope.rows;
@@ -216,6 +236,7 @@ export async function traceSpecs(
         linkedAcs,
         missingReqs: [],
         missingAcs: [],
+        overriddenReqs: [],
         plans: [],
         leakedInPlans: [],
         coverage: 'unknown',
@@ -223,8 +244,15 @@ export async function traceSpecs(
       continue;
     }
 
-    const nonExtReqs = linkedReqs.filter(id => !/^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(id));
-    const nonSharedReqs = nonExtReqs.filter(
+    const nonExtReqs = linkedReqs.filter(id => !isExtId(id));
+    const contextOverrides = overridesByContext.get(row.contextName.toLowerCase());
+    const overriddenReqs = contextOverrides
+      ? [...new Set(nonExtReqs.filter(id => contextOverrides.has(id)))].sort(compareCodePoints)
+      : [];
+    const applicableReqs = contextOverrides
+      ? nonExtReqs.filter(id => !contextOverrides.has(id))
+      : nonExtReqs;
+    const nonSharedReqs = applicableReqs.filter(
       id => !(NFR_SPEC_ID_RE.test(id) && (mvpNfrCapCount.get(id) ?? 0) > 1),
     );
     const activeSpecTokens = new Set([
@@ -236,7 +264,7 @@ export async function traceSpecs(
       // The CAP ID is deliberately absent: a [Backlog + extension point] row may only ship
       // its reserved seam, so a task mentioning the deferred capability itself must not
       // mark the extension point as covered.
-      ...linkedReqs.filter(id => /^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(id)),
+      ...linkedReqs.filter(id => isExtId(id)),
       ...linkedAcs.filter(acId =>
         allAcRows.some(ac => ac.acId === acId && ac.category.toLowerCase() === 'extension-contract'),
       ),
@@ -276,7 +304,11 @@ export async function traceSpecs(
     let coverage: TraceCoverageState;
     let implementationState: TraceImplementationState = 'unplanned';
     if (row.statusTag === 'mvp') {
-      const requiredReqs = nonSharedReqs.length > 0 ? nonSharedReqs : nonExtReqs;
+      // Every applicable requirement is required for coverage: a global NFR implemented in any
+      // context satisfies it everywhere (plan tokens are aggregated), and leaving it out would
+      // let a global rule go unimplemented. `activeSpecTokens` below still excludes shared NFRs
+      // so a plan is not attributed to a capability it does not touch.
+      const requiredReqs = applicableReqs.length > 0 ? applicableReqs : nonExtReqs;
       const hasReq = nonExtReqs.length > 0;
       // A directly linked AC only verifies this capability when it references one of the
       // capability's requirements. Unknown AC metadata is kept (cannot be disproved).
@@ -316,7 +348,7 @@ export async function traceSpecs(
         }
       }
     } else if (row.statusTag === 'ext') {
-      const extIds = linkedReqs.filter(id => /^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(id));
+      const extIds = linkedReqs.filter(id => isExtId(id));
       const hasExtAc = extIds.some(extId =>
         allAcRows.some(ac => ac.linkedReqIds.includes(extId) && ac.category.toLowerCase() === 'extension-contract'),
       );
@@ -364,6 +396,7 @@ export async function traceSpecs(
       linkedAcs,
       missingReqs,
       missingAcs,
+      overriddenReqs,
       plans,
       leakedInPlans,
       coverage,

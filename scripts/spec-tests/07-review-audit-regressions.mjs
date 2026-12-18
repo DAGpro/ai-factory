@@ -14,12 +14,16 @@ export async function runPart7(ctx) {
     ensureSpecProject,
     ensureSpecsDir,
     extractSectionsOutsideFences,
+    extractDeclaredSpecIds,
     extractSpecTokens,
     fs,
     getSpecStatus,
+    isAcId,
     isCapId,
+    isExtId,
     normalizeRefSpecForHash,
     normalizeSpecForHash,
+    parseAcceptanceCriteriaRows,
     parsePlanSpecContext,
     path,
     pinPlanSpecContext,
@@ -737,6 +741,39 @@ version: 1.0.0
   assert.equal(computeRefSpecHash(hijackedOverviewA), computeSpecHash(hijackedOverviewA));
   assert.equal(computeRefSpecHash(hijackedOverviewB), computeSpecHash(hijackedOverviewB));
 
+  // 13b. Markers strictly cover the section they name: a contexts-map marker before a
+  // non-map heading must not normalize Status cells out of the hash (fail closed), while the
+  // real contexts map keeps normalizing them.
+  const strayContextsMarkerSpec = `---
+id: spec-stray-contexts-marker
+type: spec
+status: accepted
+---
+<!-- aif:spec-mode:modular -->
+
+<!-- aif:section:contexts-map -->
+## 7. Notes
+| # | Context ID | Spec File | Responsibility | Preset | Status |
+|---|---|---|---|---|---|
+| 1 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | accepted |
+`;
+  assert.notEqual(
+    computeSpecHash(strayContextsMarkerSpec),
+    computeSpecHash(strayContextsMarkerSpec.replace('| accepted |', '| draft |')),
+    'A contexts-map marker before a non-map heading must not normalize Status cells out of the hash',
+  );
+  assert.equal(
+    computeRefSpecHash(strayContextsMarkerSpec),
+    computeSpecHash(strayContextsMarkerSpec),
+    'src/core/spec.ts and spec-hash.mjs must agree on a stray contexts-map marker',
+  );
+  const realContextsMapSpec = strayContextsMarkerSpec.replace('## 7. Notes', '## Bounded Contexts Map');
+  assert.equal(
+    computeSpecHash(realContextsMapSpec),
+    computeSpecHash(realContextsMapSpec.replace('| accepted |', '| draft |')),
+    'Status changes in the real contexts map stay normalized out of the hash',
+  );
+
   writeSpecFile(hijackDir, '00-overview.md', hijackedOverviewA);
   writeSpecFile(hijackDir, '01-auth.md', `---
 id: spec-auth
@@ -928,9 +965,9 @@ depends_on: [spec-overview]
   assert.deepEqual(extractSpecTokens(specRepeatedInput), []);
   assert.ok(Date.now() - t1 < 5000, 'extractSpecTokens must stay linear-time on repeated SPEC- runs');
   assert.deepEqual(
-    extractSpecTokens('SPEC-AC-001 SPEC-REQ-001 SPEC-NFR-001 SPEC-NFR-AUTH-001 SPEC-AUTH-AC-001'),
-    ['SPEC-NFR-001', 'SPEC-NFR-AUTH-001', 'SPEC-AUTH-AC-001'],
-    'Context-less non-NFR IDs (SPEC-AC-001/SPEC-REQ-001) must be rejected consistently across token extraction and consumers',
+    extractSpecTokens('SPEC-AC-001 SPEC-REQ-001 SPEC-NFR-001 SPEC-APP-NFR-105 SPEC-APP-NFR-101 SPEC-AUTH-AC-001'),
+    ['SPEC-APP-NFR-105', 'SPEC-APP-NFR-101', 'SPEC-AUTH-AC-001'],
+    'Context-less IDs (SPEC-AC-001/SPEC-REQ-001/SPEC-NFR-001) must be rejected consistently across token extraction and consumers',
   );
   assert.deepEqual(
     extractSpecTokens('SPEC-AUTH-REQ-001-999'),
@@ -943,22 +980,28 @@ depends_on: [spec-overview]
     'An uppercase non-SPEC tail after a complete ID must not silently resolve to the ID prefix',
   );
   assert.deepEqual(
+    extractSpecTokens('SPEC-AUTH-REQ-001SPEC-APP-NFR-101'),
+    ['SPEC-AUTH-REQ-001', 'SPEC-APP-NFR-101'],
+    'A digit-glued ID boundary must yield both canonical IDs',
+  );
+  assert.deepEqual(
     extractSpecTokens('SPEC-AUTH-REQ-001-based approach'),
     ['SPEC-AUTH-REQ-001'],
     'A lowercase prose suffix after a complete ID must keep the reference',
   );
   assert.deepEqual(
-    extractSpecTokens('SPEC-API-SPEC-REQ-001 SPEC-MYSPEC-CAP-001 SPEC-NFR-SPEC-001 SPEC-SPEC-REQ-001 SPEC-FOO-SPEC-NFR-AUTH-001 SPEC-AUTH-CAP-001-SPEC-AUTH-AC-001 SPEC--SPEC-AUTH-REQ-001'),
-    ['SPEC-API-SPEC-REQ-001', 'SPEC-MYSPEC-CAP-001', 'SPEC-NFR-SPEC-001', 'SPEC-SPEC-REQ-001', 'SPEC-NFR-AUTH-001', 'SPEC-AUTH-CAP-001', 'SPEC-AUTH-AC-001', 'SPEC-AUTH-REQ-001'],
-    'extractSpecTokens must preserve valid SPEC IDs whose context segment contains SPEC as well as nested SPEC-NFR and concatenated/broken tokens',
+    extractSpecTokens('SPEC-API-SPEC-REQ-001 SPEC-MYSPEC-CAP-001 SPEC-NFR-SPEC-001 SPEC-SPEC-REQ-001 SPEC-FOO-SPEC-APP-NFR-101 SPEC-AUTH-CAP-001-SPEC-AUTH-AC-001 SPEC--SPEC-AUTH-REQ-001'),
+    ['SPEC-API-SPEC-REQ-001', 'SPEC-MYSPEC-CAP-001', 'SPEC-SPEC-REQ-001', 'SPEC-FOO-SPEC-APP-NFR-101', 'SPEC-AUTH-CAP-001', 'SPEC-AUTH-AC-001', 'SPEC-AUTH-REQ-001'],
+    'extractSpecTokens must preserve valid SPEC IDs whose context segment contains SPEC as well as concatenated/broken tokens',
   );
   const nfrRepeatedInput = `${'SPEC-NFR-'.repeat(4000)}AUTH`;
   const t2 = Date.now();
   assert.deepEqual(extractSpecTokens(nfrRepeatedInput), []);
-  assert.ok(Date.now() - t2 < 5000, 'extractSpecTokens must stay linear-time on repeated SPEC-NFR- runs');
+  assert.ok(Date.now() - t2 < 5000, 'extractSpecTokens must stay linear-time on repeated legacy SPEC-NFR- runs');
   assert.equal(SPEC_ID_EXACT_RE.test('SPEC-AC-001'), false);
+  assert.equal(SPEC_ID_EXACT_RE.test('SPEC-NFR-001'), false);
   assert.equal(SPEC_ID_EXACT_RE.test('SPEC-AUTH-AC-001'), true);
-  assert.equal(SPEC_ID_EXACT_RE.test('SPEC-NFR-001'), true);
+  assert.equal(SPEC_ID_EXACT_RE.test('SPEC-APP-NFR-105'), true);
   assert.equal(SPEC_ID_EXACT_RE.test('SPEC-API-SPEC-REQ-001'), true);
 
   // 16. HTML comment containing `## Spec Changelog` and inline/standalone changelog markers on Section 4 / H1.
@@ -3284,6 +3327,343 @@ status: accepted
     computeRefSpecHash(hijackedMarkerSpec('auth tokens never expire')),
     'CLI and mirror must agree on marker-tagged non-changelog sections',
   );
+
+  // 72. Non-canonical AC IDs must be rejected by every AC consumer. The loose
+  // /^SPEC-[A-Z0-9-]+-AC-\d+$/ regex accepted empty segments (SPEC-AUTH--AC-001), so a
+  // malformed AC was parsed as a real criterion by trace/scope and never reported by the
+  // malformed-row detector; transitively linked through its REQ it could also satisfy MVP
+  // coverage in trace. The canonical isAcId() shares isValidSpecId's structural rules.
+  const acIdDir = path.join(TEMP_DIR, 'ac-id-canonical');
+  ensureSpecProject(acIdDir);
+  writeSpecFile(acIdDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Preset | Status |
+|---|---|---|---|---|---|
+| 1 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | \`—\` | M1 |
+`);
+  const acIdAuthContent = `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+# Context AUTH
+
+## 6. Behavioral Requirements (EARS)
+- \`SPEC-AUTH-REQ-001\` [MVP]: WHEN a user logs in, THE SYSTEM SHALL authenticate.
+
+## 7. Acceptance Criteria (Given / When / Then)
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH--AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** d | \`unit\` |
+`;
+  writeSpecFile(acIdDir, '01-auth.md', acIdAuthContent);
+  const acIdCheck = await checkSpecs(acIdDir);
+  assert.ok(
+    acIdCheck.findings.some(f => f.code === 'spec-malformed-table' && f.message.includes('SPEC-AUTH--AC-001')),
+    `An AC ID with empty segments must be reported as malformed: ${JSON.stringify(acIdCheck.findings)}`,
+  );
+  const acIdTrace = await traceSpecs(acIdDir);
+  const acIdCap = acIdTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001');
+  assert.ok(acIdCap, 'Trace must include the MVP capability for the AC ID fixture');
+  assert.ok(!acIdCap.linkedAcs.includes('SPEC-AUTH--AC-001'), 'Trace must not link a non-canonical AC ID');
+  assert.ok(acIdCap.linkedAcs.includes('SPEC-AUTH-AC-001'), 'Trace must keep the canonical AC link');
+  assert.deepEqual(
+    parseAcceptanceCriteriaRows(extractSectionsOutsideFences(acIdAuthContent)).map(row => row.acId),
+    ['SPEC-AUTH-AC-001'],
+    'The canonical AC row must still parse when the non-canonical row is dropped',
+  );
+
+  // 73. Differential ID contract: the kind validators must agree with the canonical
+  // SPEC_ID_EXACT_RE grammar, and the token extractor must never emit an AC the validator
+  // rejects. This is the property that the loose regex violated: it accepted tokens with
+  // empty segments that isValidSpecId rejects.
+  let idMatrixCases = 0;
+  for (const middle of ['AUTH', 'A', 'NFR', 'NFR-AUTH', '1', 'A1', '', 'AUTH-', 'NFR-1']) {
+    for (const kind of ['AC', 'CAP', 'REQ', 'NFR', 'EXT', 'INV', 'XX']) {
+      for (const num of ['001', '1', '']) {
+        const token = `SPEC-${middle}-${kind}${num ? `-${num}` : ''}`;
+        idMatrixCases += 1;
+        assert.equal(
+          isAcId(token),
+          SPEC_ID_EXACT_RE.test(token) && /-AC-\d+$/.test(token),
+          `isAcId must agree with the canonical grammar: ${token}`,
+        );
+        assert.equal(
+          isCapId(token),
+          SPEC_ID_EXACT_RE.test(token) && /-CAP-\d+$/.test(token),
+          `isCapId must agree with the canonical grammar: ${token}`,
+        );
+        assert.equal(
+          isExtId(token),
+          SPEC_ID_EXACT_RE.test(token) && /-EXT-\d+$/.test(token),
+          `isExtId must agree with the canonical grammar: ${token}`,
+        );
+        for (const extracted of extractSpecTokens(token)) {
+          assert.ok(SPEC_ID_EXACT_RE.test(extracted), `extractSpecTokens emitted a non-canonical ID: ${extracted} from ${token}`);
+          if (/-AC-\d+$/.test(extracted)) {
+            assert.ok(isAcId(extracted), `extractSpecTokens emitted an AC that isAcId rejects: ${extracted} from ${token}`);
+          }
+          if (/-CAP-\d+$/.test(extracted)) {
+            assert.ok(isCapId(extracted), `extractSpecTokens emitted a CAP that isCapId rejects: ${extracted} from ${token}`);
+          }
+          if (/-EXT-\d+$/.test(extracted)) {
+            assert.ok(isExtId(extracted), `extractSpecTokens emitted an EXT that isExtId rejects: ${extracted} from ${token}`);
+          }
+        }
+      }
+    }
+  }
+  assert.ok(idMatrixCases > 60, `ID differential matrix must cover all generated combinations, got ${idMatrixCases}`);
+
+  // 74. Global requirements use the APP context (SPEC-APP-<KIND>-NNN): the overview
+  // declaration must be recognized as a declaration, and a [MVP] capability may link it.
+  const appNfrDir = path.join(TEMP_DIR, 'app-context-nfr');
+  ensureSpecProject(appNfrDir);
+  writeSpecFile(appNfrDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Preset | Status |
+|---|---|---|---|---|---|
+| 1 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | accepted |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, SPEC-APP-NFR-001, SPEC-APP-INV-001\` | \`—\` | M1 |
+
+## 6. Cross-Cutting Requirements (EARS)
+- \`SPEC-APP-NFR-001\` [MVP]: THE SYSTEM SHALL authenticate every request.
+- \`SPEC-APP-INV-001\` [MVP]: THE SYSTEM SHALL keep tenant data isolated.
+`);
+  writeSpecFile(appNfrDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+# Context AUTH
+
+## 6. Behavioral Requirements (EARS)
+- \`SPEC-AUTH-REQ-001\` [MVP]: WHEN a user logs in, THE SYSTEM SHALL authenticate.
+- \`SPEC-AUTH-NFR-001\` [MVP]: THE SYSTEM SHALL log authentication attempts.
+
+## 7. Acceptance Criteria (Given / When / Then)
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+| \`SPEC-AUTH-AC-002\` | \`SPEC-APP-INV-001\` | \`Positive\` | **Given** x **When** y **Then** z | \`unit\` |
+`);
+  const appNfrCheck = await checkSpecs(appNfrDir);
+  assert.ok(
+    !appNfrCheck.findings.some(f =>
+      f.code === 'spec-broken-link' &&
+      (f.message.includes('SPEC-APP-NFR-001') || f.message.includes('SPEC-APP-INV-001'))),
+    `SPEC-APP-* declarations in the overview must resolve scope links: ${JSON.stringify(appNfrCheck.findings)}`,
+  );
+  assert.ok(
+    !appNfrCheck.findings.some(f => f.code === 'spec-orphan-requirement' && f.id === 'SPEC-APP-INV-001'),
+    'A global APP invariant linked from an AC must not be reported as an orphan requirement',
+  );
+  const appNfrTrace = await traceSpecs(appNfrDir);
+  const appNfrCap = appNfrTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001');
+  assert.ok(appNfrCap, 'Trace must include the capability linking SPEC-APP-NFR-001');
+  assert.ok(appNfrCap.linkedReqs.includes('SPEC-APP-NFR-001'), 'Trace must keep the APP NFR as a linked requirement');
+  assert.ok(appNfrCap.linkedReqs.includes('SPEC-APP-INV-001'), 'Trace must keep the APP invariant as a linked requirement');
+
+  // APP requirements are global and not exempt: a global NFR without any AC is an orphan just
+  // like a context NFR, because the APP context owns ACs in the overview AC table.
+  assert.ok(
+    appNfrCheck.findings.some(f => f.code === 'spec-orphan-requirement' && f.id === 'SPEC-APP-NFR-001'),
+    `A global APP NFR without any acceptance criterion must be reported as an orphan: ${JSON.stringify(appNfrCheck.findings)}`,
+  );
+  assert.ok(
+    appNfrCheck.findings.some(f => f.code === 'spec-orphan-requirement' && f.id === 'SPEC-AUTH-NFR-001'),
+    `A context NFR without any acceptance criterion must be reported as an orphan requirement: ${JSON.stringify(appNfrCheck.findings)}`,
+  );
+
+  // 74b. The overview AC table is scanned: an APP AC verifying the global NFR clears the
+  // orphan warning and resolves through the scope register.
+  const appNfrOverviewPath = path.join(appNfrDir, '.ai-factory/specs/00-overview.md');
+  const appNfrOverviewWithAc = `${fs.readFileSync(appNfrOverviewPath, 'utf8')}
+## 7. Cross-Cutting Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-APP-AC-001\` | \`SPEC-APP-NFR-001\` | \`Security\` | **Given** a **When** b **Then** c | \`integration\` |
+`.replace(
+    '`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, SPEC-APP-NFR-001, SPEC-APP-INV-001`',
+    '`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, SPEC-APP-NFR-001, SPEC-APP-INV-001, SPEC-APP-AC-001`',
+  );
+  writeSpecFile(appNfrDir, '00-overview.md', appNfrOverviewWithAc);
+  const appNfrCheckWithAc = await checkSpecs(appNfrDir);
+  assert.ok(
+    !appNfrCheckWithAc.findings.some(f => f.code === 'spec-orphan-requirement' && f.id === 'SPEC-APP-NFR-001'),
+    `An APP AC in the overview must clear the global NFR orphan warning: ${JSON.stringify(appNfrCheckWithAc.findings)}`,
+  );
+  const appNfrTraceWithAc = await traceSpecs(appNfrDir);
+  const appNfrCapWithAc = appNfrTraceWithAc.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001');
+  assert.ok(
+    appNfrCapWithAc?.linkedAcs.includes('SPEC-APP-AC-001'),
+    'The APP AC from the overview table must resolve through the scope register',
+  );
+
+  // 76. A context can override a global APP requirement for itself only.
+  writePlanFile(appNfrDir, 'app-plan.md', `# APP Plan
+
+## Tasks
+- [ ] Task 1: Implement SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, SPEC-AUTH-AC-002, SPEC-APP-AC-001, and SPEC-APP-INV-001
+`);
+  const noOverrideTrace = await traceSpecs(appNfrDir);
+  assert.equal(
+    noOverrideTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001')?.coverage,
+    'partial',
+    'Without an override the global NFR is a required gap',
+  );
+  assert.deepEqual(
+    noOverrideTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001')?.overriddenReqs,
+    [],
+    'Without an override nothing is reported as overridden',
+  );
+  const appAuthPath = path.join(appNfrDir, '.ai-factory/specs/01-auth.md');
+  const appAuthContent = fs.readFileSync(appAuthPath, 'utf8');
+  writeSpecFile(appNfrDir, '01-auth.md',
+    appAuthContent.replace('depends_on: [spec-overview]', 'depends_on: [spec-overview]\noverrides: [SPEC-AUTH-REQ-001]'));
+  const badOverrideCheck = await checkSpecs(appNfrDir);
+  assert.ok(
+    badOverrideCheck.findings.some(f => f.code === 'spec-invalid-override' && f.level === 'fail'),
+    'Overriding a non-APP requirement must fail',
+  );
+  writeSpecFile(appNfrDir, '01-auth.md',
+    appAuthContent.replace('depends_on: [spec-overview]', 'depends_on: [spec-overview]\noverrides: [SPEC-APP-NFR-001]'));
+  const overrideCheck = await checkSpecs(appNfrDir);
+  assert.ok(
+    !overrideCheck.findings.some(f => f.code === 'spec-invalid-override'),
+    `A valid override of a declared APP requirement must not warn: ${JSON.stringify(overrideCheck.findings)}`,
+  );
+  const overrideTrace = await traceSpecs(appNfrDir);
+  const overrideCap = overrideTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001');
+  assert.equal(
+    overrideCap?.coverage,
+    'covered',
+    `A context override must remove the global requirement from that context required set: ${JSON.stringify(overrideCap)}`,
+  );
+  assert.deepEqual(
+    overrideCap?.overriddenReqs,
+    ['SPEC-APP-NFR-001'],
+    'The trace must report which global requirement the context overrides',
+  );
+  await pinPlanSpecContext(appNfrDir, '.ai-factory/plans/app-plan.md');
+  const appPlanPinnedText = fs.readFileSync(path.join(appNfrDir, '.ai-factory/plans/app-plan.md'), 'utf8');
+  assert.ok(
+    appPlanPinnedText.includes('Overridden Global Requirements: SPEC-APP-NFR-001'),
+    `The pinned plan must state which global requirement is overridden: ${appPlanPinnedText}`,
+  );
+
+  // 77. APP is reserved: it cannot be declared as a bounded context.
+  const reservedAppDir = path.join(TEMP_DIR, 'reserved-app-context');
+  ensureSpecProject(reservedAppDir);
+  writeSpecFile(reservedAppDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+# Overview
+
+## 3. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Preset | Status |
+|---|---|---|---|---|---|
+| 1 | \`APP\` | [01-app.md](01-app.md) | Global | Standard | accepted |
+`);
+  writeSpecFile(reservedAppDir, '01-app.md', `---
+id: spec-app
+type: spec
+status: accepted
+version: 1.0.0
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+# APP
+`);
+  const reservedAppCheck = await checkSpecs(reservedAppDir);
+  assert.ok(
+    reservedAppCheck.findings.some(f => f.code === 'spec-reserved-context'),
+    `APP must be reserved and rejected as a bounded context: ${JSON.stringify(reservedAppCheck.findings)}`,
+  );
+
+  // 75. The overview declares APP requirement kinds in prose; APP ACs are declared from the
+  // overview AC table, not from bullets.
+  const overviewDeclared = extractDeclaredSpecIds(`## 6. Cross-Cutting Requirements
+- \`SPEC-APP-NFR-001\` [MVP]: Global NFR.
+- \`SPEC-APP-INV-001\` [MVP]: Global invariant.
+- \`SPEC-APP-AC-001\` [MVP]: Not a declarable overview AC.
+- \`SPEC-APP-CAP-001\` [MVP]: Overview capability.
+`, true);
+  assert.ok(
+    overviewDeclared.includes('SPEC-APP-NFR-001') && overviewDeclared.includes('SPEC-APP-INV-001'),
+    `The overview must declare APP requirement kinds, got: ${JSON.stringify(overviewDeclared)}`,
+  );
+  assert.ok(
+    overviewDeclared.includes('SPEC-APP-CAP-001'),
+    `The overview must keep declaring APP capabilities, got: ${JSON.stringify(overviewDeclared)}`,
+  );
+  assert.ok(
+    !overviewDeclared.includes('SPEC-APP-AC-001'),
+    'An APP AC bullet must not declare the AC; the overview AC table is its declaration site',
+  );
+
+  const germanAppendix = extractDeclaredSpecIds(`## Abdeckung
+<!-- aif:section:references -->
+- \`SPEC-APP-INV-001\` [MVP]: listed for coverage only
+`, false);
+  assert.deepEqual(germanAppendix, [],
+    'An explicit reference-only marker must suppress declarations regardless of heading language');
+  const germanAppendixUnmarked = extractDeclaredSpecIds(`## Abdeckung
+- \`SPEC-APP-INV-001\` [MVP]: listed for coverage only
+`, false);
+  assert.ok(germanAppendixUnmarked.includes('SPEC-APP-INV-001'),
+    'Without a marker the keyword heuristic is the fallback and does not know the German heading');
+  const lateMarkerAppendix = extractDeclaredSpecIds(`## Abdeckung
+- intro note
+<!-- aif:section:references -->
+- \`SPEC-APP-INV-001\` [MVP]: listed for coverage only
+`, false);
+  assert.ok(lateMarkerAppendix.includes('SPEC-APP-INV-001'),
+    'A marker after section content must not retroactively mark the section reference-only');
 
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec-hash/check, and audit-artifacts regressions passed.');
 }

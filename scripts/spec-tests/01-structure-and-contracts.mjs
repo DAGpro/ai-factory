@@ -45,8 +45,8 @@ export async function runPart1(ctx) {
     'extractNormativeSpecBody', 'extractSectionsOutsideFences', 'extractSpecTokens', 'findLineNumber',
     'findMalformedAcceptanceCriteriaRows', 'findPlanGuardrailMismatches', 'findPlanLeakLineInContent',
     'findPlanLeakLocation', 'findPlanScopeLeaks', 'findSection', 'findSpecContextSectionLines',
-    'findUnpinnedTransitiveDependencies', 'formatScopeLeakMessage', 'hashSpecFiles', 'isActiveSpecContent', 'isCapId', 'isChangelogHeading',
-    'isContextsMapHeading', 'isInsideProject', 'isOverviewSpecFile', 'logDebug', 'normalizeRelPath', 'normalizeSpecForHash',
+    'findUnpinnedTransitiveDependencies', 'formatScopeLeakMessage', 'hashSpecFiles', 'isActiveSpecContent', 'isAcId', 'isCapId', 'isChangelogHeading',
+    'isContextsMapHeading', 'isExtId', 'isInsideProject', 'isOverviewSpecFile', 'logDebug', 'normalizeRelPath', 'normalizeSpecForHash',
     'parseAcceptanceCriteriaRows', 'parseContextFileToIdMap', 'parseMarkdownTables',
     'parsePlanSpecContext', 'parseScopeTableRows', 'parseSpecFrontmatter', 'readPlanAndPhaseTokens',
     'readTextFilesMap', 'resolveColumnIndex', 'resolveExternalSpecFile', 'resolveScopeRowLinks',
@@ -99,8 +99,8 @@ export async function runPart1(ctx) {
     'aif-roadmap must preserve ROADMAP.md source-of-truth and Completed table rules');
 
   const specEars = read('skills/aif-roadmap/references/SPEC-EARS-AND-GWT.md');
-  assert.ok(specEars.includes('SPEC-<CTX>-CAP-NNN') && specEars.includes('SPEC-NFR-<AREA>-NNN'),
-    'SPEC-EARS-AND-GWT.md must separate CAP from EXT and align SPEC-NFR-<AREA>-NNN');
+  assert.ok(specEars.includes('SPEC-<CTX>-CAP-NNN') && specEars.includes('SPEC-APP-<KIND>-NNN'),
+    'SPEC-EARS-AND-GWT.md must separate CAP from EXT and align cross-cutting IDs with the APP context');
   const specMethodology = read('skills/aif-roadmap/references/SPEC-METHODOLOGY.md');
   assert.ok(specMethodology.includes('Anti-Anchoring') && specMethodology.includes('Separate Facts from Setup Hypotheses') && specMethodology.includes('Fast-Track Discovery'),
     'SPEC-METHODOLOGY.md must document pre-spec benchmarking, hypothesis boundaries, and fast-track discovery');

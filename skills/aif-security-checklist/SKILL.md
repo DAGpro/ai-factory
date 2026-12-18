@@ -63,7 +63,7 @@ If config.yaml doesn't exist, use defaults:
 - `artifact_language`: `en`
 - `technical_terms_policy`: `keep`
 
-If active specs exist in `paths.specs` (`00-overview.md` with `<!-- aif:spec-mode:modular -->` once outside fenced code blocks and `type: spec`), read `00-overview.md` read-only (`Early Security Gate Trigger`, `SPEC-NFR-AUTH-*`, `SPEC-NFR-SEC-*`, `SPEC-NFR-RATE-*`) and prioritize contexts/endpoints marked for security gating. Ignore `status: superseded` specs and flag `status: draft` specs as provisional (`WARN [spec-draft]`; blocking under `workflow.spec_policy: required`).
+If active specs exist in `paths.specs` (`00-overview.md` with `<!-- aif:spec-mode:modular -->` once outside fenced code blocks and `type: spec`), read `00-overview.md` read-only (`Early Security Gate Trigger`, `SPEC-APP-NFR-*`) and prioritize contexts/endpoints marked for security gating. Ignore `status: superseded` specs and flag `status: draft` specs as provisional (`WARN [spec-draft]`; blocking under `workflow.spec_policy: required`).
 
 Resolved language values:
 - `ui_language = language.ui || "en"`

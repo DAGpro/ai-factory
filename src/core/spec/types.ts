@@ -19,6 +19,7 @@ export interface SpecFrontmatter {
   depends_on: string[];
   affects: string[];
   supersedes: string[];
+  overrides: string[];
 }
 
 export interface SpecHashEntry {
@@ -60,7 +61,9 @@ export const SPEC_FINDING_CODES = [
   'spec-depends-on-superseded',
   'spec-affects-superseded',
   'spec-unknown-link',
+  'spec-reserved-context',
   'spec-invalid-supersedes',
+  'spec-invalid-override',
   'spec-dependency-cycle',
   'spec-section-missing',
   'spec-broken-link',
@@ -177,6 +180,8 @@ export interface SpecTraceCapabilityEntry {
   linkedAcs: string[];
   missingReqs: string[];
   missingAcs: string[];
+  /** Global APP requirements this capability's context fully overrides (frontmatter `overrides`). */
+  overriddenReqs: string[];
   plans: string[];
   leakedInPlans: string[];
   coverage: TraceCoverageState;

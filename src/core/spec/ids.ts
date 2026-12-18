@@ -1,13 +1,13 @@
 import { logDebug } from './log.js';
 
-export const SPEC_ID_BODY_PATTERN = 'SPEC-(?:[A-Z0-9]+-)+(?:CAP|REQ|INV|NFR|EXT|AC)-\\d+|SPEC-NFR-(?:[A-Z0-9]+-)*\\d+';
+export const SPEC_ID_BODY_PATTERN = 'SPEC-(?:[A-Z0-9]+-)+(?:CAP|REQ|INV|NFR|EXT|AC)-\\d+';
 // Canonical SPEC IDs are uppercase. Keep every ID regex case-sensitive so a lowercase
 // declaration can never validate here and then disappear from token-based checks.
 export const SPEC_ID_EXACT_RE = new RegExp(`^(?:${SPEC_ID_BODY_PATTERN})$`);
 
-export const REQ_LIKE_SPEC_ID_RE = /^SPEC-(?:[A-Z0-9]+-)+(?:REQ|INV|NFR)-\d+$|^SPEC-NFR-(?:[A-Z0-9]+-)*\d+$/;
-export const TRACE_REQ_LIKE_SPEC_ID_RE = /^SPEC-(?:[A-Z0-9]+-)+(?:REQ|INV|NFR|EXT)-\d+$|^SPEC-NFR-(?:[A-Z0-9]+-)*\d+$/;
-export const NFR_SPEC_ID_RE = /^SPEC-(?:[A-Z0-9]+-)+NFR-\d+$|^SPEC-NFR-(?:[A-Z0-9]+-)*\d+$/;
+export const REQ_LIKE_SPEC_ID_RE = /^SPEC-(?:[A-Z0-9]+-)+(?:REQ|INV|NFR)-\d+$/;
+export const TRACE_REQ_LIKE_SPEC_ID_RE = /^SPEC-(?:[A-Z0-9]+-)+(?:REQ|INV|NFR|EXT)-\d+$/;
+export const NFR_SPEC_ID_RE = /^SPEC-(?:[A-Z0-9]+-)+NFR-\d+$/;
 export const SHA256_HEX_RE = /^[a-f0-9]{64}$/i;
 
 const SPEC_TOKEN_CANDIDATE_RE = /SPEC-[A-Z0-9-]+/g;
@@ -21,19 +21,12 @@ const DIGITS_RE = /^\d+$/;
 export function isValidSpecId(token: string): boolean {
   if (!token.startsWith('SPEC-')) return false;
   const parts = token.split('-');
-  if (parts.length < 3 || parts[0] !== 'SPEC') return false;
+  if (parts.length < 4 || parts[0] !== 'SPEC') return false;
   const last = parts[parts.length - 1];
   if (!DIGITS_RE.test(last)) return false;
 
-  if (parts[1] === 'NFR') {
-    for (let i = 2; i < parts.length - 1; i += 1) {
-      if (!ALNUM_UPPER_RE.test(parts[i])) return false;
-    }
-    return true;
-  }
-
   const kind = parts[parts.length - 2];
-  if (parts.length < 4 || !SPEC_ID_KIND_SET.has(kind)) return false;
+  if (!SPEC_ID_KIND_SET.has(kind)) return false;
   for (let i = 1; i < parts.length - 2; i += 1) {
     if (!ALNUM_UPPER_RE.test(parts[i])) return false;
   }
@@ -49,12 +42,39 @@ export function isCapId(token: string): boolean {
 }
 
 /**
+ * Acceptance-criteria check that shares the canonical validator: a token is an AC only when
+ * the structural rules in `isValidSpecId` pass and its kind segment is `AC`. A loose
+ * `/^SPEC-[A-Z0-9-]+-AC-\d+$/` regex also accepts empty segments such as `SPEC-AUTH--AC-001`,
+ * which every other ID consumer then rejects.
+ */
+export function isAcId(token: string): boolean {
+  return isValidSpecId(token) && /-AC-\d+$/.test(token);
+}
+
+/**
+ * Extension-point check that shares the canonical validator: a token is an EXT only when
+ * the structural rules in `isValidSpecId` pass and its kind segment is `EXT`.
+ */
+export function isExtId(token: string): boolean {
+  return isValidSpecId(token) && /-EXT-\d+$/.test(token);
+}
+
+/**
  * Extract canonical `SPEC-*` tokens in linear time (`O(n)`), immune to ReDoS on long `SPEC-A-A-...` runs.
  */
 export function extractSpecTokens(text: string): string[] {
   const tokens: string[] = [];
   for (const match of text.matchAll(SPEC_TOKEN_CANDIDATE_RE)) {
-    const parts = match[0].split('-');
+    const rawParts = match[0].split('-');
+    // Glued IDs such as `SPEC-AUTH-REQ-001SPEC-APP-NFR-101` merge a digit tail with the next
+    // `SPEC` inside one segment. Split `001SPEC` into `001` + `SPEC` so both IDs are recovered;
+    // letter-led contexts (`MYSPEC`, `API`) are untouched.
+    const parts: string[] = [];
+    for (const part of rawParts) {
+      const glued = part.match(/^(\d+)(SPEC)$/);
+      if (glued) parts.push(glued[1], glued[2]);
+      else parts.push(part);
+    }
     if (parts.length < 3 || parts[0] !== 'SPEC' || !parts.some(p => DIGITS_RE.test(p))) continue;
     let start = 0;
     while (start < parts.length) {
@@ -64,35 +84,14 @@ export function extractSpecTokens(text: string): string[] {
       }
       let matchedEnd = -1;
       let brokenAt = -1;
-      if (parts[start + 1] === 'NFR') {
-        for (let j = start + 2; j < parts.length; j += 1) {
-          if (DIGITS_RE.test(parts[j])) {
-            matchedEnd = j;
-            break;
-          }
-          if (!ALNUM_UPPER_RE.test(parts[j])) {
-            brokenAt = j;
-            break;
-          }
+      for (let j = start + 2; j < parts.length - 1; j += 1) {
+        if (!ALNUM_UPPER_RE.test(parts[j - 1])) {
+          brokenAt = j - 1;
+          break;
         }
-      }
-      if (matchedEnd < 0) {
-        let nonNfrBrokenAt = -1;
-        for (let j = start + 2; j < parts.length - 1; j += 1) {
-          if (!ALNUM_UPPER_RE.test(parts[j - 1])) {
-            nonNfrBrokenAt = j - 1;
-            break;
-          }
-          if (SPEC_ID_KIND_SET.has(parts[j]) && DIGITS_RE.test(parts[j + 1])) {
-            matchedEnd = j + 1;
-            break;
-          }
-        }
-        if (matchedEnd < 0) {
-          brokenAt =
-            brokenAt >= 0 && nonNfrBrokenAt >= 0
-              ? Math.min(brokenAt, nonNfrBrokenAt)
-              : Math.max(brokenAt, nonNfrBrokenAt);
+        if (SPEC_ID_KIND_SET.has(parts[j]) && DIGITS_RE.test(parts[j + 1])) {
+          matchedEnd = j + 1;
+          break;
         }
       }
       if (matchedEnd >= 0) {
@@ -118,24 +117,9 @@ export function extractSpecTokens(text: string): string[] {
       } else if (brokenAt >= 0) {
         start = brokenAt + 1;
       } else {
-        // The NFR scan just exhausted the whole suffix with no digit and no broken part:
-        // no later start can match either, and rescanning from a nested SPEC-NFR made
-        // crafted `SPEC-1-SPEC-NFR-SPEC-NFR-...` input quadratic.
-        if (parts[start + 1] === 'NFR') break;
-        // Non-NFR scan already checked every `KIND + DIGITS` boundary in the tail; only a nested
-        // `SPEC-NFR-` can still match without re-scanning non-NFR segments.
-        let nextNfrStart = -1;
-        for (let k = start + 1; k < parts.length - 2; k += 1) {
-          if (parts[k] === 'SPEC' && parts[k + 1] === 'NFR') {
-            nextNfrStart = k;
-            break;
-          }
-        }
-        if (nextNfrStart >= 0) {
-          start = nextNfrStart;
-        } else {
-          break;
-        }
+        // The scan covered every remaining `KIND + DIGITS` boundary and found no broken
+        // segment: no later start can match either, so stop instead of rescanning the tail.
+        break;
       }
     }
   }
