@@ -37,6 +37,7 @@
         "spec-comment-instruction",
         "spec-malformed-table",
         "spec-accepted-open-questions",
+        "spec-ac-context-mismatch",
         "spec-invalid-ac-metadata",
         "spec-orphan-requirement",
         "spec-orphan-extension",
@@ -253,7 +254,7 @@
           "items": {
             "type": "object",
             "additionalProperties": false,
-            "required": ["capId", "context", "item", "statusTag", "targetMilestone", "linkedReqs", "linkedAcs", "missingReqs", "missingAcs", "overriddenReqs", "plans", "leakedInPlans", "coverage"],
+            "required": ["capId", "context", "item", "statusTag", "targetMilestone", "linkedReqs", "linkedAcs", "missingReqs", "missingAcs", "overriddenReqs", "sharedReqs", "plans", "leakedInPlans", "coverage"],
             "properties": {
               "capId": { "type": "string" },
               "context": { "type": "string" },
@@ -265,6 +266,7 @@
               "missingReqs": { "type": "array", "items": { "type": "string" } },
               "missingAcs": { "type": "array", "items": { "type": "string" } },
               "overriddenReqs": { "type": "array", "items": { "type": "string" } },
+              "sharedReqs": { "type": "array", "items": { "type": "string" } },
               "plans": { "type": "array", "items": { "type": "string" } },
               "leakedInPlans": { "type": "array", "items": { "type": "string" } },
               "coverage": { "enum": ["covered", "partial", "unlinked", "reserved", "deferred", "excluded", "leaked", "unknown"] },

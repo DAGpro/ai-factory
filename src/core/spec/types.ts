@@ -54,6 +54,7 @@ export const SPEC_FINDING_CODES = [
   'spec-orphan-requirement',
   'spec-orphan-extension',
   'spec-context-status-mismatch',
+  'spec-ac-context-mismatch',
   'spec-unindexed-context',
   'spec-duplicate-artifact-id',
   'spec-duplicate-id',
@@ -182,6 +183,8 @@ export interface SpecTraceCapabilityEntry {
   missingAcs: string[];
   /** Global APP requirements this capability's context fully overrides (frontmatter `overrides`). */
   overriddenReqs: string[];
+  /** NFRs linked by several MVP capabilities: counted globally, not for plan attribution. */
+  sharedReqs: string[];
   plans: string[];
   leakedInPlans: string[];
   coverage: TraceCoverageState;

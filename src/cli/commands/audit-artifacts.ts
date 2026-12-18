@@ -12,7 +12,7 @@ import {
   resolveSpecProjectRoot,
 } from '../../core/spec.js';
 
-type RelationField = 'depends_on' | 'affects' | 'implements' | 'verifies' | 'documents' | 'supersedes';
+type RelationField = 'depends_on' | 'affects' | 'implements' | 'verifies' | 'documents' | 'supersedes' | 'overrides';
 
 interface ArtifactRecord {
   id: string;
@@ -47,6 +47,7 @@ const RELATION_FIELDS: RelationField[] = [
   'verifies',
   'documents',
   'supersedes',
+  'overrides',
 ];
 
 const DEFAULT_TARGETS = ['.ai-factory', 'docs', 'README.md', 'AGENTS.md'];
@@ -69,6 +70,7 @@ function emptyRelations(): Record<RelationField, string[]> {
     verifies: [],
     documents: [],
     supersedes: [],
+    overrides: [],
   };
 }
 
@@ -311,7 +313,9 @@ function auditRecords(
             id: artifact.id,
             message: `Self-reference in ${field}.`,
           });
-        } else if (!knownIds.has(targetId)) {
+        } else if (field !== 'overrides' && !knownIds.has(targetId)) {
+          // APP requirement IDs are declared in spec bullets, not as frontmatter artifacts, so
+          // they are not in knownIds; spec check validates override targets instead.
           findings.push({
             level: 'fail',
             file: artifact.file,

@@ -3375,12 +3375,21 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-AUTH--AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 | \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** d | \`unit\` |
+| \`SPEC-BILLING-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** e | \`unit\` |
 `;
   writeSpecFile(acIdDir, '01-auth.md', acIdAuthContent);
   const acIdCheck = await checkSpecs(acIdDir);
   assert.ok(
     acIdCheck.findings.some(f => f.code === 'spec-malformed-table' && f.message.includes('SPEC-AUTH--AC-001')),
     `An AC ID with empty segments must be reported as malformed: ${JSON.stringify(acIdCheck.findings)}`,
+  );
+  assert.ok(
+    acIdCheck.findings.some(f => f.code === 'spec-ac-context-mismatch' && f.id === 'SPEC-BILLING-AC-001'),
+    `An AC whose ID belongs to another context must be reported: ${JSON.stringify(acIdCheck.findings)}`,
+  );
+  assert.ok(
+    !acIdCheck.findings.some(f => f.code === 'spec-ac-context-mismatch' && f.id === 'SPEC-AUTH-AC-001'),
+    'A canonical in-context AC must not be reported as a context mismatch',
   );
   const acIdTrace = await traceSpecs(acIdDir);
   const acIdCap = acIdTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001');
@@ -3389,8 +3398,8 @@ depends_on: [spec-overview]
   assert.ok(acIdCap.linkedAcs.includes('SPEC-AUTH-AC-001'), 'Trace must keep the canonical AC link');
   assert.deepEqual(
     parseAcceptanceCriteriaRows(extractSectionsOutsideFences(acIdAuthContent)).map(row => row.acId),
-    ['SPEC-AUTH-AC-001'],
-    'The canonical AC row must still parse when the non-canonical row is dropped',
+    ['SPEC-AUTH-AC-001', 'SPEC-BILLING-AC-001'],
+    'Canonical AC rows must still parse when the non-canonical row is dropped',
   );
 
   // 73. Differential ID contract: the kind validators must agree with the canonical
@@ -3589,6 +3598,51 @@ depends_on: [spec-overview]
   assert.ok(
     appPlanPinnedText.includes('Overridden Global Requirements: SPEC-APP-NFR-001'),
     `The pinned plan must state which global requirement is overridden: ${appPlanPinnedText}`,
+  );
+
+  // 76b. Override matching tolerates an inconsistent Context column via the CAP ID segment.
+  const appOverviewPath = path.join(appNfrDir, '.ai-factory/specs/00-overview.md');
+  const appOverviewContent = fs.readFileSync(appOverviewPath, 'utf8');
+  writeSpecFile(appNfrDir, '00-overview.md', appOverviewContent.replace('| `AUTH` | Login |', '| `AUTH-SERVICE` | Login |'));
+  const aliasOverrideTrace = await traceSpecs(appNfrDir);
+  assert.equal(
+    aliasOverrideTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001')?.coverage,
+    'covered',
+    'Override must still apply via the CAP ID context segment when the Context column disagrees',
+  );
+
+  // 76c. audit-artifacts accepts override targets (APP requirements are not frontmatter artifacts).
+  const { auditArtifactsCommand: auditArtifactsCommandForOverrides } = await import('../../dist/cli/commands/audit-artifacts.js');
+  const prevAuditCwd = process.cwd();
+  const prevAuditLog = console.log;
+  let auditReport = '';
+  try {
+    process.chdir(appNfrDir);
+    console.log = (...parts) => { auditReport += `${parts.map(String).join(' ')}\n`; };
+    await auditArtifactsCommandForOverrides([], {});
+  } finally {
+    process.chdir(prevAuditCwd);
+    console.log = prevAuditLog;
+    process.exitCode = undefined;
+  }
+  assert.ok(
+    !auditReport.includes('overrides references unknown artifact'),
+    `Override targets must not be reported as unknown artifacts: ${auditReport}`,
+  );
+
+  // 76d. Overrides are validated even when the declaring file has no frontmatter id.
+  writeSpecFile(appNfrDir, '99-noid.md', `---
+type: spec
+status: accepted
+overrides: [SPEC-AUTH-REQ-001]
+---
+<!-- aif:spec-mode:modular -->
+# No ID
+`);
+  const noIdOverrideCheck = await checkSpecs(appNfrDir);
+  assert.ok(
+    noIdOverrideCheck.findings.some(f => f.code === 'spec-invalid-override' && f.level === 'fail'),
+    `Overrides must be validated in files without a frontmatter id: ${JSON.stringify(noIdOverrideCheck.findings)}`,
   );
 
   // 77. APP is reserved: it cannot be declared as a bounded context.

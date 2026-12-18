@@ -120,15 +120,23 @@ export async function traceSpecs(
   // own required set: the context explicitly departs from them. Other contexts keep following
   // the global rule.
   const overviewContextFileToId = parseContextFileToIdMap(overviewSections);
+  // Key every override file by all of its aliases (context ID, slug, file name) and merge
+  // collisions, so an inconsistent Context column or a second file for the same context
+  // cannot silently drop an override.
   const overridesByContext = new Map<string, Set<string>>();
+  const addOverrides = (key: string, overrideIds: string[]): void => {
+    if (!key) return;
+    const target = overridesByContext.get(key) ?? new Set<string>();
+    for (const id of overrideIds) target.add(id);
+    overridesByContext.set(key, target);
+  };
   for (const [rel, overrideIds] of overridesByRel) {
     const fileBase = path.basename(rel).toLowerCase();
-    const contextId = (
-      overviewContextFileToId.get(fileBase) ?? fileBase.replace(/^\d+-/, '').replace(/\.md$/, '')
-    ).toLowerCase();
-    const target = overridesByContext.get(contextId) ?? new Set<string>();
-    for (const id of overrideIds) target.add(id);
-    overridesByContext.set(contextId, target);
+    const slug = fileBase.replace(/^\d+-/, '').replace(/\.md$/, '');
+    const contextId = overviewContextFileToId.get(fileBase) ?? slug;
+    for (const key of new Set([contextId, slug, fileBase, fileBase.replace(/\.md$/, '')])) {
+      addOverrides(key.toLowerCase(), overrideIds);
+    }
   }
   const scopeSection = findSection(overviewSections, 'scope-register', /Master Scope Register/i);
   const parsedOverviewScope = parseScopeTableRows(scopeSection, true);
@@ -237,6 +245,7 @@ export async function traceSpecs(
         missingReqs: [],
         missingAcs: [],
         overriddenReqs: [],
+        sharedReqs: [],
         plans: [],
         leakedInPlans: [],
         coverage: 'unknown',
@@ -245,16 +254,22 @@ export async function traceSpecs(
     }
 
     const nonExtReqs = linkedReqs.filter(id => !isExtId(id));
-    const contextOverrides = overridesByContext.get(row.contextName.toLowerCase());
+    // Fall back to the CAP ID's own context segment when the Context column is empty or
+    // inconsistent with the Bounded Contexts Map.
+    const capContextSegment = capId.match(/^SPEC-(.+?)-(?:CAP|REQ|INV|NFR|EXT|AC)-\d+$/)?.[1];
+    const contextOverrides =
+      overridesByContext.get(row.contextName.toLowerCase()) ??
+      (capContextSegment ? overridesByContext.get(capContextSegment.toLowerCase()) : undefined);
     const overriddenReqs = contextOverrides
       ? [...new Set(nonExtReqs.filter(id => contextOverrides.has(id)))].sort(compareCodePoints)
       : [];
     const applicableReqs = contextOverrides
       ? nonExtReqs.filter(id => !contextOverrides.has(id))
       : nonExtReqs;
-    const nonSharedReqs = applicableReqs.filter(
-      id => !(NFR_SPEC_ID_RE.test(id) && (mvpNfrCapCount.get(id) ?? 0) > 1),
-    );
+    const sharedReqs = applicableReqs
+      .filter(id => NFR_SPEC_ID_RE.test(id) && (mvpNfrCapCount.get(id) ?? 0) > 1)
+      .sort(compareCodePoints);
+    const nonSharedReqs = applicableReqs.filter(id => !sharedReqs.includes(id));
     const activeSpecTokens = new Set([
       capId,
       ...nonSharedReqs,
@@ -397,6 +412,7 @@ export async function traceSpecs(
       missingReqs,
       missingAcs,
       overriddenReqs,
+      sharedReqs,
       plans,
       leakedInPlans,
       coverage,

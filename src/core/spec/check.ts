@@ -507,6 +507,7 @@ async function checkSpecsWithContext(
   const idOwners = new Map<string, string[]>();
   const specIdOwners = new Map<string, string[]>();
   const frontmatterGraph = new Map<string, SpecFrontmatter>();
+  const frontmatterByRel = new Map<string, SpecFrontmatter | null>();
   const overviewCaps = new Map<string, OverviewCapEntry>();
   const referencedExtIds = new Set<string>();
   const allAcRows: AcRow[] = [];
@@ -527,6 +528,7 @@ async function checkSpecsWithContext(
 
     const isOverview = absPath === discovered.overviewPath;
     const fm = parseSpecFrontmatter(content);
+    frontmatterByRel.set(rel, fm);
     const normalizedStatus = fm?.status?.toLowerCase();
     const sha256 = computeSpecHash(content);
     fileHashes.set(rel, {
@@ -962,6 +964,29 @@ async function checkSpecsWithContext(
     }
   }
 
+  // AC IDs carry their owning context; an AC declared under a different context (or a non-APP
+  // AC in the overview) is a structural mistake that ID matching alone cannot see.
+  const overviewRelForAcContext = discovered.overviewPath
+    ? normalizeRelPath(canonicalRoot, discovered.overviewPath)
+    : undefined;
+  for (const ac of allAcRows) {
+    const fileContextId = ac.file === overviewRelForAcContext
+      ? 'app'
+      : (overviewContextFileToId.get(path.basename(ac.file).toLowerCase()) ??
+          path.basename(ac.file, '.md').replace(/^\d+-/, '')).toLowerCase();
+    const acContextId = ac.acId.replace(/^SPEC-/, '').replace(/-AC-\d+$/, '').toLowerCase();
+    if (acContextId === fileContextId) continue;
+    const acContent = fileHashes.get(ac.file)?.content ?? '';
+    findings.push({
+      level: 'warn',
+      file: ac.file,
+      ...optionalLineProp(findLineNumber(acContent, ac.acId)),
+      id: ac.acId,
+      code: 'spec-ac-context-mismatch',
+      message: `Acceptance criterion ${ac.acId} belongs to context "${acContextId.toUpperCase()}" but is declared in a "${fileContextId.toUpperCase()}" spec file.`,
+    });
+  }
+
   for (const entry of contextsMapStatuses) {
     const metaRel = fileHashes.has(entry.file)
       ? entry.file
@@ -1155,19 +1180,20 @@ async function checkSpecsWithContext(
   const overviewRelForOverrides = discovered.overviewPath
     ? normalizeRelPath(canonicalRoot, discovered.overviewPath)
     : undefined;
-  for (const [id, fm] of frontmatterGraph) {
-    if (fm.overrides.length === 0) continue;
-    const ownerFile = idOwners.get(id)?.[0];
-    const ownerContent = ownerFile ? (fileHashes.get(ownerFile)?.content ?? '') : '';
-    const ownerFileProp = ownerFile ? { file: ownerFile } : {};
-    if (ownerFile && ownerFile === overviewRelForOverrides) {
+  for (const [ownerFile, fm] of frontmatterByRel) {
+    if (!fm || fm.overrides.length === 0) continue;
+    const id = fm.id;
+    const idLabel = id ?? ownerFile;
+    const ownerContent = fileHashes.get(ownerFile)?.content ?? '';
+    const ownerFileProp = { file: ownerFile };
+    if (ownerFile === overviewRelForOverrides) {
       findings.push({
         level: 'warn',
         ...ownerFileProp,
         ...optionalLineProp(findFrontmatterFieldLine(ownerContent, 'overrides', fm.overrides[0])),
         id,
         code: 'spec-invalid-override',
-        message: `overrides on "${id}" is declared in 00-overview.md; overrides belong on the context that departs from the global rule.`,
+        message: `overrides on "${idLabel}" is declared in 00-overview.md; overrides belong on the context that departs from the global rule.`,
       });
     }
     const seenOverrides = new Set<string>();
@@ -1180,7 +1206,7 @@ async function checkSpecsWithContext(
           ...optionalLineProp(line),
           id,
           code: 'spec-invalid-override',
-          message: `overrides on "${id}" references "${ref}", but only global APP requirements (SPEC-APP-<KIND>-NNN) can be overridden.`,
+          message: `overrides on "${idLabel}" references "${ref}", but only global APP requirements (SPEC-APP-<KIND>-NNN) can be overridden.`,
         });
         continue;
       }
@@ -1191,7 +1217,7 @@ async function checkSpecsWithContext(
           ...optionalLineProp(line),
           id,
           code: 'spec-invalid-override',
-          message: `overrides on "${id}" lists "${ref}" more than once.`,
+          message: `overrides on "${idLabel}" lists "${ref}" more than once.`,
         });
         continue;
       }
@@ -1204,8 +1230,8 @@ async function checkSpecsWithContext(
           id,
           code: 'spec-invalid-override',
           message: historicalDeclaredIds.has(ref)
-            ? `overrides on "${id}" references superseded global requirement "${ref}".`
-            : `overrides on "${id}" references undeclared global requirement "${ref}".`,
+            ? `overrides on "${idLabel}" references superseded global requirement "${ref}".`
+            : `overrides on "${idLabel}" references undeclared global requirement "${ref}".`,
         });
       }
     }

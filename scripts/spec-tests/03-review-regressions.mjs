@@ -443,6 +443,11 @@ supersedes: [spec-billing]
 - [ ] Task 1: Implement SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001, and SPEC-APP-NFR-102
 `);
   const sharedNfrTrace = await traceSpecs(sharedNfrDir);
+  assert.deepEqual(
+    sharedNfrTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001')?.sharedReqs,
+    ['SPEC-APP-NFR-102'],
+    'Shared global NFRs must be reported instead of silently excluded from plan attribution',
+  );
   assert.equal(sharedNfrTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001')?.coverage, 'covered',
     'SPEC-AUTH-CAP-001 referenced via indented REQ in ## 1. Tasks must be covered');
   assert.equal(sharedNfrTrace.capabilities.find(c => c.capId === 'SPEC-BILLING-CAP-001')?.coverage, 'partial',
