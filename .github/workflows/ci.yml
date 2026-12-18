@@ -19,10 +19,12 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
+      - name: Build
+        run: npm run build
       - name: Swarm path and creation checks on Windows
         run: node scripts/test-swarm-paths.mjs
       - name: Specification regression tests on Windows
-        run: npm run test:spec
+        run: npm run test:spec:only
 
   test:
     runs-on: ubuntu-latest
@@ -46,15 +48,13 @@ jobs:
         run: node scripts/test-codex-skill-targets.mjs --group=core
 
       - name: Specification regression tests
-        run: npm run test:spec
+        run: npm run test:spec:only
 
       - name: Lint
         run: npm run lint
 
       - name: Validate skills
-        run: npm test
-        env:
-          AIF_SKIP_SPEC_TESTS: "1"
+        run: npm run test:skills:only
 
       - name: Init smoke tests
         run: npm run test:init

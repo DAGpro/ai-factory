@@ -184,6 +184,11 @@ async function loadSettings(settingsPath: string): Promise<Record<string, unknow
       `Cannot update MCP settings: "${settingsPath}" exists but could not be read. Fix its permissions or remove the file, then retry.`,
     );
   }
+  // An empty (or whitespace-only) file holds no user data: treat it as an empty document
+  // instead of blocking configuration with a JSON parse error.
+  if (content.trim() === '') {
+    return {};
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);

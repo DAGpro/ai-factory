@@ -60,6 +60,14 @@ export function isExtId(token: string): boolean {
 }
 
 /**
+ * Global APP-context requirement IDs (`SPEC-APP-<KIND>-NNN`). CAP and AC are excluded: they
+ * are declared from their own tables, not from requirement bullets.
+ */
+export function isAppRequirementId(token: string): boolean {
+  return /^SPEC-APP-(?:REQ|INV|NFR|EXT)-\d+$/.test(token);
+}
+
+/**
  * Extract canonical `SPEC-*` tokens in linear time (`O(n)`), immune to ReDoS on long `SPEC-A-A-...` runs.
  */
 export function extractSpecTokens(text: string): string[] {
@@ -101,10 +109,13 @@ export function extractSpecTokens(text: string): string[] {
         // `SPEC-AUTH-REQ-001-999` would silently resolve to `SPEC-AUTH-REQ-001`, hiding a
         // typo or a malformed reference behind an existing ID.
         const nextSegment = parts[matchedEnd + 1];
+        const afterNextSegment = parts[matchedEnd + 2];
         const continuesMalformedId =
           nextSegment !== undefined &&
           nextSegment !== 'SPEC' &&
-          ALNUM_UPPER_RE.test(nextSegment);
+          (ALNUM_UPPER_RE.test(nextSegment) ||
+            // An empty segment (`ID--999`) must not launder the same malformed tail as `ID-999`.
+            (nextSegment === '' && afterNextSegment !== undefined && ALNUM_UPPER_RE.test(afterNextSegment)));
         if (continuesMalformedId) {
           logDebug('[FIX] Rejected SPEC ID prefix followed by a non-ID uppercase segment', {
             candidate,

@@ -2,7 +2,7 @@
 name: aif-roadmap
 description: Create or update a roadmap with milestones, or build domain-driven specifications and sequence ROADMAP.md. Use when user says "roadmap", "project plan", "milestones", "what to build next", or "specify requirements".
 argument-hint: "[regular | ultra | init | context <slug> | update [<target>] | promote | accept [<target>] | roadmap-sync | spec-check | audit | status | check | vision]"
-allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory audit-artifacts *) Bash(ai-factory spec *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) WebSearch WebFetch AskUserQuestion Questions
+allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory audit-artifacts *) Bash(ai-factory spec *) WebSearch WebFetch AskUserQuestion Questions
 disable-model-invocation: true
 ---
 
@@ -79,7 +79,7 @@ Parse leading mode and subcommand from `$ARGUMENTS`:
 - Leading `regular` token → strip `regular` and enter **Regular Mode** (overrides `workflow.roadmap_mode: ultra` for this run).
 - Leading `ultra` token → strip `ultra` and enter **Ultra Mode** (overrides `workflow.roadmap_mode: regular` for this run).
 - Exact `check` (without leading `ultra`) → enter **Regular Mode 3: Check Progress** (codebase scan against `ROADMAP.md` milestones; when active `paths.specs` exists, note `/aif-roadmap spec-check` if spec audit is also desired).
-- Leading spec subcommand without `ultra` (`context <slug>`, `update`, `promote`, `spec-check`, `audit`, `accept [<target>]`, `roadmap-sync`, `status`) → automatically route into **Ultra Mode** when `is_active_spec` is true (`<paths.specs>/00-overview.md` exists with BOTH `<!-- aif:spec-mode:modular -->` once outside fenced code blocks AND valid YAML frontmatter `type: spec`) or `workflow.roadmap_mode: ultra`. When `is_active_spec` is false and `workflow.roadmap_mode: regular`:
+- Leading spec subcommand without `ultra` (`context <slug>`, `update`, `promote`, `spec-check`, `audit`, `accept [<target>]`, `roadmap-sync`, `status`) → automatically route into **Ultra Mode** when `is_active_spec` is true (`<paths.specs>/00-overview.md` exists with BOTH `<!-- aif:spec-mode:modular -->` once outside fenced code blocks and frontmatter AND valid YAML frontmatter `type: spec`) or `workflow.roadmap_mode: ultra`. When `is_active_spec` is false and `workflow.roadmap_mode: regular`:
   - `spec-check`, `audit`, `promote`, `context`, `accept`, `roadmap-sync`, `status` → report that no active specs exist in `paths.specs` and offer `/aif-roadmap ultra init` (or stop without mutating files);
   - `update` → fall back to **Regular Mode** (Mode 1 if `paths.roadmap` is missing, Mode 2 otherwise) and treat the remainder as the requested `ROADMAP.md` changes, preserving pre-ultra behavior; ultra updates require `ultra update` or active specs;
   - `init` without leading `ultra` → treat as free-text vision in **Regular Mode** unless `workflow.roadmap_mode: ultra` (or ask if the user meant `/aif-roadmap ultra init`).

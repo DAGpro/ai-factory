@@ -223,6 +223,11 @@ await assert.rejects(
 );
 assert.equal(await fs.readFile(settingsPath, 'utf8'), broken, 'invalid settings JSON must be preserved byte-for-byte');
 
+await fs.writeFile(settingsPath, '');
+await configureMcp(project, { filesystem: true }, 'universal');
+const fromEmpty = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+assert.ok(fromEmpty.mcpServers?.filesystem, 'an empty settings file is treated as an empty document, not invalid JSON');
+
 for (const [label, raw] of [['an array', '[]'], ['null', 'null'], ['a string', '"keep-me"']]) {
   await fs.writeFile(settingsPath, raw);
   await assert.rejects(

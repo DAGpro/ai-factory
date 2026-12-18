@@ -1,17 +1,8 @@
+import { createTracePinDir, IDENTITY_PLAN_REL as identityPlanRel } from './spec-test-fixtures.mjs';
 // Split from scripts/test-aif-spec.mjs: original lines 1044-2005.
 export async function runPart2(ctx) {
-  const { TEMP_DIR, assert, checkSpecs, cliPath, execFileSync, exitCodeFromError, fs, path, pinPlanSpecContext, REF_NORMALIZATION_VERSION, tracePinDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
-  if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
-  if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
-  if (ctx.checkSpecs === undefined) throw new Error('spec split: missing context value checkSpecs');
-  if (ctx.cliPath === undefined) throw new Error('spec split: missing context value cliPath');
-  if (ctx.execFileSync === undefined) throw new Error('spec split: missing context value execFileSync');
-  if (ctx.exitCodeFromError === undefined) throw new Error('spec split: missing context value exitCodeFromError');
-  if (ctx.fs === undefined) throw new Error('spec split: missing context value fs');
-  if (ctx.path === undefined) throw new Error('spec split: missing context value path');
-  if (ctx.pinPlanSpecContext === undefined) throw new Error('spec split: missing context value pinPlanSpecContext');
-  if (ctx.tracePinDir === undefined) throw new Error('spec split: missing context value tracePinDir');
-  if (ctx.traceSpecs === undefined) throw new Error('spec split: missing context value traceSpecs');
+  const { TEMP_DIR, assert, checkSpecs, cliPath, execFileSync, exitCodeFromError, fs, path, pinPlanSpecContext, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
+  const tracePinDir = createTracePinDir(ctx, 'trace-pin-fixture');
   writeSpecFile(tracePinDir, '01-auth.md', `---
 id: spec-auth
 type: spec
@@ -328,7 +319,7 @@ updated: 2026-12-06
 
 # Overview
 
-## 3. Bounded Contexts Map
+## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
 |---|---|---|---|---|---|
@@ -440,7 +431,7 @@ depends_on: [spec-overview]
     `--context auth must scope Extension Points Reserved to AUTH only, got:\n${scopedPin.specContextBlock}`);
   assert.ok(scopedPin.specContextBlock.includes('Deferred (Backlog): SPEC-BILLING-CAP-003\n'),
     '--context auth must keep overview Deferred (Backlog) guardrails');
-  assert.ok(scopedPin.specContextBlock.includes(`Norm: ${REF_NORMALIZATION_VERSION}`),
+  assert.ok(scopedPin.specContextBlock.includes('Norm: v1'),
     `Pinned spec lines must record the normalization contract version, got:\n${scopedPin.specContextBlock}`);
 
   const scopedTrace = await traceSpecs(scopedDir);
@@ -630,19 +621,19 @@ supersedes: [spec-auth]
   assert.equal(fullSubBulletTrace.summary.leaked, 0, 'Shared SPEC-APP-NFR-102 linked by MVP must not trigger Backlog leak');
 
   writePlanFile(traceFixDir, 'ultra-ru/index.md', `<!-- aif:plan-mode:ultra -->
-# Ultra RU
+# Ultra Plan
 
 ## Phase Index
-1. [Фаза 1](phase-01.md) — Задачи 1
+1. [Phase 1](phase-01.md) — Tasks 1
 
-## Задачи
-- [ ] Задача 1: MFA
+## Tasks
+- [ ] Task 1: MFA
 `);
-  writePlanFile(traceFixDir, 'ultra-ru/phase-01.md', `## Задача 1: MFA
-Покрывает SPEC-AUTH-REQ-002 и SPEC-AUTH-AC-002.
+  writePlanFile(traceFixDir, 'ultra-ru/phase-01.md', `## Task 1: MFA
+Covers SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-002.
 `);
   const ruTrace = await traceSpecs(traceFixDir);
-  assert.equal(ruTrace.summary.mvpCovered, 2, 'Localized ## Задача heading in ultra phase must be traced');
+  assert.equal(ruTrace.summary.mvpCovered, 2, '## Task heading in ultra phase must be traced');
 
   // spec trace --strict must exit 1 and explain spec_policy: required when active=false
   let requiredTraceStatus = 0;
@@ -703,23 +694,23 @@ supersedes: [spec-auth]
   }
 
   // Re-pinning scoped plan without flags preserves scope boundary when placeholder '—' is present,
-  // inserts ## Spec Context before localized ## Задачи, and ignores Requirements Reconciliation in traceSpecs
+  // inserts ## Spec Context before ## Tasks, and ignores Requirements Reconciliation in traceSpecs
   const notifyPlanRel = '.ai-factory/plans/notify-only.md';
   const notifyPlanAbs = path.join(scopedDir, notifyPlanRel);
-  fs.writeFileSync(notifyPlanAbs, `# План уведомлений\n\n## Задачи\n- [ ] Задача 1: SPEC-NOTIFY-REQ-001\n`);
+  fs.writeFileSync(notifyPlanAbs, `# Notification Plan\n\n## Tasks\n- [ ] Task 1: SPEC-NOTIFY-REQ-001\n`);
   await pinPlanSpecContext(scopedDir, notifyPlanRel, { contexts: ['notify'] });
   const notifyPinnedText = fs.readFileSync(notifyPlanAbs, 'utf8');
   assert.ok(
     notifyPinnedText.indexOf('## Spec Context') > -1 &&
-      notifyPinnedText.indexOf('## Spec Context') < notifyPinnedText.indexOf('## Задачи'),
-    `pinPlanSpecContext must insert ## Spec Context before localized ## Задачи heading, got:\n${notifyPinnedText}`,
+      notifyPinnedText.indexOf('## Spec Context') < notifyPinnedText.indexOf('## Tasks'),
+    `pinPlanSpecContext must insert ## Spec Context before ## Tasks heading, got:\n${notifyPinnedText}`,
   );
 
   fs.writeFileSync(
     notifyPlanAbs,
     `${notifyPinnedText.replace(
-      '## Задачи',
-      `## Requirements Reconciliation\n| Decision | Source | Evidence |\n|---|---|---|\n| Defer SPEC-BILLING-CAP-003 | 00-overview.md | backlog check |\n| Note SPEC-BILLING-REQ-001 belongs to billing | 02-billing.md | separate plan |\n\n## Задачи`,
+      '## Tasks',
+      `## Requirements Reconciliation\n| Decision | Source | Evidence |\n|---|---|---|\n| Defer SPEC-BILLING-CAP-003 | 00-overview.md | backlog check |\n| Note SPEC-BILLING-REQ-001 belongs to billing | 02-billing.md | separate plan |\n\n## Tasks`,
     )}`,
   );
   const repinnedNotify = await pinPlanSpecContext(scopedDir, notifyPlanRel);
@@ -783,7 +774,6 @@ depends_on: [spec-overview]
 `);
   writeRoadmap(scopedDir, '- [ ] **M1** — Core\n- [ ] **M2** — Billing\n');
 
-  const identityPlanRel = '.ai-factory/plans/identity-plan.md';
   fs.writeFileSync(path.join(scopedDir, identityPlanRel), '# Identity Plan\n\n## Tasks\n- [ ] Task 1\n');
   const identityPin = await pinPlanSpecContext(scopedDir, identityPlanRel, {
     contexts: ['IDENTITY'],
@@ -808,9 +798,9 @@ Specs:
   Extension Points Reserved: —
 
 ## Tasks
-- [ ] Задача 1: Реализовать SPEC-AUTH-CAP-001
-  - Не реализовывать SPEC-BILLING-CAP-003
-  - Вне области (Out of Scope): SPEC-BILLING-CAP-003
+- [ ] Task 1: Implement SPEC-AUTH-CAP-001
+  - Do not implement SPEC-BILLING-CAP-003
+  - Excluded (Out of Scope): SPEC-BILLING-CAP-003
   - Out of Scope:
     - \`SPEC-BILLING-CAP-003\`
 
@@ -985,6 +975,10 @@ version: 1.0.0
     repinnedExtra.pinned.some(p => p.file === extraSpecRel),
     'Flagless re-pin must preserve previously pinned active spec outside paths.specs',
   );
+  assert.ok(
+    repinnedExtra.specContextBlock.includes('Deferred (Backlog): —\n'),
+    `External --specs pin without 00-overview.md must not inherit unpinned overview Deferred rows, got:\n${repinnedExtra.specContextBlock}`,
+  );
 
   // Hyphenated SPEC-APP-NFR-106 passes spec check --strict and localized negative mentions do not leak
   const scopedCheck = await checkSpecs(scopedDir);
@@ -1035,5 +1029,5 @@ version: 1.0.0
     !scopedCheck.findings.some(f => f.file === identityPlanRel && f.code === 'spec-ref-missing'),
     `checkSpecs must accept active external spec pinned via --specs, got: ${JSON.stringify(scopedCheck.findings)}`,
   );
-  Object.assign(ctx, { identityPlanRel: identityPlanRel, repinnedExtra: repinnedExtra, scopedDir: scopedDir });
+  Object.assign(ctx, { scopedDir: scopedDir });
 }

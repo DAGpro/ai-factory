@@ -321,15 +321,17 @@ export async function traceSpecs(
     if (row.statusTag === 'mvp') {
       // Every applicable requirement is required for coverage: a global NFR implemented in any
       // context satisfies it everywhere (plan tokens are aggregated), and leaving it out would
-      // let a global rule go unimplemented. `activeSpecTokens` below still excludes shared NFRs
-      // so a plan is not attributed to a capability it does not touch.
-      const requiredReqs = applicableReqs.length > 0 ? applicableReqs : nonExtReqs;
+      // let a global rule go unimplemented. Overridden globals are not required again, and
+      // `activeSpecTokens` below still excludes shared NFRs so a plan is not attributed to a
+      // capability it does not touch.
+      const requiredReqs = applicableReqs;
       const hasReq = nonExtReqs.length > 0;
       // A directly linked AC only verifies this capability when it references one of the
-      // capability's requirements. Unknown AC metadata is kept (cannot be disproved).
+      // capability's requirements. Unknown AC metadata is kept (cannot be disproved), and with
+      // no required requirement left (every global overridden) there is no basis to reject one.
       const verifyingAcs = linkedAcs.filter(acId => {
         const ac = allAcRows.find(rowAc => rowAc.acId === acId);
-        return !ac || ac.linkedReqIds.some(reqId => requiredReqs.includes(reqId));
+        return !ac || requiredReqs.length === 0 || ac.linkedReqIds.some(reqId => requiredReqs.includes(reqId));
       });
       if (verifyingAcs.length !== linkedAcs.length) {
         logDebug('[FIX] Ignoring acceptance criteria that verify no requirement of the capability', {
@@ -348,7 +350,10 @@ export async function traceSpecs(
         if (plans.length > 0 && missingReqs.length === 0 && missingAcs.length === 0) {
           coverage = 'covered';
           summary.mvpCovered += 1;
-          const allTracked = [...requiredReqs, ...linkedAcs];
+          // Same AC set as the coverage decision above: a linked AC that verifies none of the
+          // capability's requirements is not attributable to it and must not hold it at
+          // in-progress forever.
+          const allTracked = [...requiredReqs, ...verifyingAcs];
           const allDone = allTracked.every(id => allDoneTokens.has(id) && !allPendingTokens.has(id));
           const anyDone = allTracked.some(id => allDoneTokens.has(id));
           implementationState = allDone ? 'done' : anyDone ? 'in-progress' : 'planned';
@@ -358,7 +363,7 @@ export async function traceSpecs(
           if (plans.length === 0) {
             summary.mvpUnplanned += 1;
           }
-          const anyDone = [...requiredReqs, ...linkedAcs].some(id => allDoneTokens.has(id));
+          const anyDone = [...requiredReqs, ...verifyingAcs].some(id => allDoneTokens.has(id));
           implementationState = anyDone ? 'in-progress' : plans.length > 0 ? 'planned' : 'unplanned';
         }
       }

@@ -384,7 +384,8 @@ change bundle recognition.
 All modes preserve an explicit `Original Request`; research-backed plans commit
 a revisioned `Research Context`, and active `paths.specs` plans commit
 `## Spec Context` (`Status`, normalized `SHA256`, `In-Scope Requirements`,
-`Extension Points Reserved`, `Deferred (Backlog)`, `Excluded (Out of Scope)`). When `paths.specs` is active or `workflow.spec_policy: required`,
+`Extension Points Reserved`, `Deferred (Backlog)`, `Excluded (Out of Scope)`,
+`Overridden Global Requirements`). When `paths.specs` is active or `workflow.spec_policy: required`,
 the No-Silent-Assumptions Gate blocks missing/ambiguous product rules or unaccepted `draft` specs (`ERROR [spec-gap]`;
 `blocked_external` in `HANDOFF_MODE=1`). Ultra additionally requires exact paths and
 symbols, ordered edits, contracts, errors/logging, test policy, acceptance

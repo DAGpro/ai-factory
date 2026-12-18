@@ -1,34 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 70-1043.
 export async function runPart1(ctx) {
-  const { Command, ROADMAP_REFS, ROOT_DIR, TEMP_DIR, WORKFLOW_SKILLS, assert, checkSpecs, computeRefSpecHash, computeSpecHash, createSpecCliRunner, execFileSync, exitCodeFromError, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills, isActiveSpecContent, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseSpecFrontmatter, path, read, REF_NORMALIZATION_VERSION, registerSpecCommands, spawnSync, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
-  if (ctx.Command === undefined) throw new Error('spec split: missing context value Command');
-  if (ctx.ROADMAP_REFS === undefined) throw new Error('spec split: missing context value ROADMAP_REFS');
-  if (ctx.ROOT_DIR === undefined) throw new Error('spec split: missing context value ROOT_DIR');
-  if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
-  if (ctx.WORKFLOW_SKILLS === undefined) throw new Error('spec split: missing context value WORKFLOW_SKILLS');
-  if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
-  if (ctx.checkSpecs === undefined) throw new Error('spec split: missing context value checkSpecs');
-  if (ctx.computeRefSpecHash === undefined) throw new Error('spec split: missing context value computeRefSpecHash');
-  if (ctx.computeSpecHash === undefined) throw new Error('spec split: missing context value computeSpecHash');
-  if (ctx.createSpecCliRunner === undefined) throw new Error('spec split: missing context value createSpecCliRunner');
-  if (ctx.execFileSync === undefined) throw new Error('spec split: missing context value execFileSync');
-  if (ctx.exitCodeFromError === undefined) throw new Error('spec split: missing context value exitCodeFromError');
-  if (ctx.fs === undefined) throw new Error('spec split: missing context value fs');
-  if (ctx.getAgentConfig === undefined) throw new Error('spec split: missing context value getAgentConfig');
-  if (ctx.getConventionsRuleContent === undefined) throw new Error('spec split: missing context value getConventionsRuleContent');
-  if (ctx.getGuardrailsRuleContent === undefined) throw new Error('spec split: missing context value getGuardrailsRuleContent');
-  if (ctx.getSkillHint === undefined) throw new Error('spec split: missing context value getSkillHint');
-  if (ctx.installSkills === undefined) throw new Error('spec split: missing context value installSkills');
-  if (ctx.isActiveSpecContent === undefined) throw new Error('spec split: missing context value isActiveSpecContent');
-  if (ctx.isInsideProject === undefined) throw new Error('spec split: missing context value isInsideProject');
-  if (ctx.normalizeRefSpecForHash === undefined) throw new Error('spec split: missing context value normalizeRefSpecForHash');
-  if (ctx.normalizeSpecForHash === undefined) throw new Error('spec split: missing context value normalizeSpecForHash');
-  if (ctx.os === undefined) throw new Error('spec split: missing context value os');
-  if (ctx.parseSpecFrontmatter === undefined) throw new Error('spec split: missing context value parseSpecFrontmatter');
-  if (ctx.path === undefined) throw new Error('spec split: missing context value path');
-  if (ctx.read === undefined) throw new Error('spec split: missing context value read');
-  if (ctx.registerSpecCommands === undefined) throw new Error('spec split: missing context value registerSpecCommands');
-  if (ctx.spawnSync === undefined) throw new Error('spec split: missing context value spawnSync');
+  const { Command, ROADMAP_REFS, ROOT_DIR, TEMP_DIR, WORKFLOW_SKILLS, assert, checkSpecs, computeSpecHash, createSpecCliRunner, execFileSync, exitCodeFromError, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills, isActiveSpecContent, isInsideProject, normalizeSpecForHash, os, parseSpecFrontmatter, path, read, registerSpecCommands, spawnSync, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
   const expectedSpecBarrelExports = [
     'SPEC_FINDING_CODES', 'SPEC_PIN_WARNING_CODES', 'SPEC_TRACE_WARNING_CODES', 'analyzeSpecImpact',
     'checkPlanSpecPins', 'checkSpecs', 'compareCodePoints', 'computeSpecHash', 'detectDependencyCycles',
@@ -191,8 +163,6 @@ export async function runPart1(ctx) {
           `${agentId}: reference ${ref} must render ${prefix} command prefixes`);
       }
     }
-    assert.ok(fs.existsSync(path.join(projectDir, ...refDir, 'spec-hash.mjs')),
-      `${agentId}: missing bundled spec-hash.mjs helper`);
   }
 
   // 4. Cross-skill contracts and gate schema stability
@@ -209,8 +179,8 @@ export async function runPart1(ctx) {
     'aif-plan must route missing/gapped specs to /aif-roadmap ultra and load PLAN-SPEC-GATE.md');
   assert.ok(planSpecGate.includes('WARN [spec-draft]') && planSpecGate.includes('superseded') && planSpecGate.includes('depends_on'),
     'PLAN-SPEC-GATE.md must enforce draft/superseded gating and transitive depends_on');
-  assert.ok(planSpecGate.includes('spec-hash.mjs') && planSpecGate.includes('SHA256: unverified') && !planSpecGate.includes('normalize each file in memory'),
-    'PLAN-SPEC-GATE.md must use spec-hash.mjs / SHA256: unverified without in-memory normalization');
+  assert.ok(!planSpecGate.includes('spec-hash.mjs') && planSpecGate.includes('SHA256: unverified') && !planSpecGate.includes('normalize each file in memory'),
+    'PLAN-SPEC-GATE.md must use the ai-factory hash CLI (SHA256: unverified fallback) without in-memory normalization');
   assert.ok(read('skills/aif-plan/references/TASK-FORMAT.md').includes('Deferred (Backlog):')
     && read('skills/aif-plan/references/ULTRA-FORMAT.md').includes('Deferred (Backlog):'),
     'Plan templates must include Deferred (Backlog) in ## Spec Context');
@@ -388,7 +358,7 @@ affects: [spec-auth]
 
 # Technical Specification Overview: Demo
 
-## 3. Bounded Contexts Map
+## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
 |---|---|---|---|---|---|
 | 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Authentication | Standard | \`accepted\` |
@@ -399,7 +369,7 @@ affects: [spec-auth]
 | \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | \`—\` | Auth Foundation |
 | \`SPEC-AUTH-CAP-002\` | \`AUTH\` | OAuth | \`[Backlog + extension point]\` | \`SPEC-AUTH-EXT-001, SPEC-AUTH-AC-002\` | \`OAuthPort\` | \`Backlog\` |
 
-## 7. Spec Changelog
+## 7. Spec Changelog <!-- aif:section:changelog -->
 | Version | Date | Author / Session | Summary of Changes | Affected Downstream Artifacts |
 |---|---|---|---|---|
 | 1.0.0 | 2026-12-01 | init | Initial overview | \`—\` |
@@ -462,8 +432,7 @@ affects: []
     encoding: 'utf8',
   }));
   assert.equal(hashJson.status, 'ok');
-  assert.equal(hashJson.normalization, REF_NORMALIZATION_VERSION,
-    'spec hash --json must expose the normalization contract version shared with spec-hash.mjs');
+  assert.equal(hashJson.normalization, 'v1', 'spec hash --json must expose the normalization contract version');
   assert.equal(hashJson.files.length, 2);
   const overviewFileEntry = hashJson.files.find(f => f.file.endsWith('00-overview.md'));
   const authFileEntry = hashJson.files.find(f => f.file.endsWith('01-auth.md'));
@@ -584,7 +553,7 @@ depends_on:
 <!-- code-comment-preserved -->
 \`\`\`
 
-## 7. Журнал изменений
+## 7. Spec Changelog <!-- aif:section:changelog -->
 <!-- aif:section:changelog -->
 | 1.0 | 2026-12-01 | init | First | — |
 `;
@@ -605,101 +574,36 @@ depends_on:
   assert.equal(isActiveSpecContent(edgeSpec), true, 'Marker inside fenced code block must not count as duplicate');
   assert.equal(isActiveSpecContent(`---\nid: docs\ntype: spec\n---\n\`\`\`md\n<!-- aif:spec-mode:modular -->\n\`\`\`\n`), false,
     'Marker solely inside fenced code block must not activate spec');
+  assert.equal(isActiveSpecContent(`---\nid: docs\ntype: spec\ndescription: "<!-- aif:spec-mode:modular -->"\n---\nBody\n`), false,
+    'Marker solely inside frontmatter metadata must not activate spec');
   assert.equal(computeSpecHash(edgeSpec), computeSpecHash(edgeSpecMutatedVolatile),
-    'Zero-indent affects list and localized anchored changelog must not affect hash');
+    'Zero-indent affects list and anchored changelog must not affect hash');
   assert.notEqual(computeSpecHash(edgeSpec), computeSpecHash(edgeSpecMutatedCodeComment),
     'HTML comment inside fenced code block must be preserved in normalized hash');
-  assert.equal(normalizeSpecForHash(edgeSpec), normalizeRefSpecForHash(edgeSpec),
-    'spec-hash.mjs and src/core/spec.ts must produce identical normalized output');
-  assert.equal(computeSpecHash(edgeSpec), computeRefSpecHash(edgeSpec),
-    'spec-hash.mjs and src/core/spec.ts must produce identical SHA-256');
   const blockScalarSpec = `---\nid: spec-block\ntype: spec\nstatus: draft\ndescription: |\n  line one\n  # kept as block scalar content\n  line two\n---\nBody\n`;
   const blockScalarMutated = blockScalarSpec.replace('# kept as block scalar content', '# changed block scalar content');
   assert.notEqual(computeSpecHash(blockScalarSpec), computeSpecHash(blockScalarMutated),
     'Frontmatter block scalar content starting with # must affect the hash');
-  assert.equal(computeSpecHash(blockScalarSpec), computeRefSpecHash(blockScalarSpec),
-    'spec-hash.mjs and src/core/spec.ts must stay identical on block scalars');
   const overviewWithContextStatusBump = baseOverview.replace('| `accepted` |', '| `draft` |');
   assert.equal(computeSpecHash(baseOverview), computeSpecHash(overviewWithContextStatusBump),
     'Bounded Contexts Map Status column changes must not cause false overview drift');
-  assert.equal(computeSpecHash(overviewWithContextStatusBump), computeRefSpecHash(overviewWithContextStatusBump),
-    'spec-hash.mjs and src/core/spec.ts must stay identical on Bounded Contexts Map normalization');
   for (const sample of [baseOverview, overviewWithContextStatusBump, authContext, edgeSpec, eofFrontmatter, 'No frontmatter body\n']) {
     const once = normalizeSpecForHash(sample);
     const twice = normalizeSpecForHash(once);
     assert.equal(twice, once, 'normalizeSpecForHash must be idempotent');
   }
 
-  // Localized heading aliases are duplicated by contract in spec-hash.mjs; keep both lists identical.
-  const extractStringArray = (source, name) => {
-    const match = source.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
-    assert.ok(match, `Missing ${name} declaration`);
-    return [...match[1].matchAll(/'([^']*)'/g)].map(m => m[1]);
-  };
+  // Section recognition is anchor-only: hashing must not reintroduce localized heading aliases.
   const coreHashSource = fs.readFileSync(path.join(ROOT_DIR, 'src/core/spec/hashing.ts'), 'utf8');
-  const refHashSource = fs.readFileSync(path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs'), 'utf8');
-  for (const aliasName of ['CHANGELOG_HEADING_ALIASES', 'CONTEXTS_MAP_HEADING_ALIASES']) {
-    const coreAliases = extractStringArray(coreHashSource, aliasName);
-    const refAliases = extractStringArray(refHashSource, aliasName);
-    assert.ok(coreAliases.length > 0, `${aliasName} must not be empty`);
-    assert.deepEqual(refAliases, coreAliases,
-      `${aliasName} must stay identical between src/core/spec/hashing.ts and spec-hash.mjs`);
-  }
-  const coreNonChangelogRe = coreHashSource.match(/function isKnownNonChangelogHeading[\s\S]*?return \/\^(.*?)\/i\.test\(/);
-  const refNonChangelogRe = refHashSource.match(/function isKnownNonChangelogHeading[\s\S]*?return \/\^(.*?)\/i\.test\(/);
-  assert.ok(coreNonChangelogRe && refNonChangelogRe, 'Both hashing.ts and spec-hash.mjs must define isKnownNonChangelogHeading');
-  assert.equal(refNonChangelogRe[1], coreNonChangelogRe[1],
-    'isKnownNonChangelogHeading regex must stay identical between hashing.ts and spec-hash.mjs');
-  const coreNonChangelogTags = coreHashSource.match(/KNOWN_NON_CHANGELOG_TAGS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
-  const refNonChangelogTags = refHashSource.match(/KNOWN_NON_CHANGELOG_TAGS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
-  assert.ok(coreNonChangelogTags && refNonChangelogTags, 'Both hashing.ts and spec-hash.mjs must define KNOWN_NON_CHANGELOG_TAGS');
-  assert.deepEqual(
-    [...refNonChangelogTags[1].matchAll(/'([^']*)'/g)].map(m => m[1]),
-    [...coreNonChangelogTags[1].matchAll(/'([^']*)'/g)].map(m => m[1]),
-    'KNOWN_NON_CHANGELOG_TAGS must stay identical between hashing.ts and spec-hash.mjs',
+  assert.ok(
+    !coreHashSource.includes('CHANGELOG_HEADING_ALIASES') && !coreHashSource.includes('CONTEXTS_MAP_HEADING_ALIASES'),
+    'hashing.ts must identify sections by <!-- aif:section:... --> anchors only (no heading alias lists)',
   );
   const checkSource = fs.readFileSync(path.join(ROOT_DIR, 'src/core/spec/check.ts'), 'utf8');
   assert.ok(
-    !checkSource.includes('KNOWN_NON_CHANGELOG_HEADING_RE') && checkSource.includes('isKnownNonChangelogHeading'),
-    'check.ts must reuse isKnownNonChangelogHeading from hashing.ts instead of duplicating the regex',
+    !checkSource.includes('isKnownNonChangelogHeading'),
+    'check.ts must not depend on heading-name matching for changelog conflicts',
   );
-
-  // Deterministic differential fuzz: bundled spec-hash.mjs must stay a faithful mirror of shared.ts.
-  let parityFuzzSeed = 0x2f6e2b1;
-  const parityFuzzRand = () => {
-    parityFuzzSeed = (parityFuzzSeed * 1103515245 + 12345) & 0x7fffffff;
-    return parityFuzzSeed / 0x7fffffff;
-  };
-  const parityFuzzFragments = [
-    '---', '---\n', 'id: SPEC-AUTH-CAP-001', 'type: spec', 'status: accepted', 'version: 1.0.0',
-    'updated: 2026-12-08', 'owners:', '  - alice', 'owner: [alice, "bob # x"]',
-    'depends_on: [SPEC-A-REQ-001, SPEC-B-REQ-002]', 'affects:\n  - SPEC-X-CAP-001',
-    'description: >\n  line one\n\n  line two', 'note: "a: b, c" # comment', 'plain: value # comment',
-    'block: |\n  code: x\n  ---\n  y',
-    '# Heading', '## Section', '## Spec Changelog', '## Bounded Contexts Map',
-    '## Журнал изменений', '## Changelog (History)', '## Bounded Contexts Map (v2)',
-    '## Master Scope Register', '## Extension Points Reserved',
-    '<!-- aif:section:changelog -->', '<!-- aif:section:contexts-map -->', '<!-- aif:spec-mode:modular -->',
-    '<!-- comment -->', 'text <!-- inline --> more', '<!-- unclosed comment',
-    '```', '```js', '~~~',
-    '| Cap ID | Status | Linked Reqs |', '|---|---|---|',
-    '| `SPEC-A-CAP-001` | [MVP] | `SPEC-A-REQ-001` |', '| `SPEC-A-CAP-002` | draft | x |',
-    '- bullet `code` here', '`unclosed code', '`` double `tick` ``', 'plain line',
-    '', '', 'trailing   ', '\ttabbed', 'CRLF\r\nline', '\uFEFFbom',
-  ];
-  for (let caseIdx = 0; caseIdx < 2000; caseIdx += 1) {
-    const parts = [];
-    const partCount = 1 + Math.floor(parityFuzzRand() * 12);
-    for (let i = 0; i < partCount; i += 1) {
-      parts.push(parityFuzzFragments[Math.floor(parityFuzzRand() * parityFuzzFragments.length)]);
-    }
-    const joinRoll = parityFuzzRand();
-    const fuzzed = parts.join(joinRoll < 0.15 ? '\r\r\n' : joinRoll < 0.35 ? '\r\n' : '\n');
-    assert.equal(normalizeSpecForHash(fuzzed), normalizeRefSpecForHash(fuzzed),
-      `spec-hash.mjs and src/core/spec.ts must agree on fuzz case ${caseIdx}`);
-    assert.equal(computeSpecHash(fuzzed), computeRefSpecHash(fuzzed),
-      `spec-hash.mjs and src/core/spec.ts must produce identical SHA-256 on fuzz case ${caseIdx}`);
-  }
 
   // 9. Golden template instantiation test: SPEC-TEMPLATES.md templates must pass spec check --strict
   const templateSections = specTemplates.split(/^## \d+\. Template: /m).slice(1);
@@ -790,9 +694,9 @@ owners: [alice
   );
 
   // 11. Localized Russian specs with section anchors, table column counting, and checkbox/HR open-question filtering
-  const ruDir = path.join(TEMP_DIR, 'ru-spec-fixture');
-  ensureSpecProject(ruDir);
-  const ruOverview = `---
+  const fullDir = path.join(TEMP_DIR, 'ru-spec-fixture');
+  ensureSpecProject(fullDir);
+  const fullOverview = `---
 id: spec-overview
 type: spec
 status: accepted
@@ -803,27 +707,27 @@ affects: [spec-auth]
 ---
 <!-- aif:spec-mode:modular -->
 
-# Обзор спецификации
+# Specification Overview
 
-## 3. Карта контекстов
-| # | ID | Файл | Ответственность | Пресет | Статус |
+## 3. Contexts Map <!-- aif:section:contexts-map -->
+| # | ID | File | Responsibility | Preset | Status |
 |---|---|---|---|---|---|
-| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Авторизация | Standard | \`accepted\` |
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Authentication | Standard | \`accepted\` |
 
-## 5. Мастер-реестр охвата
+## 5. Master Scope Register
 <!-- aif:section:scope-register -->
-| ID возможности | Контекст | Элемент | Статус | Связанные требования | Контракт | Целевой этап |
+| Cap ID | Context | Item | Status | Linked Reqs | Contract | Target Milestone |
 |---|---|---|---|---|---|---|
-| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Вход | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Этап 1 |
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 Foundation |
 | \`SPEC-AUTH-CAP-002\` | \`AUTH\` | SSO | \`[Backlog]\` | — | promote to [MVP] later | Backlog |
 
-## 7. Журнал изменений
+## 7. Spec Changelog <!-- aif:section:changelog -->
 <!-- aif:section:changelog -->
-| Версия | Дата | Автор | Изменения | Артефакты |
+| Version | Date | Author | Changes | Artifacts |
 |---|---|---|---|---|
-| 1.0.0 | 2026-12-01 | init | Начальная версия | — |
+| 1.0.0 | 2026-12-01 | init | Initial version | — |
 `;
-  const ruAuth = `---
+  const fullAuth = `---
 id: spec-auth
 type: spec
 status: accepted
@@ -834,58 +738,58 @@ depends_on: [spec-overview]
 ---
 <!-- aif:spec-mode:modular -->
 
-# Контекст: Авторизация
+# Context: Authentication
 
-## 4. Уровень 3 — Расширения
+## 4. Layer 3 - Extensions
 <!-- aif:section:extensions -->
-| ID | Возможность | Статус | Требования | Контракт | Обоснование |
+| ID | Capability | Status | Requirements | Contract | Rationale |
 |---|---|---|---|---|---|
-| \`SPEC-AUTH-CAP-001\` | Вход | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Базовый вход |
-| \`SPEC-AUTH-CAP-002\` | SSO | \`[Backlog]\` | — | — | В будущем promote to \`[MVP]\` |
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core login |
+| \`SPEC-AUTH-CAP-002\` | SSO | \`[Backlog]\` | — | — | Promote to \`[MVP]\` later |
 
-## 6. Требования
-- \`SPEC-AUTH-REQ-001\` [MVP]: WHEN пользователь вводит пароль, THE SYSTEM SHALL проверять хэш.
+## 6. Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: WHEN a user submits a password, THE SYSTEM SHALL verify the hash.
 
-## 7. Критерии приёмки
+## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
-| AC ID | Связанные требования | Категория | Given / When / Then | Проверка |
+| AC ID | Linked Reqs | Category | Given / When / Then | Verification Method |
 |---|---|---|---|---|
 | \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** user **When** login **Then** ok | \`unit\` |
 
-## 8. Открытые вопросы
+## 8. Open Questions
 <!-- aif:section:open-questions -->
-- [x] Решённый вопрос о формате токена
+- [x] Resolved question about the token format
 ---
 `;
-  writeSpecFile(ruDir, '00-overview.md', ruOverview);
-  writeSpecFile(ruDir, '01-auth.md', ruAuth);
-  writeRoadmap(ruDir, '- [ ] **Этап 1** — Вход\n');
-  const ruHashes = JSON.parse(execFileSync(process.execPath, [
-    path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs'),
-    '--json',
+  writeSpecFile(fullDir, '00-overview.md', fullOverview);
+  writeSpecFile(fullDir, '01-auth.md', fullAuth);
+  writeRoadmap(fullDir, '- [ ] **M1 Foundation** — Login\n');
+  const fullHashes = JSON.parse(execFileSync(process.execPath, [
+    cliPath,
+    'spec', 'hash', '--json',
     '.ai-factory/specs/00-overview.md',
     '.ai-factory/specs/01-auth.md',
-  ], { cwd: ruDir, encoding: 'utf8' }));
-  writePlanFile(ruDir, 'auth.md', `# План
+  ], { cwd: fullDir, encoding: 'utf8' }));
+  writePlanFile(fullDir, 'auth.md', `# Plan
 ## Spec Context
 Specs:
-- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: ${ruHashes.files[0].sha256})
-- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: ${ruHashes.files[1].sha256})
+- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: ${fullHashes.files[0].sha256})
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: ${fullHashes.files[1].sha256})
 `);
-  const ruCheck = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'check', '--strict', '--json'], {
-    cwd: ruDir,
+  const fullCheck = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'check', '--strict', '--json'], {
+    cwd: fullDir,
     encoding: 'utf8',
   }));
-  assert.equal(ruCheck.status, 'pass', `Localized Russian spec must pass strict check: ${JSON.stringify(ruCheck)}`);
-  assert.equal(ruCheck.contexts[0].mvpCount, 1, 'Backlog row mentioning [MVP] in Rationale must not count as MVP');
-  assert.equal(ruCheck.contexts[0].backlogCount, 1);
-  assert.equal(ruCheck.contexts[0].openQuestionsCount, 0, 'Resolved [x] items and --- must not count as open questions');
+  assert.equal(fullCheck.status, 'pass', `Full spec fixture must pass strict check: ${JSON.stringify(fullCheck)}`);
+  assert.equal(fullCheck.contexts[0].mvpCount, 1, 'Backlog row mentioning [MVP] in Rationale must not count as MVP');
+  assert.equal(fullCheck.contexts[0].backlogCount, 1);
+  assert.equal(fullCheck.contexts[0].openQuestionsCount, 0, 'Resolved [x] items and --- must not count as open questions');
 
-  // Numbered open question on accepted Russian spec MUST fail
-  writeSpecFile(ruDir, '01-auth.md', `${ruAuth}\n1. Нерешённый вопрос по 2FA\n`);
-  const ruFailReport = await checkSpecs(ruDir);
-  assert.equal(ruFailReport.status, 'fail');
-  assert.ok(ruFailReport.findings.some(f => f.code === 'spec-accepted-open-questions'));
+  // Numbered open question on an accepted spec MUST fail
+  writeSpecFile(fullDir, '01-auth.md', `${fullAuth}\n1. Unresolved 2FA question\n`);
+  const fullFailReport = await checkSpecs(fullDir);
+  assert.equal(fullFailReport.status, 'fail');
+  assert.ok(fullFailReport.findings.some(f => f.code === 'spec-accepted-open-questions'));
 
   // 12. Negative lifecycle, graph, traceability, unpinned plan, and boundary checks
   const negDir = path.join(TEMP_DIR, 'neg-spec-fixture');
@@ -1015,38 +919,4 @@ Body v2
   }
 
   // 13. spec pin, spec trace, workflow.spec_policy: required, and --format github
-  const tracePinDir = path.join(TEMP_DIR, 'trace-pin-fixture');
-  ensureSpecsDir(tracePinDir);
-  fs.mkdirSync(path.join(tracePinDir, '.ai-factory/plans/ultra-auth'), { recursive: true });
-  writeConfig(tracePinDir, `workflow:\n  spec_policy: required\n`);
-  writeRoadmap(tracePinDir, '- [ ] **M1** — Core\n');
-  writeSpecFile(tracePinDir, '00-overview.md', `---
-id: spec-overview
-type: spec
-status: accepted
-owners: [product]
-version: 1.0.0
-updated: 2026-12-05
-affects: [spec-auth]
----
-<!-- aif:spec-mode:modular -->
-
-# Overview
-
-## 3. Bounded Contexts Map
-<!-- aif:section:contexts-map -->
-| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
-|---|---|---|---|---|---|
-| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
-
-## 5. Master Scope Register
-<!-- aif:section:scope-register -->
-| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
-|---|---|---|---|---|---|---|
-| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
-| \`SPEC-AUTH-CAP-002\` | \`AUTH\` | MFA | \`[MVP]\` | \`SPEC-AUTH-REQ-002, SPEC-AUTH-AC-002\` | — | M1 |
-| \`SPEC-AUTH-CAP-003\` | \`AUTH\` | SAML | \`[Backlog + extension point]\` | \`SPEC-AUTH-EXT-001, SPEC-AUTH-AC-003\` | \`SamlPort\` | Backlog |
-| \`SPEC-AUTH-CAP-004\` | \`AUTH\` | Audit | \`[Backlog]\` | — | — | Backlog |
-`);
-  Object.assign(ctx, { cliPath: cliPath, roadmapEntrypoint: roadmapEntrypoint, runSpecCliInProcess: runSpecCliInProcess, tracePinDir: tracePinDir });
 }

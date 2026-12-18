@@ -9,18 +9,15 @@ export interface FrontmatterSplit {
  * Split a leading YAML frontmatter block from a markdown document.
  * The closing delimiter is a whole `---` line, not the first `\n---\n` substring:
  * a block scalar may legitimately contain an indented `---` line.
- *
- * `skills/aif-roadmap/references/spec-hash.mjs` keeps a dependency-free mirror for standalone
- * use outside the CLI; normalization parity is covered by `scripts/spec-tests`.
  */
 export function splitFrontmatter(
   content: string,
   options: { normalizeLineEndings?: boolean; stripBom?: boolean } = {},
 ): FrontmatterSplit | null {
   // Callers that already normalized line endings (spec hashing) must opt out: a second
-  // `\r\n` pass would turn `\r\r\n` into `\n` here but not in the bundled spec-hash mirror.
+  // `\r\n` pass would turn `\r\r\n` into `\n` here but not in the caller's original input.
   // The BOM strip is also opt-out: the spec hashing path already stripped exactly one BOM, and
-  // stripping a second one here made `\uFEFF\uFEFF---` hash differently from the mirror.
+  // stripping a second one here would change the document it sees.
   const withoutBom = options.stripBom === false ? content : content.replace(/^\uFEFF/, '');
   // Normalize lone CR too: hashing/scanners normalize `\r\n|\r`, and a CR-only file whose
   // frontmatter is invisible here would hash deterministically yet be reported as unmarked.

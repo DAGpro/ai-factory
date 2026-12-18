@@ -5,7 +5,7 @@ Read this reference only when `paths.specs` contains files or `workflow.spec_pol
 ## 1. Active Spec Recognition (`is_active_spec`)
 
 A specification set in `paths.specs` is active only when:
-1. `<paths.specs>/00-overview.md` exists, contains `<!-- aif:spec-mode:modular -->` exactly once outside fenced code blocks, AND carries valid YAML frontmatter with `type: spec`.
+1. `<paths.specs>/00-overview.md` exists, contains `<!-- aif:spec-mode:modular -->` exactly once outside fenced code blocks and frontmatter, AND carries valid YAML frontmatter with `type: spec`.
 2. Each context file `<NN>-<context>.md` carries `<!-- aif:spec-mode:modular -->` and valid YAML frontmatter `type: spec`.
 
 Ignore unmarked markdown files in `paths.specs` (legacy archived plans).
@@ -56,12 +56,12 @@ When `HANDOFF_MODE=1` or a delegated subagent cannot proceed without a human/spe
 ## 6. Normalized `SHA256` & Writing `## Spec Context`
 
 1. Compute the normalized `SHA256` digest of each pinned spec file (`00-overview.md`, relevant `<NN>-*.md`, and transitive `depends_on` contexts):
-   - Prefer `ai-factory spec pin <plan-path>` (to generate/refresh `## Spec Context` directly; add `--prune` only when intentionally dropping references to removed, superseded, or explicitly unselected specs) or `ai-factory spec hash <file...>` when the CLI is available.
-   - Otherwise run the bundled zero-dependency helper `node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" <file...>` (in flat workflow installations resolve it beside the installed entrypoint as `references/spec-hash.mjs`; bare `references/spec-hash.mjs` only with explicit user approval).
-   - Never normalize spec files "in memory" or guess digests. If neither `ai-factory spec hash` nor `node` is available in the runtime, record `SHA256: unverified` and note in the plan output that deterministic spec hashing could not run (`WARN [spec-unpinned]`).
+   - Prefer `ai-factory spec pin <plan-path>` (to generate/refresh `## Spec Context` directly; add `--prune` only when intentionally dropping references to removed, superseded, or explicitly unselected specs) or `ai-factory spec hash <file...>`.
+   - Never normalize spec files "in memory" or guess digests. If `ai-factory spec hash` cannot run in the runtime, record `SHA256: unverified` and note in the plan output that deterministic spec hashing could not run (`WARN [spec-unpinned]`).
 2. Write `## Spec Context` using `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` with exact compatibility keys:
-   - `Specs:` (each file path, `Version:`, `Status:`, `SHA256:`, `Norm: v2` as emitted by `ai-factory spec pin`)
+   - `Specs:` (each file path, `Version:`, `Status:`, `SHA256:`, `Norm: v1` as emitted by `ai-factory spec pin`)
    - `In-Scope Requirements:` (explicit comma-separated `SPEC-*` IDs — never `..` ranges)
    - `Extension Points Reserved:`
    - `Deferred (Backlog):`
    - `Excluded (Out of Scope):`
+   - `Overridden Global Requirements:` (emitted by `ai-factory spec pin` when a pinned context overrides an APP requirement; informational, with the owning file)

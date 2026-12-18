@@ -1,29 +1,7 @@
+import { createSupOverviewDir, IDENTITY_PLAN_REL as identityPlanRel } from './spec-test-fixtures.mjs';
 // Split from scripts/test-aif-spec.mjs: original lines 2006-2972.
 export async function runPart3(ctx) {
-  const { TEMP_DIR, assert, checkSpecs, cliPath, computeSpecHash, execFileSync, exitCodeFromError, fs, getSpecStatus, identityPlanRel, normalizeRefSpecForHash, normalizeSpecForHash, os, path, pinPlanSpecContext, repinnedExtra, runSpecCliInProcess, scopedDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
-  if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
-  if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
-  if (ctx.checkSpecs === undefined) throw new Error('spec split: missing context value checkSpecs');
-  if (ctx.cliPath === undefined) throw new Error('spec split: missing context value cliPath');
-  if (ctx.computeSpecHash === undefined) throw new Error('spec split: missing context value computeSpecHash');
-  if (ctx.execFileSync === undefined) throw new Error('spec split: missing context value execFileSync');
-  if (ctx.exitCodeFromError === undefined) throw new Error('spec split: missing context value exitCodeFromError');
-  if (ctx.fs === undefined) throw new Error('spec split: missing context value fs');
-  if (ctx.getSpecStatus === undefined) throw new Error('spec split: missing context value getSpecStatus');
-  if (ctx.identityPlanRel === undefined) throw new Error('spec split: missing context value identityPlanRel');
-  if (ctx.normalizeRefSpecForHash === undefined) throw new Error('spec split: missing context value normalizeRefSpecForHash');
-  if (ctx.normalizeSpecForHash === undefined) throw new Error('spec split: missing context value normalizeSpecForHash');
-  if (ctx.os === undefined) throw new Error('spec split: missing context value os');
-  if (ctx.path === undefined) throw new Error('spec split: missing context value path');
-  if (ctx.pinPlanSpecContext === undefined) throw new Error('spec split: missing context value pinPlanSpecContext');
-  if (ctx.repinnedExtra === undefined) throw new Error('spec split: missing context value repinnedExtra');
-  if (ctx.runSpecCliInProcess === undefined) throw new Error('spec split: missing context value runSpecCliInProcess');
-  if (ctx.scopedDir === undefined) throw new Error('spec split: missing context value scopedDir');
-  if (ctx.traceSpecs === undefined) throw new Error('spec split: missing context value traceSpecs');
-  assert.ok(
-    repinnedExtra.specContextBlock.includes('Deferred (Backlog): —\n'),
-    `External --specs pin without 00-overview.md must not inherit unpinned overview Deferred rows, got:\n${repinnedExtra.specContextBlock}`,
-  );
+  const { TEMP_DIR, assert, checkSpecs, cliPath, computeSpecHash, execFileSync, exitCodeFromError, fs, getSpecStatus, normalizeSpecForHash, os, path, pinPlanSpecContext, runSpecCliInProcess, scopedDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
 
   //     (b) checklist items under ### Out of Scope, negative parent bullets, or ## Definition of Done must not leak
   const checklistLeakDir = path.join(TEMP_DIR, 'checklist-leak-fixture');
@@ -130,33 +108,7 @@ Implements SPEC-CORE-REQ-001 and SPEC-APP-NFR-102.
   );
 
   //     (c) Superseded 00-overview.md must not populate ## Spec Context or report getSpecStatus.active=true
-  const supOverviewDir = path.join(TEMP_DIR, 'superseded-overview-pin');
-  ensureSpecProject(supOverviewDir);
-  writeSpecFile(supOverviewDir, '00-overview.md', `---
-id: spec-overview
-type: spec
-status: superseded
-version: 1.0.0
-supersedes: [spec-v0]
----
-<!-- aif:spec-mode:modular -->
-## 5. Master Scope Register
-<!-- aif:section:scope-register -->
-| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
-|---|---|---|---|---|---|---|
-| \`SPEC-OLD-CAP-001\` | \`OLD\` | Legacy | \`[MVP]\` | \`SPEC-OLD-REQ-001, SPEC-OLD-AC-001\` | — | M1 |
-| \`SPEC-OLD-CAP-002\` | \`OLD\` | LegacyBacklog | \`[Backlog]\` | — | — | Backlog |
-`);
-  writeSpecFile(supOverviewDir, '01-active.md', `---
-id: spec-active
-type: spec
-status: accepted
-version: 1.0.0
----
-<!-- aif:spec-mode:modular -->
-# Active
-`);
-  writePlanFile(supOverviewDir, 'p.md', '# Plan\n\n## Tasks\n- [ ] Task 1\n');
+  const supOverviewDir = createSupOverviewDir(ctx, 'superseded-overview-pin');
   const supStatus = await getSpecStatus(supOverviewDir);
   assert.equal(supStatus.active, false, 'getSpecStatus must report active: false when 00-overview.md is superseded');
   const supPin = await pinPlanSpecContext(supOverviewDir, '.ai-factory/plans/p.md', { dryRun: true });
@@ -343,7 +295,7 @@ Example changelog block
 
 <!-- aif:section:changelog -->
 
-## 7. History
+## 7. History <!-- aif:section:changelog -->
 | Version | Summary |
 |---|---|
 | 1.0.0 | Initial entry |
@@ -353,8 +305,6 @@ Example changelog block
     'Fenced <!-- aif:section:changelog --> and blank-line pre-heading changelog marker must not strip normative section 1');
   assert.ok(!fencedNorm.includes('Initial entry'),
     'Pre-heading <!-- aif:section:changelog --> followed by a blank line must still strip the changelog section');
-  assert.equal(fencedNorm, normalizeRefSpecForHash(fencedMarkerSpec),
-    'src/core/spec.ts and spec-hash.mjs must remain identical on fenced & blank-line pre-heading changelog markers');
   assert.notEqual(
     computeSpecHash(fencedMarkerSpec),
     computeSpecHash(fencedMarkerSpec.replace('Rule A.', 'Rule B.')),
@@ -568,7 +518,7 @@ Introductory prose resets any earlier stray section marker.
 |---|---|
 | A | B |
 
-## 3. Bounded Contexts Map
+## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
 |---|---|---|---|---|---|
@@ -658,19 +608,17 @@ version: 1.0.0
 ---
 <!-- aif:spec-mode:modular -->
 
-## 7. История изменений
+## 7. Change History <!-- aif:section:changelog -->
 <!-- aif:section:changelog -->
 
-## 8. Правила
+## 8. Rules
 - \`SPEC-TAG-REQ-001\` [MVP]: Normative rule must remain.
 `;
   const emptyChangelogNorm = normalizeSpecForHash(emptyChangelogSpec);
   assert.ok(emptyChangelogNorm.includes('Normative rule must remain.'),
     'Empty non-standard changelog section must not strip the following normative section');
-  assert.ok(!emptyChangelogNorm.includes('История изменений'),
+  assert.ok(!emptyChangelogNorm.includes('Change History'),
     'Empty non-standard changelog section marked with <!-- aif:section:changelog --> must itself be stripped');
-  assert.equal(emptyChangelogNorm, normalizeRefSpecForHash(emptyChangelogSpec),
-    'src/core/spec.ts and spec-hash.mjs must match on empty non-standard changelog section');
 
   // Task H2 heading with SPEC-* token (without body repetition) must trace MVP coverage,
   // while negative Task H2 heading must not flag leaked
@@ -960,17 +908,17 @@ owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
 
-## 1. Введение
-Обзор системы.
+## 1. Introduction
+System overview.
 
 <!-- aif:section:contexts-map -->
-## 2. Карта контекстов
+## 2. Contexts Map <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
 |---|---|---|---|---|---|
 | 01 | \`PRE\` | [01-pre.md](01-pre.md) | Pre | Standard | \`accepted\` |
 
 <!-- aif:section:scope-register -->
-## 3. Матрица охвата
+## 3. Scope Matrix
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
 |---|---|---|---|---|---|---|
 | \`SPEC-PRE-CAP-001\` | \`PRE\` | Item | \`[MVP]\` | \`SPEC-PRE-REQ-001, SPEC-PRE-AC-001\` | — | M1 |
@@ -985,27 +933,27 @@ depends_on: [spec-overview]
 ---
 <!-- aif:spec-mode:modular -->
 
-## 1. Общее описание
-Текст до предзаголовочного маркера.
+## 1. General Description
+Text before the pre-heading marker.
 
 <!-- aif:section:extensions -->
-## 2. Границы и расширения
+## 2. Boundaries and Extensions
 | Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
 |---|---|---|---|---|---|
 | \`SPEC-PRE-CAP-001\` | Item | \`[MVP]\` | \`SPEC-PRE-REQ-001, SPEC-PRE-AC-001\` | — | Active |
 
-## 3. Требования
+## 3. Requirements
 - \`SPEC-PRE-REQ-001\` [MVP]: Rule.
 
 <!-- aif:section:acceptance-criteria -->
-## 4. Критерии приёмки
+## 4. Acceptance Criteria
 | AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
 |---|---|---|---|---|
 | \`SPEC-PRE-AC-001\` | \`SPEC-PRE-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
 `);
   writeRoadmap(preHeadingDir, '- [ ] **M1** — Pre\n');
   const preHeadingCheck = await checkSpecs(preHeadingDir);
-  assert.equal(preHeadingCheck.status, 'pass', `Pre-heading section markers on localized headings must pass checkSpecs: ${JSON.stringify(preHeadingCheck.findings)}`);
+  assert.equal(preHeadingCheck.status, 'pass', `Pre-heading section markers on headings must pass checkSpecs: ${JSON.stringify(preHeadingCheck.findings)}`);
   assert.equal(preHeadingCheck.contexts[0]?.mvpCount, 1, 'Pre-heading <!-- aif:section:extensions --> must attach to the following ## heading, not the preceding untagged section');
 
   const extBaseSpecRel = 'docs/specs/base.md';
@@ -1067,5 +1015,60 @@ Specs:
   const partialRefreshRes = await runSpecCliInProcess(scopedDir, ['pin', partialRefreshPlanRel, '--prune', '--json']);
   assert.equal(partialRefreshRes.status, 0);
   const partialRefreshOut = JSON.parse(partialRefreshRes.stdout);
-  Object.assign(ctx, { extDepsPlanRel: extDepsPlanRel, extOnlyDir: extOnlyDir, partialRefreshOut: partialRefreshOut, supOverviewDir: supOverviewDir });
+  assert.deepEqual(
+    partialRefreshOut.skipped,
+    [
+      { file: '.ai-factory/specs/03-legacy.md', reason: 'superseded' },
+      { file: '.ai-factory/specs/99-removed.md', reason: 'missing-or-inactive' },
+    ],
+    `Flagless spec pin refresh must report skipped superseded/missing refs, got: ${JSON.stringify(partialRefreshOut.skipped)}`,
+  );
+  Object.assign(ctx, { extDepsPlanRel: extDepsPlanRel, extOnlyDir: extOnlyDir });
+
+  const pruneCheckRes = await runSpecCliInProcess(scopedDir, ['pin', '--check', '--all-plans', '--prune', '--json']);
+  assert.equal(pruneCheckRes.status, 1, '--prune must be rejected together with --check');
+  assert.match(
+    JSON.parse(pruneCheckRes.stderr.slice(pruneCheckRes.stderr.indexOf('{'))).error,
+    /cannot be combined with --check/,
+  );
+
+  // External sibling escaping symlink blocking depends_on resolution in pinPlanSpecContext
+  const extEscOutside = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-ext-sib-out-'));
+  try {
+    fs.writeFileSync(path.join(extEscOutside, 'secret-spec.md'), `---
+id: spec-secret
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+`);
+    const extSibChildRel = 'docs/specs/child-with-escaped-dep.md';
+    fs.writeFileSync(path.join(extOnlyDir, extSibChildRel), `---
+id: spec-ext-child-esc
+type: spec
+status: accepted
+version: 1.0.0
+depends_on: [spec-secret]
+---
+<!-- aif:spec-mode:modular -->
+`);
+    let extSibSymlinkOk = false;
+    try {
+      fs.symlinkSync(path.join(extEscOutside, 'secret-spec.md'), path.join(extOnlyDir, 'docs/specs/escaped-sibling.md'));
+      extSibSymlinkOk = true;
+    } catch (err) {
+      extSibSymlinkOk = false;
+      console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping escaping sibling symlink test`);
+    }
+    if (extSibSymlinkOk) {
+      await assert.rejects(
+        pinPlanSpecContext(extOnlyDir, extDepsPlanRel, { specs: [extSibChildRel] }),
+        /resolves via symlink outside project directory/,
+        'pinPlanSpecContext --specs must fail when unresolved depends_on occurs alongside an escaping sibling symlink',
+      );
+    }
+  } finally {
+    fs.rmSync(extEscOutside, { recursive: true, force: true });
+  }
 }

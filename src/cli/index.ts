@@ -143,12 +143,13 @@ const BUILTIN_EXTENSION_FREE_COMMANDS = new Set([
   'spec',
 ]);
 const invokedSubcommand = process.argv.slice(2).find(argument => !argument.startsWith('-')) ?? '';
-if (!BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand)) {
-  await loadExtensionCommands();
-}
 // Await async actions so a rejected command surfaces as one clean error line instead of an
-// unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file).
+// unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file). Extension
+// command loading shares the handler: a failing extension import gets the same clean message.
 try {
+  if (!BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand)) {
+    await loadExtensionCommands();
+  }
   await program.parseAsync();
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);

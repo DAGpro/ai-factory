@@ -677,7 +677,8 @@ export function findSetextHeadingLines(lines: string[]): Set<number> {
   return indexes;
 }
 
-export function isMarkdownSeparatorRow(line: string): boolean {  const trimmed = line.trim();
+export function isMarkdownSeparatorRow(line: string): boolean {
+  const trimmed = line.trim();
   // GFM delimiter rows may omit the leading pipe, and allow a single hyphen per cell (`|-|-|`).
   if (!trimmed.includes('|')) return false;
   const cells = splitMarkdownTableRow(trimmed);

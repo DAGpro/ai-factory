@@ -1,34 +1,10 @@
+import { createSupOverviewDir } from './spec-test-fixtures.mjs';
+import { createReview2Dir } from './spec-test-fixtures.mjs';
 // Split from scripts/test-aif-spec.mjs: original lines 3947-4903.
 export async function runPart5(ctx) {
-  const { SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, cliPath, computeRefSpecHash, computeSpecHash, countOpenQuestions, execFileSync, extractSectionsOutsideFences, findSection, fs, normalizeRefSpecForHash, normalizeSpecForHash, parseSpecFrontmatter, path, pinPlanSpecContext, read, readPlanAndPhaseTokens, resolveSpecInputPath, resolveSpecProjectRoot, review2Dir, runSpecCliInProcess, supOverviewDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
-  if (ctx.SPEC_FINDING_CODES === undefined) throw new Error('spec split: missing context value SPEC_FINDING_CODES');
-  if (ctx.SPEC_PIN_WARNING_CODES === undefined) throw new Error('spec split: missing context value SPEC_PIN_WARNING_CODES');
-  if (ctx.SPEC_TRACE_WARNING_CODES === undefined) throw new Error('spec split: missing context value SPEC_TRACE_WARNING_CODES');
-  if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
-  if (ctx.analyzeSpecImpact === undefined) throw new Error('spec split: missing context value analyzeSpecImpact');
-  if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
-  if (ctx.assertMatchesSchema === undefined) throw new Error('spec split: missing context value assertMatchesSchema');
-  if (ctx.checkPlanSpecPins === undefined) throw new Error('spec split: missing context value checkPlanSpecPins');
-  if (ctx.checkSpecs === undefined) throw new Error('spec split: missing context value checkSpecs');
-  if (ctx.cliPath === undefined) throw new Error('spec split: missing context value cliPath');
-  if (ctx.computeRefSpecHash === undefined) throw new Error('spec split: missing context value computeRefSpecHash');
-  if (ctx.computeSpecHash === undefined) throw new Error('spec split: missing context value computeSpecHash');
-  if (ctx.countOpenQuestions === undefined) throw new Error('spec split: missing context value countOpenQuestions');
-  if (ctx.execFileSync === undefined) throw new Error('spec split: missing context value execFileSync');
-  if (ctx.extractSectionsOutsideFences === undefined) throw new Error('spec split: missing context value extractSectionsOutsideFences');
-  if (ctx.findSection === undefined) throw new Error('spec split: missing context value findSection');
-  if (ctx.fs === undefined) throw new Error('spec split: missing context value fs');
-  if (ctx.normalizeRefSpecForHash === undefined) throw new Error('spec split: missing context value normalizeRefSpecForHash');
-  if (ctx.normalizeSpecForHash === undefined) throw new Error('spec split: missing context value normalizeSpecForHash');
-  if (ctx.path === undefined) throw new Error('spec split: missing context value path');
-  if (ctx.pinPlanSpecContext === undefined) throw new Error('spec split: missing context value pinPlanSpecContext');
-  if (ctx.read === undefined) throw new Error('spec split: missing context value read');
-  if (ctx.resolveSpecInputPath === undefined) throw new Error('spec split: missing context value resolveSpecInputPath');
-  if (ctx.resolveSpecProjectRoot === undefined) throw new Error('spec split: missing context value resolveSpecProjectRoot');
-  if (ctx.review2Dir === undefined) throw new Error('spec split: missing context value review2Dir');
-  if (ctx.runSpecCliInProcess === undefined) throw new Error('spec split: missing context value runSpecCliInProcess');
-  if (ctx.supOverviewDir === undefined) throw new Error('spec split: missing context value supOverviewDir');
-  if (ctx.traceSpecs === undefined) throw new Error('spec split: missing context value traceSpecs');
+  const { SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, cliPath, computeSpecHash, countOpenQuestions, execFileSync, extractSectionsOutsideFences, findSection, fs, normalizeSpecForHash, parseSpecFrontmatter, path, pinPlanSpecContext, read, readPlanAndPhaseTokens, resolveSpecInputPath, resolveSpecProjectRoot, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
+  const supOverviewDir = createSupOverviewDir(ctx, 'superseded-overview-consumer');
+  const review2Dir = createReview2Dir(ctx, 'review2-consumer');
   writePlanFile(review2Dir, 'auth-plan.md', `# Auth Plan
 
 ## Tasks
@@ -87,23 +63,23 @@ Plain prose paragraph at indent 0 mentioning SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-
     assert.equal(badPinRes.status, 1, `Incompatible pin --check flags must exit 1: ${badArgs.join(' ')}`);
   }
 
-  // Localized changelog heading line resolution + unpinned versionStale guard + Mermaid leaked/missing nodes
+  // Changelog heading line resolution + unpinned versionStale guard + Mermaid leaked/missing nodes
   fs.writeFileSync(
     path.join(review2Dir, '.ai-factory/specs/01-auth.md'),
     fs.readFileSync(path.join(review2Dir, '.ai-factory/specs/01-auth.md'), 'utf8') +
-      '\n## 9. История изменений\n<!-- aif:section:changelog -->\n### Unexpected subsection\n- v2\n',
+      '\n## 9. Change History\n<!-- aif:section:changelog -->\n### Unexpected subsection\n- v2\n',
   );
   fs.writeFileSync(
     path.join(review2Dir, '.ai-factory/plans/unpinned-ver.md'),
     '# Unpinned\n\n## Spec Context\nSpecs:\n- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n',
   );
-  const localizedChangelogCheck = await checkSpecs(review2Dir);
-  const localizedChangelogFinding = localizedChangelogCheck.findings.find(f => f.code === 'spec-changelog-unexpected-content');
+  const changelogLineCheck = await checkSpecs(review2Dir);
+  const changelogLineFinding = changelogLineCheck.findings.find(f => f.code === 'spec-changelog-unexpected-content');
   assert.ok(
-    localizedChangelogFinding?.line && localizedChangelogFinding.line > 0,
-    'spec-changelog-unexpected-content must resolve line number for localized changelog headings',
+    changelogLineFinding?.line && changelogLineFinding.line > 0,
+    'spec-changelog-unexpected-content must resolve the line number of the changelog heading',
   );
-  const unpinnedVerPlan = localizedChangelogCheck.plans.find(p => p.planFile.endsWith('unpinned-ver.md'));
+  const unpinnedVerPlan = changelogLineCheck.plans.find(p => p.planFile.endsWith('unpinned-ver.md'));
   assert.ok(unpinnedVerPlan, 'unpinned-ver.md must appear in the plan drift report');
   assert.equal(unpinnedVerPlan.versionStale, undefined, 'Unpinned plan entry must not set versionStale: true');
 
@@ -151,7 +127,7 @@ tags: ["alpha,beta", "gamma"]
 <!-- aif:spec-mode:modular -->
 # Overview
 
-## 4. Bounded Contexts Map
+## 4. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Role | Depends On | Status |
 |---|---|---|---|---|---|
@@ -276,61 +252,16 @@ depends_on: [spec-overview]
   const coreAfter = coreBefore.replace('with cap 10.', 'with cap 99.');
   assert.notEqual(computeSpecHash(coreBefore), computeSpecHash(coreAfter),
     'Modifying normative text after inline-code `<!--` must change spec hash');
-  assert.equal(computeSpecHash(coreBefore), computeRefSpecHash(coreBefore),
-    'shared.ts and spec-hash.mjs must agree on inline-code `<!--` spec');
-  assert.equal(computeSpecHash(coreAfter), computeRefSpecHash(coreAfter));
 
   const yamlQuotedA = '---\nid: spec-y\ntype: spec\nstatus: accepted\ndepends_on: ["alpha,beta", "gamma"]\n---\nBody\n';
   const yamlQuotedB = '---\nid: spec-y\ntype: spec\nstatus: accepted\ndepends_on: ["alpha,beta", gamma]\n---\nBody\n';
   assert.equal(computeSpecHash(yamlQuotedA), computeSpecHash(yamlQuotedB));
-  assert.equal(computeSpecHash(yamlQuotedA), computeRefSpecHash(yamlQuotedA));
   assert.ok(normalizeSpecForHash(yamlQuotedA).includes('depends_on: ["alpha,beta", gamma]'),
     'Quoted comma in YAML inline list must not be split');
 
   const emptyFmWithBody = '---\n---\n\n# Empty FM\n';
-  assert.equal(normalizeSpecForHash(emptyFmWithBody), normalizeRefSpecForHash(emptyFmWithBody));
   assert.ok(normalizeSpecForHash(emptyFmWithBody).startsWith('---\n---\n'),
     'Empty frontmatter ---\\n---\\n must be parsed and normalized cleanly');
-
-  // Parity matrix: keep shared.ts and the standalone spec-hash.mjs normalization in lockstep.
-  const hashParityFixtures = [
-    '\uFEFF---\r\nid: spec-crlf\r\ntype: spec\r\nstatus: accepted\r\nversion: 1.0.0\r\n---\r\nBody with CRLF\r\n',
-    '---\nid: spec-block\ntype: spec\nstatus: accepted\ndepends_on:\n  - spec-a\n  - spec-b\n---\nBody\n',
-    '---\nid: spec-volatile\ntype: spec\nstatus: accepted\nversion: 2.0.0\nupdated: 2026-01-01\nowners: [alice, bob]\naffects: [spec-x]\n---\nBody\n',
-    '---\nid: spec-code\ntype: spec\nstatus: accepted\n---\nInline `<!-- kept -->` code\n',
-    '---\nid: spec-tick\ntype: spec\nstatus: accepted\n---\nUnclosed `tick\n   \n<!-- hidden -->\nNormative text\n',
-    '---\nid: spec-sections\ntype: spec\nstatus: accepted\n---\n<!-- aif:spec-mode:modular -->\n## Contexts <!-- aif:section:contexts-map -->\n| # | Context ID | Spec File | Role | Depends On | Status |\n|---|---|---|---|---|---|\n| 1 | `CORE` | [01-core.md](01-core.md) | Core | - | draft |\n\n## Changelog <!-- aif:section:changelog -->\n- changed\n',
-    '---\nid: spec-ru\ntype: spec\nstatus: accepted\n---\n## 7. Журнал изменений\n| Версия | Дата |\n|---|---|\n| 1.0.0 | 2026-01-01 |\n\n## Карта контекстов\n| # | Context ID | Spec File | Responsibility | Preset | Status |\n|---|---|---|---|---|---|\n| 1 | `CORE` | [01-core.md](01-core.md) | Core | Standard | draft |\n\n## 8. Нормативные требования\n- `SPEC-CORE-REQ-001`: THE SYSTEM SHALL stay.\n',
-    '---\nid: spec-zh\ntype: spec\nstatus: accepted\n---\n## 变更日志\n- 1.0.0: 初始版本\n\n## 3. 行为需求\n- `SPEC-CORE-REQ-001`: THE SYSTEM SHALL respond.\n',
-  ];
-  for (const fixture of hashParityFixtures) {
-    assert.equal(
-      computeSpecHash(fixture),
-      computeRefSpecHash(fixture),
-      `shared.ts and spec-hash.mjs must agree on fixture: ${JSON.stringify(fixture.slice(0, 50))}`,
-    );
-  }
-
-  // Localized section headings without anchors must still be normalized identically:
-  // translated changelog sections are excluded and contexts-map status cells are dropped.
-  const ruLocalizedSpec = hashParityFixtures[hashParityFixtures.length - 2];
-  const normalizedRuLocalizedSpec = normalizeSpecForHash(ruLocalizedSpec);
-  assert.ok(
-    !normalizedRuLocalizedSpec.includes('Журнал изменений'),
-    'Localized changelog heading must be excluded from the normalized hash',
-  );
-  assert.ok(
-    !normalizedRuLocalizedSpec.includes('| draft |'),
-    'Localized Bounded Contexts Map status column must be normalized away',
-  );
-  assert.ok(
-    normalizedRuLocalizedSpec.includes('Нормативные требования'),
-    'Normative sections after a localized changelog must remain in the normalized hash',
-  );
-  assert.ok(
-    !normalizeSpecForHash(hashParityFixtures[hashParityFixtures.length - 1]).includes('变更日志'),
-    'Localized (CJK) changelog heading must be excluded from the normalized hash',
-  );
 
   // Open Questions written as a table are counted (not only bullet lists).
   const tableOpenQuestions = extractSectionsOutsideFences(
@@ -543,7 +474,7 @@ version: 1.0.0
 owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
-## 4. Bounded Contexts Map
+## 4. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Role | Depends On | Status |
 |---|---|---|---|---|---|
@@ -868,26 +799,6 @@ version: 1.0.0
     'findSection must resolve every inline section tag on a heading',
   );
 
-  // (l3) Localized guardrail headings (same language set as TASK_HEADING_RE) must not leak
-  const localizedGuardrails = [
-    ['de', '## Aufgaben\n- [ ] MVP SPEC-CORE-REQ-001\n\n## Zurückgestellt\n- [ ] SPEC-CORE-CAP-002\n'],
-    ['fr', '## Tâches\n- [ ] MVP SPEC-CORE-REQ-001\n\n## Hors périmètre\n- [ ] SPEC-CORE-CAP-002\n'],
-    ['es', '## Tareas\n- [ ] MVP SPEC-CORE-REQ-001\n\n## Fuera de alcance\n- [ ] SPEC-CORE-CAP-002\n'],
-    ['zh', '## 任务\n- [ ] MVP SPEC-CORE-REQ-001\n\n## 不在范围内\n- [ ] SPEC-CORE-CAP-002\n'],
-  ];
-  for (const [lang, body] of localizedGuardrails) {
-    fs.writeFileSync(path.join(review3Dir, `.ai-factory/plans/localized-${lang}.md`), `# Localized ${lang}\n\n${body}`);
-  }
-  const localizedGuardrailCheck = await checkSpecs(review3Dir);
-  for (const [lang] of localizedGuardrails) {
-    assert.ok(
-      !localizedGuardrailCheck.findings.some(
-        f => f.code === 'spec-scope-leak' && f.file === `.ai-factory/plans/localized-${lang}.md`,
-      ),
-      `Localized deferred/out-of-scope heading must not produce spec-scope-leak (${lang}): ${JSON.stringify(localizedGuardrailCheck.findings.filter(f => f.code === 'spec-scope-leak'))}`,
-    );
-  }
-
   // (m) Whitespace-only blank line terminates inline backtick span before HTML comment stripping
   const spaceBlankSpecA = '---\nid: spec-sb\ntype: spec\nstatus: accepted\n---\nUnclosed `tick\n   \n<!-- hidden comment -->\nNormative `tick` end\n';
   const spaceBlankSpecB = '---\nid: spec-sb\ntype: spec\nstatus: accepted\n---\nUnclosed `tick\n   \n\nNormative `tick` end\n';
@@ -895,11 +806,6 @@ version: 1.0.0
     computeSpecHash(spaceBlankSpecA),
     computeSpecHash(spaceBlankSpecB),
     'Whitespace-only blank line must terminate unclosed backtick span so HTML comment in next paragraph is stripped',
-  );
-  assert.equal(
-    computeSpecHash(spaceBlankSpecA),
-    computeRefSpecHash(spaceBlankSpecA),
-    'shared.ts and spec-hash.mjs must agree on whitespace-only blank line backtick termination',
   );
 
   // (n) spec pin --check reports line numbers in JSON and text output
@@ -913,7 +819,7 @@ version: 1.0.0
 owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
-## 4. Bounded Contexts Map
+## 4. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Role | Depends On | Status |
 |---|---|---|---|---|---|
@@ -999,32 +905,6 @@ owners: [product]
     'resolveSpecProjectRoot must stop at the innermost git root',
   );
 
-  // (p) checkSpecs populates line numbers on open-questions, unindexed-context, AC broken-link, context-missing, malformed-table header,
-  //     and findLineNumber skips HTML comments containing SPEC-* tokens above the real declaration
-  const lineDiagDir = path.join(TEMP_DIR, 'line-diagnostics');
-  ensureSpecProject(lineDiagDir);
-  writeConfig(lineDiagDir, 'workflow:\n  spec_policy: required\n');
-  writeSpecFile(lineDiagDir, '00-overview.md', `---
-id: spec-overview
-type: spec
-status: accepted
-version: 1.0.0
----
-<!-- aif:spec-mode:modular -->
-## 4. Bounded Contexts Map
-<!-- aif:section:contexts-map -->
-| # | Context ID | Spec File | Role | Depends On | Status |
-|---|---|---|---|---|---|
-
-## 5. Master Scope Register
-<!-- aif:section:scope-register -->
-<!--
-  Historical note mentioning SPEC-CORE-CAP-001 inside HTML comment
--->
-| Wrong | Header | Columns |
-|---|---|---|
-| a | b | c |
-`);
   // (q) Markdown scanning regressions: indented code blocks and commented Phase Index entries
   //     must not contribute coverage tokens.
   const scanRegressionDir = path.join(TEMP_DIR, 'plan-scan-regressions');
@@ -1089,5 +969,4 @@ version: 1.0.0
     'parseSpecFrontmatter must preserve version 1.0 instead of coercing it to 1',
   );
 
-  Object.assign(ctx, { lineDiagDir: lineDiagDir, reportSchema: reportSchema });
 }

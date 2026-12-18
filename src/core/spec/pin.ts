@@ -22,11 +22,9 @@ import {
   countMarkerOccurrences,
   detectDependencyCycles,
   discoverSpecFiles,
-  evaluatePlanSpecPinRef,
   extractDeclaredSpecIds,
   extractSectionsOutsideFences,
   extractSpecTokens,
-  findLineNumber,
   findPlanLeakLocation,
   findPlanScopeLeaks,
   findSection,
@@ -51,12 +49,13 @@ import {
   resolveSpecPaths,
   scanMarkdownLines,
   TASK_HEADING_RE,
-  tryResolveExternalSpec,
   VALID_SPEC_STATUSES,
 } from './shared.js';
 import { SPEC_HASH_NORMALIZATION_VERSION } from './hashing.js';
 import { hasUnclosedHtmlComment } from './markdown.js';
 import { findSpecContextRefRegion } from './plan-scan.js';
+import { describeMissingPlanRef, evaluatePlanRefs } from './plan-pin.js';
+import { isSpecContextControlLine, matchSpecContextScopeLine } from './plan-context.js';
 
 function isPlaceholderScopeValue(line: string | undefined): boolean {
   if (!line) return true;
@@ -65,21 +64,31 @@ function isPlaceholderScopeValue(line: string | undefined): boolean {
   return val === '' || val === '—' || val === '-' || /^tbd$/i.test(val);
 }
 
-function buildPlanSpecContextBlock(
-  pinned: SpecPinEntry[],
-  existingBody?: string,
-  overviewScopeRows: ScopeRow[] = [],
-  inScopeOverviewRows: ScopeRow[] = overviewScopeRows,
-  preserveExistingScope = true,
-  extraInScopeIds: string[] = [],
-  overriddenGlobals: Array<{ id: string; file: string }> = [],
-): string {
+interface PlanSpecContextBlockOptions {
+  pinned: SpecPinEntry[];
+  existingBody?: string;
+  overviewScopeRows?: ScopeRow[];
+  inScopeOverviewRows?: ScopeRow[];
+  preserveExistingScope?: boolean;
+  extraInScopeIds?: string[];
+  overriddenGlobals?: Array<{ id: string; file: string }>;
+}
+
+function buildPlanSpecContextBlock(options: PlanSpecContextBlockOptions): string {
+  const {
+    pinned,
+    existingBody,
+    overviewScopeRows = [],
+    inScopeOverviewRows = overviewScopeRows,
+    preserveExistingScope = true,
+    extraInScopeIds = [],
+    overriddenGlobals = [],
+  } = options;
   const existingLines = new Map<string, string>();
-  const scopeLineRe = /^(In-Scope Requirements|Extension Points Reserved|Deferred \(Backlog\)|Excluded \(Out of Scope\)):\s*(.*)$/i;
   if (existingBody) {
     let ignoredScopeLines = 0;
     for (const entry of scanMarkdownLines(existingBody)) {
-      const keyMatch = entry.outside.trim().match(scopeLineRe);
+      const keyMatch = matchSpecContextScopeLine(entry.outside);
       if (entry.inFence) {
         if (keyMatch) ignoredScopeLines += 1;
         continue;
@@ -88,12 +97,12 @@ function buildPlanSpecContextBlock(
       // preserved notes (and letting the last occurrence win) silently rewrote the pinned scope.
       if (/^ {0,3}#{3,6}\s+/.test(entry.outside)) break;
       if (!keyMatch) continue;
-      const key = keyMatch[1].toLowerCase();
+      const key = keyMatch.label.toLowerCase();
       if (existingLines.has(key)) {
         ignoredScopeLines += 1;
         continue;
       }
-      existingLines.set(key, `${keyMatch[1]}: ${keyMatch[2].trim()}`);
+      existingLines.set(key, `${keyMatch.label}: ${keyMatch.value.trim()}`);
     }
     if (ignoredScopeLines > 0) {
       logDebug('[FIX] Ignored non-canonical scope lines in ## Spec Context', { ignoredScopeLines });
@@ -157,13 +166,14 @@ function buildPlanSpecContextBlock(
   const specsList = pinned
     .map(p => {
       // A file name is attacker-controlled repository content: CR/LF or other control characters
-      // would inject extra markdown lines (scope lines, headings, fake tasks) into the plan.
-      if (/[\u0000-\u001F\u007F-\u009F]/.test(p.file)) {
+      // would inject extra markdown lines (scope lines, headings, fake tasks) into the plan, and a
+      // backtick would close the code span early and desynchronize the pin line from the path.
+      if (/[\u0000-\u001F\u007F-\u009F]/.test(p.file) || p.file.includes('`')) {
         throw new Error(
-          `Spec file path contains control characters and cannot be pinned safely: ${JSON.stringify(p.file)}`,
+          `Spec file path contains control characters or backticks and cannot be pinned safely: ${JSON.stringify(p.file)}`,
         );
       }
-      return `- \`${p.file.replace(/`/g, '')}\` (Version: ${sanitizeInline(p.version)}, Status: ${sanitizeInline(p.status)}, SHA256: ${p.sha256}, Norm: ${SPEC_HASH_NORMALIZATION_VERSION})`;
+      return `- \`${p.file}\` (Version: ${sanitizeInline(p.version)}, Status: ${sanitizeInline(p.status)}, SHA256: ${p.sha256}, Norm: ${SPEC_HASH_NORMALIZATION_VERSION})`;
     })
     .join('\n');
 
@@ -784,7 +794,7 @@ export async function pinPlanSpecContext(
       const trimmed = line.trim();
       if (trimmed === '') return true;
       if (/^Specs:\s*$/i.test(trimmed)) return true;
-      return /^(In-Scope Requirements|Extension Points Reserved|Deferred \(Backlog\)|Excluded \(Out of Scope\)|Overridden Global Requirements):/i.test(trimmed);
+      return isSpecContextControlLine(trimmed);
     };
     // Parsed references are regenerated canonically; keeping their raw line too would duplicate
     // them. Cover both the backticked form and the lenient no-backtick fallback from plan-scan.
@@ -879,15 +889,15 @@ export async function pinPlanSpecContext(
     }
   }
 
-  const canonicalSpecContextBlock = buildPlanSpecContextBlock(
+  const canonicalSpecContextBlock = buildPlanSpecContextBlock({
     pinned,
-    existingSpecBody,
+    existingBody: existingSpecBody,
     overviewScopeRows,
     inScopeOverviewRows,
-    !hasExplicitSelector,
-    externalInScopeIds,
+    preserveExistingScope: !hasExplicitSelector,
+    extraInScopeIds: externalInScopeIds,
     overriddenGlobals,
-  );
+  });
   const specContextBlock = preservedSpecContextLines.length > 0
     ? `${canonicalSpecContextBlock}\n\n${preservedSpecContextLines.join('\n')}`
     : canonicalSpecContextBlock;
@@ -1133,104 +1143,31 @@ export async function checkPlanSpecPins(
       continue;
     }
 
-    const resolvedPinnedRels = new Set<string>();
-    for (const ref of refs) {
-      const refLine =
-        findLineNumber(planContent, ref.specFile, { startAfterHeading: /^ {0,3}##\s+Spec Context\b/i, isFilename: true }) ??
-        findLineNumber(planContent, ref.specFile, { isFilename: true }) ??
-        findLineNumber(planContent, /^ {0,3}##\s+Spec Context\b/i);
-      const lineProp = refLine !== undefined ? { line: refLine } : {};
-      const normalizedRef = ref.specFile.replace(/^\.\//, '');
-      let current = currentSpecs.get(normalizedRef);
-      if (!current) {
-        const extResolved = await tryResolveExternalSpec(canonicalRoot, normalizedRef);
-        if (extResolved.ok) {
-          current = extResolved.entry;
-          currentSpecs.set(normalizedRef, current);
-        } else {
-          issues.push({
-            planFile: planRel,
-            ...lineProp,
-            specFile: normalizedRef,
-            state: 'missing',
-            message: extResolved.escaped
-              ? `Plan references spec "${normalizedRef}" outside the project boundary.`
-              : `Plan references missing or inactive spec "${normalizedRef}".`,
-          });
-          continue;
-        }
+    const { references, resolvedPinnedRels } = await evaluatePlanRefs(canonicalRoot, planContent, refs, {
+      lookupCurrent: rel => currentSpecs.get(rel),
+      storeCurrent: (rel, current) => {
+        currentSpecs.set(rel, current);
+      },
+      strictVersion: Boolean(options.strict),
+      includeDraft: paths.specPolicy === 'required',
+    });
+    for (const { normalizedRef, line, missing, problems } of references) {
+      const lineProp = line !== undefined ? { line } : {};
+      if (missing) {
+        issues.push({
+          planFile: planRel,
+          ...lineProp,
+          specFile: normalizedRef,
+          state: 'missing',
+          message: describeMissingPlanRef(normalizedRef, missing.escaped),
+        });
+        continue;
       }
-      resolvedPinnedRels.add(normalizedRef);
-
-      const {
-        isSuperseded,
-        isUnverifiedOrUnpinned,
-        isMalformedMetadata,
-        isDrifted,
-        isVersionStale,
-        isDraft,
-      } = evaluatePlanSpecPinRef(ref, current);
-
+      const pinBase = { planFile: planRel, ...lineProp, specFile: normalizedRef };
       // Independent checks, matching checkSpecs: a superseded spec can also be drifted,
       // and the else-if chain used to hide every later state behind the first one.
-      if (isSuperseded) {
-        issues.push({
-          planFile: planRel,
-          ...lineProp,
-          specFile: normalizedRef,
-          state: 'superseded',
-          message: `Plan references superseded spec "${normalizedRef}".`,
-        });
-      }
-      if (isUnverifiedOrUnpinned) {
-        const normalizationMismatch = Boolean(
-          ref.normalizationVersion &&
-          ref.normalizationVersion.toLowerCase() !== SPEC_HASH_NORMALIZATION_VERSION,
-        );
-        issues.push({
-          planFile: planRel,
-          ...lineProp,
-          specFile: normalizedRef,
-          state: 'unpinned',
-          message: normalizationMismatch
-            ? `Plan reference "${normalizedRef}" was pinned with normalization ${ref.normalizationVersion}, but the current contract is ${SPEC_HASH_NORMALIZATION_VERSION}; re-pin it.`
-            : `Plan reference "${normalizedRef}" lacks a verified SHA256 pin.`,
-        });
-      } else if (isMalformedMetadata) {
-        issues.push({
-          planFile: planRel,
-          ...lineProp,
-          specFile: normalizedRef,
-          state: 'invalid',
-          message: `Plan Spec Context entry for "${normalizedRef}" has malformed Version/Status/SHA256 metadata.`,
-        });
-      }
-      if (isDrifted) {
-        issues.push({
-          planFile: planRel,
-          ...lineProp,
-          specFile: normalizedRef,
-          state: 'drift',
-          message: `"${normalizedRef}" changed since plan pinned SHA256 ${ref.pinnedSha256!.slice(0, 12)}...`,
-        });
-      }
-      if (options.strict && isVersionStale) {
-        issues.push({
-          planFile: planRel,
-          ...lineProp,
-          specFile: normalizedRef,
-          state: 'version-stale',
-          message: `"${normalizedRef}" version changed (${ref.pinnedVersion} -> ${current.version}) since pin.`,
-        });
-      }
-      if (isDraft && paths.specPolicy === 'required') {
-        issues.push({
-          planFile: planRel,
-          ...lineProp,
-          specFile: normalizedRef,
-          state: 'draft',
-          message: `Plan pins draft spec "${normalizedRef}" under workflow.spec_policy: required.`,
-        });
+      for (const { state, message } of problems) {
+        issues.push({ ...pinBase, state, message });
       }
     }
 
