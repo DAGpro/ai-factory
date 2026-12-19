@@ -134,7 +134,8 @@ async function loadExtensionCommands(): Promise<void> {
   }
 }
 
-// Discovery, spec checks, and completion hooks must not import unapproved project extension modules.
+// Commands that must never import project extension modules (discovery, spec checks,
+// completion hooks); the list has to stay in sync with command registration below.
 const BUILTIN_EXTENSION_FREE_COMMANDS = new Set([
   'commands',
   'worktree-check',
@@ -142,17 +143,25 @@ const BUILTIN_EXTENSION_FREE_COMMANDS = new Set([
   'swarm',
   'spec',
 ]);
-const invokedSubcommand = process.argv.slice(2).find(argument => !argument.startsWith('-')) ?? '';
+const argv = process.argv.slice(2);
+const invokedSubcommand = argv.find(argument => !argument.startsWith('-')) ?? '';
+// Help/version output (and the bare invocation that prints help) must not execute extension
+// code just to list commands: they are pure discovery paths.
+const wantsHelpOrVersion =
+  argv.length === 0 || argv.some(argument => ['-h', '--help', '-V', '--version'].includes(argument));
 // Await async actions so a rejected command surfaces as one clean error line instead of an
-// unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file). Extension
-// command loading shares the handler: a failing extension import gets the same clean message.
+// unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file).
+// Extension command loading already reports its own failures as warnings inside the handler.
 try {
-  if (!BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand)) {
+  if (!wantsHelpOrVersion && !BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand)) {
     await loadExtensionCommands();
   }
   await program.parseAsync();
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
   console.error(`Error: ${message}`);
+  if (error instanceof Error && error.stack && process.env.LOG_LEVEL?.toLowerCase() === 'debug') {
+    console.error(error.stack);
+  }
   process.exitCode = 1;
 }
