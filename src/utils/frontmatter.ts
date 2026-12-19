@@ -5,6 +5,47 @@ export interface FrontmatterSplit {
   body: string;
 }
 
+export interface FrontmatterRange {
+  /** Offset of the first YAML character (after the opening delimiter line). */
+  yamlStart: number;
+  /** Exclusive end of the YAML block, without the line break before the closing delimiter. */
+  yamlEnd: number;
+  /** Offset just after the closing delimiter line (including its line break). */
+  bodyStart: number;
+}
+
+/**
+ * Locate a leading YAML frontmatter block in the original string, preserving offsets and line
+ * endings so writers can edit or remove the block without rewriting the rest of the document.
+ * The closing delimiter is a whole `---` line, not the first `\n---\n` substring.
+ */
+export function findFrontmatterRange(content: string): FrontmatterRange | null {
+  const bomOffset = content.startsWith('\uFEFF') ? 1 : 0;
+  const openMatch = content.slice(bomOffset).match(/^---[ \t]*(?:\r\n|\n|\r)/);
+  if (!openMatch) return null;
+  const yamlStart = bomOffset + openMatch[0].length;
+
+  let lineStart = yamlStart;
+  while (lineStart <= content.length) {
+    let lineEnd = lineStart;
+    while (lineEnd < content.length && content[lineEnd] !== '\n' && content[lineEnd] !== '\r') {
+      lineEnd += 1;
+    }
+    if (/^---[ \t]*$/.test(content.slice(lineStart, lineEnd))) {
+      let yamlEnd = lineStart;
+      if (yamlEnd > yamlStart) {
+        if (content.startsWith('\r\n', yamlEnd - 2)) yamlEnd -= 2;
+        else if (content[yamlEnd - 1] === '\n' || content[yamlEnd - 1] === '\r') yamlEnd -= 1;
+      }
+      const newlineLength = content.startsWith('\r\n', lineEnd) ? 2 : lineEnd < content.length ? 1 : 0;
+      return { yamlStart, yamlEnd, bodyStart: lineEnd + newlineLength };
+    }
+    if (lineEnd >= content.length) break;
+    lineStart = content.startsWith('\r\n', lineEnd) ? lineEnd + 2 : lineEnd + 1;
+  }
+  return null;
+}
+
 /**
  * Split a leading YAML frontmatter block from a markdown document.
  * The closing delimiter is a whole `---` line, not the first `\n---\n` substring:
@@ -24,16 +65,12 @@ export function splitFrontmatter(
   const normalized = options.normalizeLineEndings === false ? withoutBom : withoutBom.replace(/\r\n|\r/g, '\n');
   if (!normalized.startsWith('---\n')) return null;
 
-  const lines = normalized.split('\n');
-  for (let i = 1; i < lines.length; i += 1) {
-    if (/^---\s*$/.test(lines[i])) {
-      return {
-        rawYaml: lines.slice(1, i).join('\n'),
-        body: lines.slice(i + 1).join('\n'),
-      };
-    }
-  }
-  return null;
+  const range = findFrontmatterRange(normalized);
+  if (!range) return null;
+  return {
+    rawYaml: normalized.slice(range.yamlStart, range.yamlEnd),
+    body: normalized.slice(range.bodyStart),
+  };
 }
 
 export type FrontmatterInspection =

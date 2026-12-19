@@ -1,19 +1,16 @@
 import path from 'path';
 import fs from 'fs-extra';
+import { isPathInside, normalizeRelPath } from '../../utils/fs.js';
 
-export function normalizeRelPath(projectDir: string, absPath: string): string {
-  return path.relative(projectDir, absPath).replaceAll('\\', '/');
-}
+// Shared with non-spec callers (extensions, CLI audits): keep the spec-facing names here so
+// existing consumers of `core/spec` do not need to know where the implementation lives.
+export { normalizeRelPath };
 
 /**
  * Determine whether `candidate` stays inside `canonicalProjectDir` without `..` prefix false positives.
  */
 export function isInsideProject(canonicalProjectDir: string, candidate: string): boolean {
-  const relative = path.relative(canonicalProjectDir, candidate);
-  if (relative === '') return true;
-  if (path.isAbsolute(relative)) return false;
-  const firstSegment = relative.split(/[\\/]/)[0];
-  return firstSegment !== '..';
+  return isPathInside(canonicalProjectDir, candidate);
 }
 
 export async function resolveNearestCanonicalPath(targetPath: string): Promise<string> {

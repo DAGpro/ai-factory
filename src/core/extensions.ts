@@ -3,7 +3,7 @@ import { execFileSync } from 'child_process';
 import fs from 'fs-extra';
 import * as semver from 'semver';
 import { validateToolPermission } from './tool-permissions.js';
-import { readJsonFile, removeDirectory, ensureDir } from '../utils/fs.js';
+import { readJsonFile, removeDirectory, ensureDir, isPathInside } from '../utils/fs.js';
 import type { McpServerConfig } from './mcp.js';
 
 type ExtensionLogLevel = 'debug' | 'info' | 'warn';
@@ -436,13 +436,6 @@ function isSafeRelativeAssetPath(filePath: string): boolean {
   return !normalized.split('/').some(segment => segment === '..' || segment.length === 0);
 }
 
-function isPathInsideDirectory(directory: string, candidate: string): boolean {
-  const relative = path.relative(directory, candidate);
-  if (relative === '') return true;
-  if (path.isAbsolute(relative)) return false;
-  return relative.split(/[\\/]/)[0] !== '..';
-}
-
 /**
  * A lexical path check cannot see symlinks: `assets/context.md -> ../../../.env` passes
  * isSafeRelativeAssetPath but reads outside the extension. Resolve every referenced asset
@@ -479,7 +472,7 @@ async function assertExtensionAssetPathsConfined(extensionDir: string, manifest:
     const absolute = path.resolve(extensionDir, asset.relativePath);
     if (!await fs.pathExists(absolute)) continue;
     const canonical = await fs.realpath(absolute);
-    if (!isPathInsideDirectory(canonicalDir, canonical)) {
+    if (!isPathInside(canonicalDir, canonical)) {
       logExtension('warn', '[FIX] Extension asset resolves outside its directory', {
         extension: manifest.name,
         asset: asset.label,
@@ -1316,9 +1309,9 @@ export async function commitExtensionInstall(projectDir: string, resolved: Resol
 export async function removeExtensionFiles(projectDir: string, name: string): Promise<void> {
   validateExtensionName(name);
   const targetDir = path.join(getExtensionsDir(projectDir), name);
-  // Verify target stays within extensions dir
+  // Verify target stays within extensions dir (case-insensitive on Windows via path.relative).
   const extensionsDir = getExtensionsDir(projectDir);
-  if (!path.resolve(targetDir).startsWith(path.resolve(extensionsDir) + path.sep)) {
+  if (!isPathInside(extensionsDir, targetDir)) {
     throw new Error(`Extension path escapes extensions directory: "${name}"`);
   }
   await removeDirectory(targetDir);

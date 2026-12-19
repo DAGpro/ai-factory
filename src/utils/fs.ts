@@ -86,6 +86,26 @@ export async function listDirectories(dirPath: string): Promise<string[]> {
   }
 }
 
+/** Render `absPath` relative to `projectDir` with forward slashes (portable report paths). */
+export function normalizeRelPath(projectDir: string, absPath: string): string {
+  return path.relative(projectDir, absPath).replaceAll('\\', '/');
+}
+
+/**
+ * Determine whether `candidate` stays inside `parent` without `..` prefix false positives
+ * (a sibling named `..foo` is not an escape). Both arguments are compared lexically; callers
+ * that must follow symlinks canonicalize the paths first.
+ * `path.relative` compares case-insensitively on Windows, so a mixed-case root is not an escape.
+ */
+export function isPathInside(parent: string, candidate: string): boolean {
+  const relative = path.relative(parent, candidate);
+  if (relative === '') return true;
+  if (path.isAbsolute(relative)) return false;
+  const firstSegment = relative.split(/[\\/]/)[0];
+  return firstSegment !== '..';
+}
+
+
 export async function writeTextFile(filePath: string, content: string): Promise<void> {
   await fs.ensureDir(path.dirname(filePath));
   await fs.writeFile(filePath, content, 'utf-8');
