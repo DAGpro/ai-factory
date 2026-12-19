@@ -40,7 +40,7 @@ The normalized `SHA256` excludes only a **structured** changelog, so pin drift c
 
 - A line is a changelog entry when it is a bullet starting with a version-like number or a date (`- 1.2.0: ...`, `- v1.2.0 ...`, `- [1.2.0] ...`, `- 2026-12-15 ...`, `- 15.12.2026 ...`) with indented continuation lines, a table whose rows carry a version or a date (a header row followed by a separator is skipped), comments/markers, blank lines, or horizontal rules.
 - Anything else - free-form prose, subsections, or `SPEC-*` declarations - stays inside the normalized hash and is reported by `ai-factory spec check` as `spec-changelog-unexpected-content`.
-- A `<!-- aif:section:changelog -->` marker alone never excludes a section: the heading must itself read as a changelog (`## Changelog`, `## Журнал изменений`, ...), and the marker cannot be attached to a normative section.
+- A `<!-- aif:section:changelog -->` marker alone never excludes a section: recognition is anchor-only (a heading named `## Changelog`, translated or not, is not matched by name), the marker must belong to a `##` section (inline on the heading or immediately around it, never after prose or inside a normative subsection), and the content must still read as a structured changelog. Anything else stays inside the normalized hash and is reported by `ai-factory spec check` as `spec-changelog-unexpected-content`.
 
 ## Pre-Spec Discovery & Three-Layer Methodology
 
