@@ -1,31 +1,58 @@
 import path from 'path';
-import fs from 'fs-extra';
-import type { SpecFrontmatter, SpecImpactReport } from './types.js';
-import {
-  assertDiscoveredSpecsReadable,
-  collectActivePlanFiles,
-  compareCodePoints,
-  discoverSpecFiles,
-  extractDeclaredSpecIds,
-  extractNormativeSpecBody,
-  extractSectionsOutsideFences,
-  extractSpecTokens,
-  findSection,
-  isAcId,
-  isCapId,
-  isInsideProject,
-  logDebug,
-  normalizeRelPath,
-  parseAcceptanceCriteriaRows,
-  parseContextFileToIdMap,
-  parsePlanSpecContext,
-  parseScopeTableRows,
-  parseSpecFrontmatter,
-  readPlanAndPhaseTokens,
-  readTextFilesMap,
-  resolveSpecPaths,
-  SPEC_ID_EXACT_RE,
-} from './shared.js';
+import type { SpecImpactReport, SpecPaths } from './types.js';
+import { loadSpecProject } from './project.js';
+import { compareCodePoints, findSection } from './markdown.js';
+import { logDebug } from './log.js';
+import { extractNormativeSpecBody } from './hashing.js';
+import { extractSpecTokens, isAcId, isCapId, SPEC_ID_EXACT_RE } from './ids.js';
+import { isInsideProject, normalizeRelPath } from './paths.js';
+import { parseScopeTableRows } from './scope.js';
+import { collectActivePlanFiles, parsePlanSpecContext, readPlanAndPhaseTokens, readTextFilesMap } from './plan-scan.js';
+
+/** Plans that pin an affected spec file or mention an impacted token in their positive scope. */
+async function collectAffectedPlans(
+  canonicalRoot: string,
+  paths: SpecPaths,
+  impactTokens: Set<string>,
+  matchedPlanSpecFiles: Set<string>,
+  target: string,
+): Promise<Set<string>> {
+  const affectedPlans = new Set<string>();
+  const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
+  const planContents = await readTextFilesMap(planFiles);
+  const phaseContentCache = new Map<string, string>();
+  for (const planAbs of planFiles) {
+    const planRel = normalizeRelPath(canonicalRoot, planAbs);
+    const planContent = planContents.get(planAbs);
+    if (planContent === undefined) {
+      logDebug('Skipping unreadable plan file in analyzeSpecImpact', { planRel });
+      continue;
+    }
+    const refs = parsePlanSpecContext(planContent);
+    if (refs.some(r => matchedPlanSpecFiles.has(r.specFile.replace(/^\.\//, '')))) {
+      logDebug('[FIX] Matched plan by pinned Spec Context file in analyzeSpecImpact', {
+        planRel,
+        target,
+      });
+      affectedPlans.add(planRel);
+      continue;
+    }
+    const planTokens = await readPlanAndPhaseTokens(canonicalRoot, planAbs, planContent, phaseContentCache);
+    const positivePlanTokens = [
+      ...planTokens.inScopeTokens,
+      ...planTokens.reservedExtTokens,
+      ...planTokens.taskAndPhaseTokens,
+    ];
+    if (positivePlanTokens.some(t => impactTokens.has(t))) {
+      logDebug('[FIX] Matched plan by positive spec/phase tokens in analyzeSpecImpact', {
+        planRel,
+        target,
+      });
+      affectedPlans.add(planRel);
+    }
+  }
+  return affectedPlans;
+}
 
 /**
  * Analyze downstream impact of a SPEC ID, artifact ID, or context slug across specs and active plans.
@@ -35,11 +62,8 @@ export async function analyzeSpecImpact(
   target: string,
   specsDirOverride?: string,
 ): Promise<SpecImpactReport> {
-  const canonicalRoot = await fs.realpath(projectDir);
-  const paths = await resolveSpecPaths(canonicalRoot, specsDirOverride);
-  const specsDirRel = normalizeRelPath(canonicalRoot, paths.specsDir);
-  const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
-  assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'analyzeSpecImpact');
+  const model = await loadSpecProject(projectDir, specsDirOverride, { assertReadableCaller: 'analyzeSpecImpact' });
+  const { canonicalRoot, paths, specsDirRel } = model;
 
   const cleanTarget = target.trim();
   const targetAbs = path.resolve(canonicalRoot, cleanTarget);
@@ -52,46 +76,29 @@ export async function analyzeSpecImpact(
 
   logDebug('Analyzing spec downstream impact', { target: cleanTarget, isSpecIdTarget });
 
-  const allSpecPaths = [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths];
-  const entries: Array<{
-    rel: string;
-    slug: string;
-    fm: SpecFrontmatter | null;
-    content: string;
-    declaredIds: Set<string>;
-    referencedCapIds: Set<string>;
-    isOverview: boolean;
-    isSuperseded: boolean;
-  }> = [];
-
-  for (const abs of allSpecPaths) {
-    const content = discovered.contentsByPath.get(abs);
-    if (content === undefined) continue;
-    const fm = parseSpecFrontmatter(content);
-    const isOverview = abs === discovered.overviewPath;
+  const entries = model.files.map(record => {
     const referencedCapIds = new Set<string>();
-    if (!isOverview) {
-      const extSection = findSection(extractSectionsOutsideFences(content), 'extensions', /Layer 3\s*[—–-]\s*Extensions/i);
+    if (!record.isOverview) {
+      const extSection = findSection(record.sections, 'extensions', /Layer 3\s*[—–-]\s*Extensions/i);
       for (const row of parseScopeTableRows(extSection, false).rows) {
         if (row.capId) referencedCapIds.add(row.capId);
       }
     }
-    entries.push({
-      rel: normalizeRelPath(canonicalRoot, abs),
-      slug: path.basename(abs, '.md').replace(/^\d+-/, '').toLowerCase(),
-      fm,
-      content,
-      declaredIds: new Set(extractDeclaredSpecIds(content, isOverview)),
+    return {
+      rel: record.rel,
+      slug: record.slug,
+      fm: record.frontmatter,
+      content: record.content,
+      declaredIds: model.declared.byFile.get(record.rel) ?? new Set<string>(),
       referencedCapIds,
-      isOverview,
-      isSuperseded: fm?.status?.toLowerCase() === 'superseded',
-    });
-  }
+      isOverview: record.isOverview,
+      isSuperseded: record.isSuperseded,
+    };
+  });
 
   // A superseded overview is historical: never use its registry as the active source of scope.
-  const overviewEntry = entries.find(e => e.isOverview && !e.isSuperseded);
-  const overviewSections = overviewEntry ? extractSectionsOutsideFences(overviewEntry.content) : [];
-  const contextFileToId = parseContextFileToIdMap(overviewSections);
+  const overviewSections = model.activeOverview?.sections ?? [];
+  const contextFileToId = model.activeOverview ? model.contextFileToId : new Map<string, string>();
 
   const matchedIds = new Set<string>();
   const matchedContextNames = new Set<string>();
@@ -193,9 +200,7 @@ export async function analyzeSpecImpact(
   const scopeSection = findSection(overviewSections, 'scope-register', /Master Scope Register/i);
   const scopeRows = parseScopeTableRows(scopeSection, true).rows;
 
-  const allAcRows = entries.flatMap(e =>
-    e.isSuperseded ? [] : parseAcceptanceCriteriaRows(extractSectionsOutsideFences(e.content), e.rel),
-  );
+  const allAcRows = model.acceptanceCriteria;
 
   const affectedCaps = new Set<string>();
   const affectedReqs = new Set<string>();
@@ -260,40 +265,13 @@ export async function analyzeSpecImpact(
   }
 
   const impactTokens = new Set<string>([...matchedIds, ...affectedCaps, ...affectedReqs, ...affectedAcs]);
-  const affectedPlans = new Set<string>();
-  const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
-  const planContents = await readTextFilesMap(planFiles);
-  const phaseContentCache = new Map<string, string>();
-  for (const planAbs of planFiles) {
-    const planRel = normalizeRelPath(canonicalRoot, planAbs);
-    const planContent = planContents.get(planAbs);
-    if (planContent === undefined) {
-      logDebug('Skipping unreadable plan file in analyzeSpecImpact', { planRel });
-      continue;
-    }
-    const refs = parsePlanSpecContext(planContent);
-    if (refs.some(r => matchedPlanSpecFiles.has(r.specFile.replace(/^\.\//, '')))) {
-      logDebug('[FIX] Matched plan by pinned Spec Context file in analyzeSpecImpact', {
-        planRel,
-        target: cleanTarget,
-      });
-      affectedPlans.add(planRel);
-      continue;
-    }
-    const planTokens = await readPlanAndPhaseTokens(canonicalRoot, planAbs, planContent, phaseContentCache);
-    const positivePlanTokens = [
-      ...planTokens.inScopeTokens,
-      ...planTokens.reservedExtTokens,
-      ...planTokens.taskAndPhaseTokens,
-    ];
-    if (positivePlanTokens.some(t => impactTokens.has(t))) {
-      logDebug('[FIX] Matched plan by positive spec/phase tokens in analyzeSpecImpact', {
-        planRel,
-        target: cleanTarget,
-      });
-      affectedPlans.add(planRel);
-    }
-  }
+  const affectedPlans = await collectAffectedPlans(
+    canonicalRoot,
+    paths,
+    impactTokens,
+    matchedPlanSpecFiles,
+    cleanTarget,
+  );
 
   const found =
     matchedArtifacts.length > 0 ||

@@ -2,6 +2,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import { readTextFile } from '../../utils/fs.js';
 import type {
+  DiscoveredSpecFiles,
   MarkdownSection,
   ScopeRow,
   SpecCheckReport,
@@ -12,59 +13,75 @@ import type {
   SpecPlanDriftEntry,
   SpecStatusReport,
 } from './types.js';
+import { assertDiscoveredSpecsReadable } from './discovery.js';
 import {
-  assertDiscoveredSpecsReadable,
-  collectActivePlanFiles,
   collectScopeTokenBuckets,
-  compareCodePoints,
-  computeSpecHash,
-  countMarkerOccurrences,
-  countOpenQuestions,
   countScopeTagsFromRows,
-  detectDependencyCycles,
-  discoverSpecFiles,
-  extractDeclaredSpecIds,
-  extractSectionsOutsideFences,
-  extractSpecTokens,
-  findLineNumber,
   findMalformedAcceptanceCriteriaRows,
   findPlanGuardrailMismatches,
-  findPlanLeakLocation,
   findPlanScopeLeaks,
+  parseAcceptanceCriteriaRows,
+  parseScopeTableRows,
+  resolveColumnIndex,
+} from './scope.js';
+import {
+  compareCodePoints,
+  countMarkerOccurrences,
+  extractInlineHeadingSectionTags,
+  extractSectionsOutsideFences,
+  findLineNumber,
   findSection,
-  findSpecContextSectionLines,
-  findUnpinnedTransitiveDependencies,
-  formatScopeLeakMessage,
+  parseMarkdownTables,
+  scanMarkdownLines,
+  stripBomAndNormalizeLf,
+  stripHtmlCommentsFromLine,
+  stripInlineCodeSpans,
+  visibleSectionLines,
+} from './markdown.js';
+import {
+  computeSpecHash,
   isChangelogHeading,
   isContextsMapHeading,
-  isInsideProject,
-  isOverviewSpecFile,
-  isCapId,
-  logDebug,
-  normalizeRelPath,
-  parseAcceptanceCriteriaRows,
+  isStructuredChangelogLines,
+  KNOWN_NON_CHANGELOG_TAGS,
+  stripYamlInlineComment,
+} from './hashing.js';
+import {
+  countOpenQuestions,
+  extractDeclaredSpecIds,
+  findUnpinnedTransitiveDependencies,
   parseContextFileToIdMap,
-  parseMarkdownTables,
-  parsePlanSpecContext,
-  parseScopeTableRows,
+} from './declarations.js';
+import {
+  detectDependencyCycles,
+  isOverviewSpecFile,
   parseSpecFrontmatter,
+  SPEC_MODULAR_MARKER,
+  VALID_SPEC_STATUSES,
+} from './frontmatter.js';
+import {
+  extractSpecTokens,
+  isAcId,
+  isAppRequirementId,
+  isCapId,
+  isExtId,
+  REQ_LIKE_SPEC_ID_RE,
+  TRACE_REQ_LIKE_SPEC_ID_RE,
+} from './ids.js';
+import {
+  collectActivePlanFiles,
+  findPlanLeakLocation,
+  findSpecContextSectionLines,
+  formatScopeLeakMessage,
+  parsePlanSpecContext,
   readPlanAndPhaseTokens,
   readTextFilesMap,
-  REQ_LIKE_SPEC_ID_RE,
-  resolveColumnIndex,
-  resolveSpecPaths,
-  scanMarkdownLines,
-  SPEC_MODULAR_MARKER,
-  stripBomAndNormalizeLf,
-  stripYamlInlineComment,
-  TRACE_REQ_LIKE_SPEC_ID_RE,
-  tryResolveExternalSpec,
-  VALID_SPEC_STATUSES,
-} from './shared.js';
-import { isStructuredChangelogLines, KNOWN_NON_CHANGELOG_TAGS } from './hashing.js';
-import { isAcId, isExtId, isAppRequirementId } from './ids.js';
+} from './plan-scan.js';
+import { isInsideProject, normalizeRelPath } from './paths.js';
+import { logDebug } from './log.js';
+import { tryResolveExternalSpec } from './external.js';
+import { loadSpecProject } from './project.js';
 import { describeMissingPlanRef, evaluatePlanRefs, findPlanRefLine, PLAN_PIN_FINDING_CODES } from './plan-pin.js';
-import { extractInlineHeadingSectionTags, visibleSectionLines, stripInlineCodeSpans, stripHtmlCommentsFromLine } from './markdown.js';
 import {
   extractRoadmapMilestoneDependencies,
   parseRoadmapMilestones,
@@ -133,17 +150,6 @@ function isPlaceholderExtensionContract(value: string): boolean {
 /**
  * Run deterministic read-only specification consistency, coverage, and plan-drift checks.
  */
-interface DiscoveredSpecFiles {
-  overviewPath?: string;
-  contextPaths: string[];
-  unmarkedFiles: string[];
-  escapedFiles: string[];
-  brokenSymlinks: string[];
-  unreadableFiles: string[];
-  nestedMarkdownFiles: string[];
-  contentsByPath: Map<string, string>;
-}
-
 function containsSpecFilenameToken(text: string, basename: string): boolean {
   const escaped = basename.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp(`(^|[^A-Za-z0-9_.-])${escaped}(?=$|[^A-Za-z0-9_.-])`).test(text);
@@ -309,7 +315,7 @@ function findFrontmatterFieldLine(content: string, fieldName: string, value?: st
  */
 async function collectPlanSpecRefFindings(
   canonicalRoot: string,
-  paths: Awaited<ReturnType<typeof resolveSpecPaths>>,
+  paths: SpecPaths,
   policyGateLevel: 'fail' | 'warn',
 ): Promise<{ findings: SpecFinding[]; plans: SpecPlanDriftEntry[] }> {
   const findings: SpecFinding[] = [];
@@ -347,7 +353,7 @@ async function collectPlanSpecRefFindings(
 
 async function checkSpecsWithContext(
   canonicalRoot: string,
-  paths: Awaited<ReturnType<typeof resolveSpecPaths>>,
+  paths: SpecPaths,
   specsDirExists: boolean,
   discovered: DiscoveredSpecFiles,
 ): Promise<SpecCheckReport> {
@@ -653,9 +659,294 @@ async function checkSpecsWithContext(
   };
 }
 
+/** Validate the Spec Changelog contract; returns the recognized changelog sections. */
+function validateChangelogSections(context: {
+  content: string;
+  rel: string;
+  id?: string;
+  sections: MarkdownSection[];
+  normalizedStatus?: string;
+  findings: SpecFinding[];
+}): MarkdownSection[] {
+  const { content, rel, id, sections, normalizedStatus, findings } = context;
+  const changelogSections = normalizedStatus !== 'superseded'
+    ? sections.filter(sec => sec.tag === 'changelog' || sec.tags?.includes('changelog') || isChangelogHeading(sec.heading))
+    : [];
+  if (changelogSections.length > 1) {
+    const extraHeading = changelogSections[1].heading;
+    findings.push({
+      level: 'fail',
+      file: rel,
+      ...optionalLineProp(findLineNumber(content, extraHeading)),
+      id,
+      code: 'spec-changelog-unexpected-content',
+      message: `Multiple Spec Changelog sections found (${changelogSections.length}); keep a single changelog section.`,
+    });
+  }
+  for (const changelogSection of changelogSections) {
+    if (hasConflictingNonChangelogTag(changelogSection)) {
+      const changelogLine =
+        findLineNumber(content, changelogSection.heading) ??
+        findLineNumber(content, /^\s*<!--\s*aif:section:changelog\s*-->\s*$/i);
+      findings.push({
+        level: 'fail',
+        file: rel,
+        ...optionalLineProp(changelogLine),
+        id,
+        code: 'spec-changelog-unexpected-content',
+        message: `Spec Changelog marker cannot be attached to normative section "${changelogSection.heading.replace(/^##\s+/, '').trim()}".`,
+      });
+      continue;
+    }
+    const changelogBody = changelogSection.bodyLines.join('\n');
+    const declaredInChangelog = extractDeclaredSpecIds(changelogBody, true);
+    let inChangelogListItem = false;
+    let hasUnexpectedChangelogContent =
+      declaredInChangelog.length > 0 ||
+      !isStructuredChangelogLines(changelogSection.bodyLines);
+    for (const rawLine of changelogSection.bodyLines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed || /^<!--[\s\S]*-->$/.test(trimmed) || /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+        inChangelogListItem = false;
+        continue;
+      }
+      if (/^#{3,6}\s+/.test(trimmed)) {
+        hasUnexpectedChangelogContent = true;
+        break;
+      }
+      if (trimmed.startsWith('|')) {
+        inChangelogListItem = false;
+        continue;
+      }
+      if (/^(?:[-*]|\d+[.)])\s+/.test(trimmed)) {
+        inChangelogListItem = true;
+        continue;
+      }
+      if (inChangelogListItem && /^\s+\S/.test(rawLine)) {
+        continue;
+      }
+      inChangelogListItem = false;
+      hasUnexpectedChangelogContent = true;
+      break;
+    }
+    if (hasUnexpectedChangelogContent) {
+      const changelogLine =
+        findLineNumber(content, changelogSection.heading) ??
+        findLineNumber(content, /^\s*<!--\s*aif:section:changelog\s*-->\s*$/i);
+      logDebug('[FIX] Resolved spec-changelog-unexpected-content line', {
+        file: rel,
+        heading: changelogSection.heading,
+        line: changelogLine,
+      });
+      findings.push({
+        level: 'fail',
+        file: rel,
+        ...optionalLineProp(changelogLine),
+        id,
+        code: 'spec-changelog-unexpected-content',
+        message: 'Spec Changelog contains subsections, SPEC declarations, normative requirement text (EARS/SHALL/MUST), or non-changelog prose excluded from SHA-256 drift checks.',
+      });
+    }
+  }
+  if (normalizedStatus !== 'superseded') {
+    for (const markerLine of findMisplacedChangelogMarkerLines(content)) {
+      findings.push({
+        level: 'fail',
+        file: rel,
+        line: markerLine,
+        id,
+        code: 'spec-changelog-unexpected-content',
+        message: 'Misplaced <!-- aif:section:changelog --> marker outside a ## Changelog heading; place it immediately before or after a ## Changelog heading.',
+      });
+    }
+  }
+  return changelogSections;
+}
+
+/** Warn when hash-invisible text carries agent-directed instructions that pin drift cannot detect. */
+function validateHashInvisibleInstructions(context: {
+  content: string;
+  rel: string;
+  id?: string;
+  changelogSections: MarkdownSection[];
+  findings: SpecFinding[];
+}): void {
+  const { content, rel, id, changelogSections, findings } = context;
+  for (const hit of findHashInvisibleInstructions(content, changelogSections)) {
+    findings.push({
+      level: 'warn',
+      file: rel,
+      line: hit.line,
+      id,
+      code: 'spec-comment-instruction',
+      message: `Hash-invisible text contains an agent-directed instruction (URL or shell command): "${hit.text}". Pin drift will not detect later edits; move it to normative text or remove it.`,
+    });
+  }
+}
+
+/**
+ * Parse AC rows into `allAcRows` and validate their metadata. The overview is included: the
+ * APP context owns its own ACs, so global requirements are verified like any other context's.
+ */
+function collectAcceptanceCriteria(context: {
+  content: string;
+  rel: string;
+  id?: string;
+  sections: MarkdownSection[];
+  normalizedStatus?: string;
+  findings: SpecFinding[];
+  allAcRows: AcRow[];
+}): void {
+  const { content, rel, id, sections, normalizedStatus, findings, allAcRows } = context;
+  if (normalizedStatus === 'superseded') {
+    logDebug('Skipping superseded spec ACs in checkSpecs', { file: rel });
+    return;
+  }
+  for (const ac of parseAcceptanceCriteriaRows(sections, rel)) {
+    allAcRows.push({ file: rel, ...ac });
+    const missingCategory = ac.category === '';
+    const missingMethod = ac.verificationMethod === '';
+    const invalidCategory = !missingCategory && !VALID_AC_CATEGORIES.has(ac.category.toLowerCase());
+    const invalidMethod = !missingMethod && !VALID_VERIFICATION_METHODS.has(ac.verificationMethod.toLowerCase());
+    const acLineProp = optionalLineProp(findLineNumber(content, ac.acId));
+    if (missingCategory || missingMethod) {
+      findings.push({
+        level: 'fail',
+        file: rel,
+        ...acLineProp,
+        id: ac.acId,
+        code: 'spec-invalid-ac-metadata',
+        message:
+          missingCategory && missingMethod
+            ? `Acceptance criterion ${ac.acId} is missing required Category and Verification Method.`
+            : missingCategory
+              ? `Acceptance criterion ${ac.acId} is missing required Category (expected Positive, Negative, Boundary, Concurrency, Security, or Extension-Contract).`
+              : `Acceptance criterion ${ac.acId} is missing required Verification Method (expected unit, integration, e2e, qa-manual, qa-agent, security-audit, or static).`,
+      });
+    }
+    if (invalidCategory || invalidMethod) {
+      findings.push({
+        level: 'warn',
+        file: rel,
+        ...acLineProp,
+        id: ac.acId,
+        code: 'spec-invalid-ac-metadata',
+        message: invalidCategory
+          ? `Acceptance criterion ${ac.acId} has unknown Category "${ac.category}" (expected Positive, Negative, Boundary, Concurrency, Security, or Extension-Contract).`
+          : `Acceptance criterion ${ac.acId} has unknown Verification Method "${ac.verificationMethod}".`,
+      });
+    }
+  }
+  for (const malformedAc of findMalformedAcceptanceCriteriaRows(sections)) {
+    findings.push({
+      level: 'fail',
+      file: rel,
+      ...optionalLineProp(malformedAc.acId ? findLineNumber(content, malformedAc.acId) : undefined),
+      id,
+      code: 'spec-malformed-table',
+      message:
+        malformedAc.reason === 'missing-header'
+          ? 'Acceptance Criteria table is missing the AC ID or Linked Req(s) column; its rows are ignored by traceability checks.'
+          : malformedAc.reason === 'missing-id'
+            ? 'Acceptance Criteria row has no AC ID (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.'
+            : malformedAc.reason === 'invalid-id'
+              ? `Acceptance Criteria row has invalid AC ID "${malformedAc.acId}" (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.`
+              : `Acceptance Criteria row ${malformedAc.acId} is missing its Linked Req(s) column; the row is ignored by traceability checks.`,
+    });
+  }
+}
+
+/** Validate one spec file's frontmatter metadata and register it in the shared indexes. */
+function validateFrontmatterMetadata(context: {
+  content: string;
+  rel: string;
+  canonicalRel: string;
+  fm: SpecFrontmatter | null;
+  normalizedStatus?: string;
+  findings: SpecFinding[];
+  fileHashes: Map<string, SpecCheckFileState>;
+  fileHashRelByCanonical: Map<string, string>;
+  idOwners: Map<string, string[]>;
+  frontmatterGraph: Map<string, SpecFrontmatter>;
+}): void {
+  const {
+    content,
+    rel,
+    canonicalRel,
+    fm,
+    normalizedStatus,
+    findings,
+    fileHashes,
+    fileHashRelByCanonical,
+    idOwners,
+    frontmatterGraph,
+  } = context;
+  fileHashes.set(rel, {
+    sha256: computeSpecHash(content),
+    status: normalizedStatus,
+    id: fm?.id,
+    version: fm?.version,
+    dependsOn: fm?.depends_on,
+    content,
+  });
+  fileHashRelByCanonical.set(canonicalRel, rel);
+
+  if (fm?.id) {
+    idOwners.set(fm.id, [...(idOwners.get(fm.id) ?? []), rel]);
+    frontmatterGraph.set(fm.id, fm);
+  } else {
+    findings.push({ level: 'fail', file: rel, code: 'spec-missing-id', message: 'Missing frontmatter id.' });
+  }
+
+  if (!normalizedStatus || !VALID_SPEC_STATUSES.has(normalizedStatus)) {
+    findings.push({
+      level: 'fail',
+      file: rel,
+      id: fm?.id,
+      code: 'spec-invalid-status',
+      message: fm?.status
+        ? `Invalid frontmatter status "${fm.status}" (expected one of: draft, accepted, superseded).`
+        : 'Missing frontmatter status (expected one of: draft, accepted, superseded).',
+    });
+  }
+
+  if (fm && fm.owners.length === 0) {
+    findings.push({
+      level: 'warn',
+      file: rel,
+      ...optionalLineProp(
+        findFrontmatterFieldLine(content, 'owners') ?? findFrontmatterFieldLine(content, 'owner'),
+      ),
+      id: fm.id,
+      code: 'spec-missing-owner',
+      message: 'Frontmatter owners is empty; add at least one owning team or role.',
+    });
+  }
+  if (fm?.version && !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(fm.version)) {
+    findings.push({
+      level: 'warn',
+      file: rel,
+      ...optionalLineProp(findFrontmatterFieldLine(content, 'version', fm.version)),
+      id: fm.id,
+      code: 'spec-invalid-metadata',
+      message: `Frontmatter version "${fm.version}" is not semver (expected MAJOR.MINOR.PATCH).`,
+    });
+  }
+  if (fm?.updated && !/^\d{4}-\d{2}-\d{2}$/.test(fm.updated)) {
+    findings.push({
+      level: 'warn',
+      file: rel,
+      ...optionalLineProp(findFrontmatterFieldLine(content, 'updated', fm.updated)),
+      id: fm.id,
+      code: 'spec-invalid-metadata',
+      message: `Frontmatter updated "${fm.updated}" is not YYYY-MM-DD.`,
+    });
+  }
+}
+
 interface SpecFileCollectionContext {
   canonicalRoot: string;
-  paths: Awaited<ReturnType<typeof resolveSpecPaths>>;
+  paths: SpecPaths;
   discovered: DiscoveredSpecFiles;
   contexts: SpecContextSummary[];
   findings: SpecFinding[];
@@ -723,69 +1014,19 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
     const fm = parseSpecFrontmatter(content);
     frontmatterByRel.set(rel, fm);
     const normalizedStatus = fm?.status?.toLowerCase();
-    const sha256 = computeSpecHash(content);
-    fileHashes.set(rel, {
-      sha256,
-      status: normalizedStatus,
-      id: fm?.id,
-      version: fm?.version,
-      dependsOn: fm?.depends_on,
-      content,
-    });
     const canonicalRel = normalizeRelPath(canonicalRoot, await fs.realpath(absPath).catch(() => absPath));
-    fileHashRelByCanonical.set(canonicalRel, rel);
-
-    if (fm?.id) {
-      idOwners.set(fm.id, [...(idOwners.get(fm.id) ?? []), rel]);
-      frontmatterGraph.set(fm.id, fm);
-    } else {
-      findings.push({ level: 'fail', file: rel, code: 'spec-missing-id', message: 'Missing frontmatter id.' });
-    }
-
-    if (!normalizedStatus || !VALID_SPEC_STATUSES.has(normalizedStatus)) {
-      findings.push({
-        level: 'fail',
-        file: rel,
-        id: fm?.id,
-        code: 'spec-invalid-status',
-        message: fm?.status
-          ? `Invalid frontmatter status "${fm.status}" (expected one of: draft, accepted, superseded).`
-          : 'Missing frontmatter status (expected one of: draft, accepted, superseded).',
-      });
-    }
-
-    if (fm && fm.owners.length === 0) {
-      findings.push({
-        level: 'warn',
-        file: rel,
-        ...optionalLineProp(
-          findFrontmatterFieldLine(content, 'owners') ?? findFrontmatterFieldLine(content, 'owner'),
-        ),
-        id: fm.id,
-        code: 'spec-missing-owner',
-        message: 'Frontmatter owners is empty; add at least one owning team or role.',
-      });
-    }
-    if (fm?.version && !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?$/.test(fm.version)) {
-      findings.push({
-        level: 'warn',
-        file: rel,
-        ...optionalLineProp(findFrontmatterFieldLine(content, 'version', fm.version)),
-        id: fm.id,
-        code: 'spec-invalid-metadata',
-        message: `Frontmatter version "${fm.version}" is not semver (expected MAJOR.MINOR.PATCH).`,
-      });
-    }
-    if (fm?.updated && !/^\d{4}-\d{2}-\d{2}$/.test(fm.updated)) {
-      findings.push({
-        level: 'warn',
-        file: rel,
-        ...optionalLineProp(findFrontmatterFieldLine(content, 'updated', fm.updated)),
-        id: fm.id,
-        code: 'spec-invalid-metadata',
-        message: `Frontmatter updated "${fm.updated}" is not YYYY-MM-DD.`,
-      });
-    }
+    validateFrontmatterMetadata({
+      content,
+      rel,
+      canonicalRel,
+      fm,
+      normalizedStatus,
+      findings,
+      fileHashes,
+      fileHashRelByCanonical,
+      idOwners,
+      frontmatterGraph,
+    });
 
     for (const specId of extractDeclaredSpecIds(content, isOverview)) {
       specIdOwners.set(specId, [...(specIdOwners.get(specId) ?? []), rel]);
@@ -793,108 +1034,15 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
 
     const sections = extractSectionsOutsideFences(content);
     parsedSectionsByRel.set(rel, sections);
-    const changelogSections = normalizedStatus !== 'superseded'
-      ? sections.filter(sec => sec.tag === 'changelog' || sec.tags?.includes('changelog') || isChangelogHeading(sec.heading))
-      : [];
-    if (changelogSections.length > 1) {
-      const extraHeading = changelogSections[1].heading;
-      findings.push({
-        level: 'fail',
-        file: rel,
-        ...optionalLineProp(findLineNumber(content, extraHeading)),
-        id: fm?.id,
-        code: 'spec-changelog-unexpected-content',
-        message: `Multiple Spec Changelog sections found (${changelogSections.length}); keep a single changelog section.`,
-      });
-    }
-    for (const changelogSection of changelogSections) {
-      if (hasConflictingNonChangelogTag(changelogSection)) {
-        const changelogLine =
-          findLineNumber(content, changelogSection.heading) ??
-          findLineNumber(content, /^\s*<!--\s*aif:section:changelog\s*-->\s*$/i);
-        findings.push({
-          level: 'fail',
-          file: rel,
-          ...optionalLineProp(changelogLine),
-          id: fm?.id,
-          code: 'spec-changelog-unexpected-content',
-          message: `Spec Changelog marker cannot be attached to normative section "${changelogSection.heading.replace(/^##\s+/, '').trim()}".`,
-        });
-        continue;
-      }
-      const changelogBody = changelogSection.bodyLines.join('\n');
-      const declaredInChangelog = extractDeclaredSpecIds(changelogBody, true);
-      let inChangelogListItem = false;
-      let hasUnexpectedChangelogContent =
-        declaredInChangelog.length > 0 ||
-        !isStructuredChangelogLines(changelogSection.bodyLines);
-      for (const rawLine of changelogSection.bodyLines) {
-        const trimmed = rawLine.trim();
-        if (!trimmed || /^<!--[\s\S]*-->$/.test(trimmed) || /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
-          inChangelogListItem = false;
-          continue;
-        }
-        if (/^#{3,6}\s+/.test(trimmed)) {
-          hasUnexpectedChangelogContent = true;
-          break;
-        }
-        if (trimmed.startsWith('|')) {
-          inChangelogListItem = false;
-          continue;
-        }
-        if (/^(?:[-*]|\d+[.)])\s+/.test(trimmed)) {
-          inChangelogListItem = true;
-          continue;
-        }
-        if (inChangelogListItem && /^\s+\S/.test(rawLine)) {
-          continue;
-        }
-        inChangelogListItem = false;
-        hasUnexpectedChangelogContent = true;
-        break;
-      }
-      if (hasUnexpectedChangelogContent) {
-        const changelogLine =
-          findLineNumber(content, changelogSection.heading) ??
-          findLineNumber(content, /^\s*<!--\s*aif:section:changelog\s*-->\s*$/i);
-        logDebug('[FIX] Resolved spec-changelog-unexpected-content line', {
-          file: rel,
-          heading: changelogSection.heading,
-          line: changelogLine,
-        });
-        findings.push({
-          level: 'fail',
-          file: rel,
-          ...optionalLineProp(changelogLine),
-          id: fm?.id,
-          code: 'spec-changelog-unexpected-content',
-          message: 'Spec Changelog contains subsections, SPEC declarations, normative requirement text (EARS/SHALL/MUST), or non-changelog prose excluded from SHA-256 drift checks.',
-        });
-      }
-    }
-    if (normalizedStatus !== 'superseded') {
-      for (const markerLine of findMisplacedChangelogMarkerLines(content)) {
-        findings.push({
-          level: 'fail',
-          file: rel,
-          line: markerLine,
-          id: fm?.id,
-          code: 'spec-changelog-unexpected-content',
-          message: 'Misplaced <!-- aif:section:changelog --> marker outside a ## Changelog heading; place it immediately before or after a ## Changelog heading.',
-        });
-      }
-    }
-
-    for (const hit of findHashInvisibleInstructions(content, changelogSections)) {
-      findings.push({
-        level: 'warn',
-        file: rel,
-        line: hit.line,
-        id: fm?.id,
-        code: 'spec-comment-instruction',
-        message: `Hash-invisible text contains an agent-directed instruction (URL or shell command): "${hit.text}". Pin drift will not detect later edits; move it to normative text or remove it.`,
-      });
-    }
+    const changelogSections = validateChangelogSections({
+      content,
+      rel,
+      id: fm?.id,
+      sections,
+      normalizedStatus,
+      findings,
+    });
+    validateHashInvisibleInstructions({ content, rel, id: fm?.id, changelogSections, findings });
 
     if (isOverview) {
       overviewStatus = normalizedStatus;
@@ -1087,66 +1235,7 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
       }
     }
 
-    // Acceptance criteria are validated for the overview too: the APP context owns its own
-    // ACs, so global requirements are verified like any other context's requirements.
-    if (normalizedStatus !== 'superseded') {
-      for (const ac of parseAcceptanceCriteriaRows(sections, rel)) {
-        allAcRows.push({ file: rel, ...ac });
-        const missingCategory = ac.category === '';
-        const missingMethod = ac.verificationMethod === '';
-        const invalidCategory =
-          !missingCategory && !VALID_AC_CATEGORIES.has(ac.category.toLowerCase());
-        const invalidMethod =
-          !missingMethod && !VALID_VERIFICATION_METHODS.has(ac.verificationMethod.toLowerCase());
-        const acLineProp = optionalLineProp(findLineNumber(content, ac.acId));
-        if (missingCategory || missingMethod) {
-          findings.push({
-            level: 'fail',
-            file: rel,
-            ...acLineProp,
-            id: ac.acId,
-            code: 'spec-invalid-ac-metadata',
-            message:
-              missingCategory && missingMethod
-                ? `Acceptance criterion ${ac.acId} is missing required Category and Verification Method.`
-                : missingCategory
-                  ? `Acceptance criterion ${ac.acId} is missing required Category (expected Positive, Negative, Boundary, Concurrency, Security, or Extension-Contract).`
-                  : `Acceptance criterion ${ac.acId} is missing required Verification Method (expected unit, integration, e2e, qa-manual, qa-agent, security-audit, or static).`,
-          });
-        }
-        if (invalidCategory || invalidMethod) {
-          findings.push({
-            level: 'warn',
-            file: rel,
-            ...acLineProp,
-            id: ac.acId,
-            code: 'spec-invalid-ac-metadata',
-            message: invalidCategory
-              ? `Acceptance criterion ${ac.acId} has unknown Category "${ac.category}" (expected Positive, Negative, Boundary, Concurrency, Security, or Extension-Contract).`
-              : `Acceptance criterion ${ac.acId} has unknown Verification Method "${ac.verificationMethod}".`,
-          });
-        }
-      }
-      for (const malformedAc of findMalformedAcceptanceCriteriaRows(sections)) {
-        findings.push({
-          level: 'fail',
-          file: rel,
-          ...optionalLineProp(malformedAc.acId ? findLineNumber(content, malformedAc.acId) : undefined),
-          id: fm?.id,
-          code: 'spec-malformed-table',
-          message:
-            malformedAc.reason === 'missing-header'
-              ? 'Acceptance Criteria table is missing the AC ID or Linked Req(s) column; its rows are ignored by traceability checks.'
-              : malformedAc.reason === 'missing-id'
-                ? 'Acceptance Criteria row has no AC ID (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.'
-                : malformedAc.reason === 'invalid-id'
-                  ? `Acceptance Criteria row has invalid AC ID "${malformedAc.acId}" (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.`
-                  : `Acceptance Criteria row ${malformedAc.acId} is missing its Linked Req(s) column; the row is ignored by traceability checks.`,
-        });
-      }
-    } else {
-      logDebug('Skipping superseded spec ACs in checkSpecs', { file: rel });
-    }
+    collectAcceptanceCriteria({ content, rel, id: fm?.id, sections, normalizedStatus, findings, allAcRows });
   }
   return {
     fileHashes,
@@ -1171,7 +1260,7 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
 
 interface OverviewScopeRegisterContext {
   canonicalRoot: string;
-  paths: Awaited<ReturnType<typeof resolveSpecPaths>>;
+  paths: SpecPaths;
   discovered: DiscoveredSpecFiles;
   overviewContent: string;
   overviewStatus?: string;
@@ -2396,37 +2485,11 @@ async function checkPlanSpecIntegrity(
   return plans;
 }
 
-async function loadSpecCheckContext(
-  projectDir: string,
-  specsDirOverride?: string,
-): Promise<{
-  canonicalRoot: string;
-  paths: Awaited<ReturnType<typeof resolveSpecPaths>>;
-  specsDirExists: boolean;
-  discovered: DiscoveredSpecFiles;
-}> {
-  const canonicalRoot = await fs.realpath(projectDir);
-  const paths = await resolveSpecPaths(canonicalRoot, specsDirOverride);
-  const specsDirExists = await fs.pathExists(paths.specsDir);
-  const discovered: DiscoveredSpecFiles = specsDirExists
-    ? await discoverSpecFiles(canonicalRoot, paths.specsDir)
-    : {
-        contextPaths: [],
-        unmarkedFiles: [],
-        escapedFiles: [],
-        brokenSymlinks: [],
-        unreadableFiles: [],
-        nestedMarkdownFiles: [],
-        contentsByPath: new Map(),
-      };
-  return { canonicalRoot, paths, specsDirExists, discovered };
-}
-
 /**
  * Run deterministic read-only specification consistency, coverage, and plan-drift checks.
  */
 export async function checkSpecs(projectDir: string, specsDirOverride?: string): Promise<SpecCheckReport> {
-  const { canonicalRoot, paths, specsDirExists, discovered } = await loadSpecCheckContext(
+  const { canonicalRoot, paths, specsDirExists, discovered } = await loadSpecProject(
     projectDir,
     specsDirOverride,
   );
@@ -2440,31 +2503,18 @@ export async function checkSpecs(projectDir: string, specsDirOverride?: string):
  * or from spec files that cannot be read.
  */
 export async function getSpecStatus(projectDir: string, specsDirOverride?: string): Promise<SpecStatusReport> {
-  const { canonicalRoot, paths, specsDirExists, discovered } = await loadSpecCheckContext(
-    projectDir,
-    specsDirOverride,
-  );
+  const model = await loadSpecProject(projectDir, specsDirOverride);
+  const { canonicalRoot, paths, specsDirExists, discovered } = model;
   assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'getSpecStatus');
   const check = await checkSpecsWithContext(canonicalRoot, paths, specsDirExists, discovered);
 
-  let overviewId: string | undefined;
-  let overviewUpdated: string | undefined;
-  let overviewSuperseded = false;
-  if (discovered.overviewPath) {
-    const content = discovered.contentsByPath.get(discovered.overviewPath) ?? await readTextFile(discovered.overviewPath);
-    const fm = content ? parseSpecFrontmatter(content) : null;
-    overviewId = fm?.id;
-    overviewUpdated = fm?.updated;
-    overviewSuperseded = fm?.status?.toLowerCase() === 'superseded';
-  }
-
   return {
     specsDir: check.specsDir,
-    active: Boolean(discovered.overviewPath) && !overviewSuperseded,
-    overviewId,
+    active: Boolean(model.activeOverview),
+    overviewId: model.overview?.frontmatter?.id,
     overviewVersion: check.overviewVersion,
     overviewStatus: check.overviewStatus,
-    overviewUpdated,
+    overviewUpdated: model.overview?.frontmatter?.updated,
     contexts: check.contexts,
     plans: check.plans,
   };

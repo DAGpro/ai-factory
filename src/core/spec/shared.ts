@@ -1,5 +1,6 @@
-// Public API facade for the spec subsystem. The implementations live in focused modules;
-// these re-exports keep `src/core/spec/shared.ts` source-compatible for existing consumers.
+// Public API facade for the spec subsystem. The implementations live in focused modules and
+// internal modules import them directly; only the `src/core/spec.ts` barrel and external
+// consumers (tests) go through this file.
 export { logDebug } from './log.js';
 export {
   compareCodePoints,

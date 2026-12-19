@@ -12,46 +12,34 @@ import type {
   SpecPinReport,
   SpecPinSkippedEntry,
   SpecPinWarning,
+  SpecPolicy,
 } from './types.js';
 import {
   assertBoundedPath,
-  collectActivePlanFiles,
-  assertDiscoveredSpecsReadable,
-  compareCodePoints,
-  computeSpecHash,
-  countMarkerOccurrences,
-  detectDependencyCycles,
-  discoverSpecFiles,
-  extractDeclaredSpecIds,
-  extractSectionsOutsideFences,
-  extractSpecTokens,
-  findPlanLeakLocation,
-  findPlanScopeLeaks,
-  findSection,
-  findSpecContextSectionLines,
-  findUnpinnedTransitiveDependencies,
-  formatScopeLeakMessage,
-  isCapId,
-  isExtId,
   isInsideProject,
-  isOverviewSpecFile,
-  logDebug,
   normalizeRelPath,
-  parseAcceptanceCriteriaRows,
-  parseContextFileToIdMap,
+} from './paths.js';
+import { compareCodePoints, countMarkerOccurrences, extractSectionsOutsideFences, findSection, scanMarkdownLines } from './markdown.js';
+import { computeSpecHash } from './hashing.js';
+import { detectDependencyCycles, isOverviewSpecFile, parseSpecFrontmatter, VALID_SPEC_STATUSES } from './frontmatter.js';
+import { discoverSpecFiles } from './discovery.js';
+import { extractDeclaredSpecIds, findUnpinnedTransitiveDependencies, parseContextFileToIdMap } from './declarations.js';
+import { extractSpecTokens, isCapId, isExtId, REQ_LIKE_SPEC_ID_RE } from './ids.js';
+import {
+  collectActivePlanFiles,
+  findPlanLeakLocation,
+  findSpecContextSectionLines,
+  formatScopeLeakMessage,
   parsePlanSpecContext,
-  parseScopeTableRows,
-  parseSpecFrontmatter,
   readPlanAndPhaseTokens,
   readTextFilesMap,
-  REQ_LIKE_SPEC_ID_RE,
-  resolveExternalSpecFile,
-  resolveSpecPaths,
-  scanMarkdownLines,
   TASK_HEADING_RE,
-  VALID_SPEC_STATUSES,
-} from './shared.js';
+} from './plan-scan.js';
+import { logDebug } from './log.js';
+import { parseAcceptanceCriteriaRows, parseScopeTableRows, findPlanScopeLeaks } from './scope.js';
+import { resolveExternalSpecFile } from './external.js';
 import { SPEC_HASH_NORMALIZATION_VERSION } from './hashing.js';
+import { loadSpecProject } from './project.js';
 import { hasUnclosedHtmlComment } from './markdown.js';
 import { findSpecContextRefRegion } from './plan-scan.js';
 import { describeMissingPlanRef, evaluatePlanRefs } from './plan-pin.js';
@@ -287,6 +275,54 @@ async function resolvePlanEntrypoint(
 }
 
 /**
+ * Validate the selected specs and turn them into pin entries.
+ * Draft specs are refused under `workflow.spec_policy: required`; a spec without a valid
+ * frontmatter status is an error, while a missing version only warns and pins `1.0.0`.
+ */
+function buildPinnedSpecEntries(
+  orderedRels: string[],
+  specs: ReadonlyMap<string, { fm: SpecFrontmatter | null; content: string }>,
+  specPolicy: SpecPolicy,
+): { pinned: SpecPinEntry[]; warnings: SpecPinWarning[] } {
+  const warnings: SpecPinWarning[] = [];
+  const draftRels = orderedRels.filter(rel => specs.get(rel)?.fm?.status?.toLowerCase() === 'draft');
+  if (specPolicy === 'required' && draftRels.length > 0) {
+    throw new Error(
+      `Refusing to pin draft spec(s) under workflow.spec_policy: required: ${draftRels.join(', ')}. Accept them via /aif-roadmap ultra or change workflow.spec_policy.`,
+    );
+  }
+  const pinned: SpecPinEntry[] = orderedRels.map(rel => {
+    const entry = specs.get(rel)!;
+    const rawStatus = entry.fm?.status?.trim();
+    if (!rawStatus || !VALID_SPEC_STATUSES.has(rawStatus.toLowerCase())) {
+      throw new Error(
+        `Spec "${rel}" is missing a valid frontmatter status (expected: draft, accepted, or superseded). Run "ai-factory spec check" first.`,
+      );
+    }
+    const rawVersion = entry.fm?.version?.trim();
+    if (!rawVersion) {
+      logDebug('Spec missing frontmatter version during pin', { file: rel });
+      warnings.push({
+        code: 'spec-pin-missing-version',
+        file: rel,
+        message: `Spec "${rel}" is missing frontmatter version; pinned fallback "1.0.0".`,
+      });
+    }
+    return {
+      file: rel,
+      id: entry.fm?.id,
+      version: rawVersion || '1.0.0',
+      status: rawStatus.toLowerCase(),
+      sha256: computeSpecHash(entry.content),
+    };
+  });
+  if (pinned.length === 0) {
+    throw new Error('No active non-superseded specification files were selected to pin.');
+  }
+  return { pinned, warnings };
+}
+
+/**
  * Deterministically generate or update a plan's `## Spec Context` block with current versions,
  * statuses, and normalized SHA-256 digests (following transitive `depends_on`).
  */
@@ -301,8 +337,10 @@ export async function pinPlanSpecContext(
     prune?: boolean;
   } = {},
 ): Promise<SpecPinReport> {
-  const canonicalRoot = await fs.realpath(projectDir);
-  const paths = await resolveSpecPaths(canonicalRoot, options.specsDirOverride);
+  const model = await loadSpecProject(projectDir, options.specsDirOverride, {
+    assertReadableCaller: 'pinPlanSpecContext',
+  });
+  const { canonicalRoot, paths } = model;
 
   const planAbs = await resolvePlanEntrypoint(canonicalRoot, planTarget, paths);
 
@@ -328,12 +366,7 @@ export async function pinPlanSpecContext(
   // Snapshot taken with the read; re-checked right before rename to narrow the write race.
   const planStatAtRead = await fs.stat(planAbs);
 
-  const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
-  assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'pinPlanSpecContext');
-  const knownSpecRels = [
-    ...(discovered.overviewPath ? [discovered.overviewPath] : []),
-    ...discovered.contextPaths,
-  ].map(abs => normalizeRelPath(canonicalRoot, abs));
+  const knownSpecRels = model.files.map(record => record.rel);
   const specContextSectionLines = findSpecContextSectionLines(planContent);
   if (specContextSectionLines.length > 1) {
     throw new Error(
@@ -343,11 +376,10 @@ export async function pinPlanSpecContext(
   const existingRefs = parsePlanSpecContext(planContent, { knownSpecFiles: knownSpecRels });
   const hasExplicitSpecs = Boolean(options.specs && options.specs.length > 0);
   const hasExplicitContexts = Boolean(options.contexts && options.contexts.length > 0);
-  if (!discovered.overviewPath && !hasExplicitSpecs && !(hasExplicitContexts && discovered.contextPaths.length > 0) && existingRefs.length === 0) {
+  if (!model.overview && !hasExplicitSpecs && !(hasExplicitContexts && model.discovered.contextPaths.length > 0) && existingRefs.length === 0) {
     throw new Error(`No active modular specifications found in "${normalizeRelPath(canonicalRoot, paths.specsDir)}".`);
   }
 
-  const allKnownSpecs = [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths];
   const specByRel = new Map<string, { abs: string; canonicalAbs: string; content: string; fm: SpecFrontmatter | null }>();
   const specRelByCanonical = new Map<string, string>();
   const specById = new Map<string, Map<string, string>>();
@@ -374,12 +406,8 @@ export async function pinPlanSpecContext(
     }
   };
 
-  for (const abs of allKnownSpecs) {
-    const rel = normalizeRelPath(canonicalRoot, abs);
-    const canonicalAbs = await fs.realpath(abs);
-    const content = discovered.contentsByPath.get(abs) ?? await readTextFile(canonicalAbs);
-    if (content === null) continue;
-    registerSpecEntry(rel, abs, canonicalAbs, content, parseSpecFrontmatter(content));
+  for (const record of model.files) {
+    registerSpecEntry(record.rel, record.abs, record.canonicalAbs, record.content, record.frontmatter);
   }
 
   const selectedRels = new Set<string>();
@@ -435,9 +463,7 @@ export async function pinPlanSpecContext(
   );
   let hasScopedSelection = hasExplicitSelector;
 
-  const overviewRel = discovered.overviewPath
-    ? normalizeRelPath(canonicalRoot, discovered.overviewPath)
-    : undefined;
+  const overviewRel = model.overview?.rel;
   const rawOverviewEntry = overviewRel ? specByRel.get(overviewRel) : undefined;
   const overviewEntry =
     rawOverviewEntry && rawOverviewEntry.fm?.status?.toLowerCase() !== 'superseded'
@@ -520,8 +546,8 @@ export async function pinPlanSpecContext(
       addWithDeps(rel);
     }
   } else if (options.contexts && options.contexts.length > 0) {
-    if (discovered.overviewPath) {
-      const overviewPathRel = normalizeRelPath(canonicalRoot, discovered.overviewPath);
+    if (model.overview) {
+      const overviewPathRel = model.overview.rel;
       const overviewMeta = specByRel.get(overviewPathRel);
       if (overviewMeta?.fm?.status?.toLowerCase() !== 'superseded') {
         addWithDeps(overviewPathRel);
@@ -631,43 +657,7 @@ export async function pinPlanSpecContext(
     return rank(a) - rank(b) || compareCodePoints(a, b);
   });
 
-  const warnings: SpecPinWarning[] = [];
-  const draftRels = orderedRels.filter(
-    rel => specByRel.get(rel)?.fm?.status?.toLowerCase() === 'draft',
-  );
-  if (paths.specPolicy === 'required' && draftRels.length > 0) {
-    throw new Error(
-      `Refusing to pin draft spec(s) under workflow.spec_policy: required: ${draftRels.join(', ')}. Accept them via /aif-roadmap ultra or change workflow.spec_policy.`,
-    );
-  }
-  const pinned: SpecPinEntry[] = orderedRels.map(rel => {
-    const entry = specByRel.get(rel)!;
-    const rawStatus = entry.fm?.status?.trim();
-    if (!rawStatus || !VALID_SPEC_STATUSES.has(rawStatus.toLowerCase())) {
-      throw new Error(
-        `Spec "${rel}" is missing a valid frontmatter status (expected: draft, accepted, or superseded). Run "ai-factory spec check" first.`,
-      );
-    }
-    const rawVersion = entry.fm?.version?.trim();
-    if (!rawVersion) {
-      logDebug('Spec missing frontmatter version during pin', { file: rel });
-      warnings.push({
-        code: 'spec-pin-missing-version',
-        file: rel,
-        message: `Spec "${rel}" is missing frontmatter version; pinned fallback "1.0.0".`,
-      });
-    }
-    return {
-      file: rel,
-      id: entry.fm?.id,
-      version: rawVersion || '1.0.0',
-      status: rawStatus.toLowerCase(),
-      sha256: computeSpecHash(entry.content),
-    };
-  });
-  if (pinned.length === 0) {
-    throw new Error('No active non-superseded specification files were selected to pin.');
-  }
+  const { pinned, warnings } = buildPinnedSpecEntries(orderedRels, specByRel, paths.specPolicy);
 
   const includeOverviewScope = Boolean(overviewEntry && overviewRel && selectedRels.has(overviewRel));
   const allOverviewScopeRows = overviewEntry
@@ -1031,15 +1021,11 @@ export async function checkPlanSpecPins(
   planTarget?: string,
   options: { allPlans?: boolean; strict?: boolean; specsDirOverride?: string } = {},
 ): Promise<SpecPinCheckReport> {
-  const canonicalRoot = await fs.realpath(projectDir);
-  const paths = await resolveSpecPaths(canonicalRoot, options.specsDirOverride);
-  const specsDirRel = normalizeRelPath(canonicalRoot, paths.specsDir);
-  const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
-  assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'checkPlanSpecPins');
-  const knownSpecRels = [
-    ...(discovered.overviewPath ? [discovered.overviewPath] : []),
-    ...discovered.contextPaths,
-  ].map(abs => normalizeRelPath(canonicalRoot, abs));
+  const model = await loadSpecProject(projectDir, options.specsDirOverride, {
+    assertReadableCaller: 'checkPlanSpecPins',
+  });
+  const { canonicalRoot, paths, specsDirRel } = model;
+  const knownSpecRels = model.files.map(record => record.rel);
 
   if (options.allPlans && planTarget) {
     logDebug('[FIX] Rejected mutually exclusive allPlans and planTarget in checkPlanSpecPins', {
@@ -1067,29 +1053,17 @@ export async function checkPlanSpecPins(
     string,
     { sha256: string; status?: string; version?: string; id?: string; dependsOn?: string[] }
   >();
-  let overviewStatus: string | undefined;
-  for (const abs of [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths]) {
-    const content = discovered.contentsByPath.get(abs) ?? await readTextFile(abs);
-    if (content === null) continue;
-    const fm = parseSpecFrontmatter(content);
-    if (abs === discovered.overviewPath) {
-      overviewStatus = fm?.status;
-    }
-    currentSpecs.set(normalizeRelPath(canonicalRoot, abs), {
-      sha256: computeSpecHash(content),
-      status: fm?.status,
-      version: fm?.version,
-      id: fm?.id,
-      dependsOn: fm?.depends_on,
+  for (const record of model.files) {
+    currentSpecs.set(record.rel, {
+      sha256: computeSpecHash(record.content),
+      status: record.frontmatter?.status,
+      version: record.frontmatter?.version,
+      id: record.frontmatter?.id,
+      dependsOn: record.frontmatter?.depends_on,
     });
   }
-  const hasActiveNonSupersededSpecs = [...currentSpecs.values()].some(
-    v => v.status?.toLowerCase() !== 'superseded',
-  );
-  const hasActiveSpecSuite =
-    Boolean(discovered.overviewPath) &&
-    overviewStatus?.toLowerCase() !== 'superseded' &&
-    hasActiveNonSupersededSpecs;
+  const hasActiveNonSupersededSpecs = model.files.some(record => !record.isSuperseded);
+  const hasActiveSpecSuite = Boolean(model.activeOverview) && hasActiveNonSupersededSpecs;
   const requiresSpecContext =
     paths.specPolicy === 'required' ||
     Boolean(options.strict);

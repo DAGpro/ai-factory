@@ -326,6 +326,18 @@ export interface MarkdownSection {
   bodyLines: string[];
 }
 
+/** Result of scanning `paths.specs` for active, unmarked and unsafe markdown files. */
+export interface DiscoveredSpecFiles {
+  overviewPath?: string;
+  contextPaths: string[];
+  unmarkedFiles: string[];
+  escapedFiles: string[];
+  brokenSymlinks: string[];
+  unreadableFiles: string[];
+  nestedMarkdownFiles: string[];
+  contentsByPath: Map<string, string>;
+}
+
 export interface MarkdownTable {
   headers: string[];
   rows: string[][];

@@ -2,7 +2,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import { parse as parseYaml } from 'yaml';
 import { readTextFile } from '../../utils/fs.js';
-import type { SpecHashEntry, SpecPaths, SpecPolicy } from './types.js';
+import type { DiscoveredSpecFiles, SpecHashEntry, SpecPaths, SpecPolicy } from './types.js';
 import { computeSpecHash, SPEC_HASH_NORMALIZATION_VERSION } from './hashing.js';
 import { isActiveSpecContent, isOverviewSpecFile, parseSpecFrontmatter } from './frontmatter.js';
 import { logDebug } from './log.js';
@@ -187,16 +187,7 @@ export async function resolveSpecPaths(projectDir: string, specsDirOverride?: st
 export async function discoverSpecFiles(
   canonicalRoot: string,
   specsDir: string,
-): Promise<{
-  overviewPath?: string;
-  contextPaths: string[];
-  unmarkedFiles: string[];
-  escapedFiles: string[];
-  brokenSymlinks: string[];
-  unreadableFiles: string[];
-  nestedMarkdownFiles: string[];
-  contentsByPath: Map<string, string>;
-}> {
+): Promise<DiscoveredSpecFiles> {
   if (!await fs.pathExists(specsDir)) {
     return {
       contextPaths: [],

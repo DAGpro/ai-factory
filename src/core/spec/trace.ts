@@ -1,7 +1,6 @@
-import fs from 'fs-extra';
-import path from 'path';
 import { readTextFile } from '../../utils/fs.js';
 import type {
+  SpecPaths,
   SpecTraceCapabilityEntry,
   SpecTraceMilestoneSummary,
   SpecTraceReport,
@@ -9,28 +8,67 @@ import type {
   TraceCoverageState,
   TraceImplementationState,
 } from './types.js';
-import {
-  assertDiscoveredSpecsReadable,
-  collectActivePlanFiles,
-  collectScopeTokenBuckets,
-  compareCodePoints,
-  discoverSpecFiles,
-  extractDeclaredSpecIds,
-  extractSectionsOutsideFences,
-  findSection,
-  logDebug,
-  NFR_SPEC_ID_RE,
-  normalizeRelPath,
-  parseAcceptanceCriteriaRows,
-  parseContextFileToIdMap,
-  parseScopeTableRows,
-  parseSpecFrontmatter,
-  readPlanAndPhaseTokens,
-  resolveScopeRowLinks,
-  resolveSpecPaths,
-} from './shared.js';
+import { loadSpecProject } from './project.js';
+import { compareCodePoints, findSection } from './markdown.js';
+import { logDebug } from './log.js';
+import { isExtId, NFR_SPEC_ID_RE } from './ids.js';
+import { collectScopeTokenBuckets, parseScopeTableRows, resolveScopeRowLinks } from './scope.js';
+import { collectActivePlanFiles, readPlanAndPhaseTokens, type PlanTokenRecord } from './plan-scan.js';
 import { parseRoadmapMilestones, resolveRoadmapMilestone } from './roadmap.js';
-import { isAcId, isCapId, isExtId } from './ids.js';
+
+/** Read every active plan once and aggregate the task/done/pending tokens used for coverage. */
+async function collectPlanTokenAggregates(
+  canonicalRoot: string,
+  paths: SpecPaths,
+): Promise<{
+  planTokenRecords: PlanTokenRecord[];
+  allPlanTaskTokens: Set<string>;
+  allDoneTokens: Set<string>;
+  allPendingTokens: Set<string>;
+}> {
+  const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
+  const phaseContentCache = new Map<string, string>();
+  const planTokenRecords = await Promise.all(
+    planFiles.map(file => readPlanAndPhaseTokens(canonicalRoot, file, undefined, phaseContentCache)),
+  );
+  const allPlanTaskTokens = new Set<string>();
+  const allDoneTokens = new Set<string>();
+  const allPendingTokens = new Set<string>();
+  for (const planRec of planTokenRecords) {
+    for (const tok of planRec.taskAndPhaseTokens) {
+      allPlanTaskTokens.add(tok);
+    }
+    for (const tok of planRec.doneTokens) {
+      allDoneTokens.add(tok);
+    }
+    for (const tok of planRec.pendingTokens) {
+      allPendingTokens.add(tok);
+    }
+  }
+  return { planTokenRecords, allPlanTaskTokens, allDoneTokens, allPendingTokens };
+}
+
+/** Parse the roadmap once and resolve `--milestone` filters against its entries. */
+async function buildMilestoneFilter(
+  roadmapPath: string,
+  rawFilters: string[] | undefined,
+): Promise<{
+  roadmapMilestones: ReturnType<typeof parseRoadmapMilestones>;
+  rawMilestoneFilters: string[];
+  milestoneFilterEntries: Array<{ rawLower: string; resolvedLower?: string }>;
+}> {
+  const roadmapText = await readTextFile(roadmapPath);
+  const roadmapMilestones = roadmapText ? parseRoadmapMilestones(roadmapText) : [];
+  const rawMilestoneFilters = rawFilters?.map(m => m.trim()).filter(Boolean) ?? [];
+  const milestoneFilterEntries = rawMilestoneFilters.map(raw => {
+    const resolved = roadmapMilestones.length > 0 ? resolveRoadmapMilestone(roadmapMilestones, raw) : undefined;
+    return {
+      rawLower: raw.toLowerCase(),
+      resolvedLower: resolved ? resolved.name.toLowerCase() : undefined,
+    };
+  });
+  return { roadmapMilestones, rawMilestoneFilters, milestoneFilterEntries };
+}
 
 /**
  * Build a deterministic CAP -> REQ/INV/NFR/EXT -> AC -> Plan Tasks traceability matrix.
@@ -40,21 +78,13 @@ export async function traceSpecs(
   specsDirOverride?: string,
   options: { strict?: boolean; milestones?: string[]; plannedOnly?: boolean } = {},
 ): Promise<SpecTraceReport> {
-  const canonicalRoot = await fs.realpath(projectDir);
-  const paths = await resolveSpecPaths(canonicalRoot, specsDirOverride);
-  const specsDirRel = normalizeRelPath(canonicalRoot, paths.specsDir);
-  const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
-  assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'traceSpecs');
-
-  const overviewRaw = discovered.overviewPath
-    ? (discovered.contentsByPath.get(discovered.overviewPath) ?? await readTextFile(discovered.overviewPath))
-    : null;
-  const overviewFm = overviewRaw ? parseSpecFrontmatter(overviewRaw) : null;
-  if (!discovered.overviewPath || overviewFm?.status?.toLowerCase() === 'superseded') {
+  const model = await loadSpecProject(projectDir, specsDirOverride, { assertReadableCaller: 'traceSpecs' });
+  const { canonicalRoot, paths, specsDirRel } = model;
+  if (!model.activeOverview) {
     logDebug('Spec traceability matrix inactive', {
       specsDir: specsDirRel,
-      reason: !discovered.overviewPath ? 'overview-missing' : 'overview-superseded',
-      contextCount: discovered.contextPaths.length,
+      reason: !model.overview ? 'overview-missing' : 'overview-superseded',
+      contextCount: model.discovered.contextPaths.length,
     });
     const hasGaps = paths.specPolicy === 'required';
     return {
@@ -80,64 +110,19 @@ export async function traceSpecs(
     };
   }
 
-  const declaredReqIds = new Set<string>();
-  const declaredAcIds = new Set<string>();
-  const overridesByRel = new Map<string, string[]>();
-  const allAcRows: Array<{ acId: string; linkedReqIds: string[]; category: string }> = [];
+  // The overview is the APP context: its AC table verifies global requirements, so the shared
+  // model includes it like any other context's AC table.
+  const declaredReqIds = model.declared.activeReqIds;
+  const declaredAcIds = model.declared.activeAcIds;
+  const allAcRows = model.acceptanceCriteria;
 
-  for (const absPath of [discovered.overviewPath, ...discovered.contextPaths]) {
-    const content = discovered.contentsByPath.get(absPath) ?? await readTextFile(absPath);
-    if (!content) continue;
-    const isOverview = absPath === discovered.overviewPath;
-    const rel = normalizeRelPath(canonicalRoot, absPath);
-    const fm = parseSpecFrontmatter(content);
-    if (!isOverview && fm?.status?.toLowerCase() === 'superseded') {
-      logDebug('Skipping superseded context in traceSpecs', { file: rel });
-      continue;
-    }
-    for (const id of extractDeclaredSpecIds(content, isOverview)) {
-      if (isAcId(id)) {
-        declaredAcIds.add(id);
-      } else if (!isCapId(id)) {
-        declaredReqIds.add(id);
-      }
-    }
-    // The overview is the APP context: its AC table verifies global requirements, so it is
-    // scanned like any other context's AC table.
-    if (!isOverview && fm && fm.overrides.length > 0) overridesByRel.set(rel, fm.overrides);
-    allAcRows.push(...parseAcceptanceCriteriaRows(extractSectionsOutsideFences(content), rel));
-  }
+  const { planTokenRecords, allPlanTaskTokens, allDoneTokens, allPendingTokens } =
+    await collectPlanTokenAggregates(canonicalRoot, paths);
 
-  const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
-  const phaseContentCache = new Map<string, string>();
-  const planTokenRecords = await Promise.all(
-    planFiles.map(file => readPlanAndPhaseTokens(canonicalRoot, file, undefined, phaseContentCache)),
-  );
-
-  const overviewContent = overviewRaw ?? '';
-  const overviewSections = extractSectionsOutsideFences(overviewContent);
   // A context's `overrides` frontmatter removes the named global APP requirements from its
-  // own required set: the context explicitly departs from them. Other contexts keep following
-  // the global rule.
-  const overviewContextFileToId = parseContextFileToIdMap(overviewSections);
-  // Key every override file by all of its aliases (context ID, slug, file name) and merge
-  // collisions, so an inconsistent Context column or a second file for the same context
-  // cannot silently drop an override.
-  const overridesByContext = new Map<string, Set<string>>();
-  const addOverrides = (key: string, overrideIds: string[]): void => {
-    if (!key) return;
-    const target = overridesByContext.get(key) ?? new Set<string>();
-    for (const id of overrideIds) target.add(id);
-    overridesByContext.set(key, target);
-  };
-  for (const [rel, overrideIds] of overridesByRel) {
-    const fileBase = path.basename(rel).toLowerCase();
-    const slug = fileBase.replace(/^\d+-/, '').replace(/\.md$/, '');
-    const contextId = overviewContextFileToId.get(fileBase) ?? slug;
-    for (const key of new Set([contextId, slug, fileBase, fileBase.replace(/\.md$/, '')])) {
-      addOverrides(key.toLowerCase(), overrideIds);
-    }
-  }
+  // own required set; the shared model keys them by every context alias and merges collisions.
+  const overridesByContext = model.overridesByContext;
+  const overviewSections = model.activeOverview.sections;
   const scopeSection = findSection(overviewSections, 'scope-register', /Master Scope Register/i);
   const parsedOverviewScope = parseScopeTableRows(scopeSection, true);
   const scopeRows = parsedOverviewScope.rows;
@@ -165,33 +150,8 @@ export async function traceSpecs(
     }
   }
 
-  const allPlanTaskTokens = new Set<string>();
-  const allDoneTokens = new Set<string>();
-  const allPendingTokens = new Set<string>();
-  for (const planRec of planTokenRecords) {
-    for (const tok of planRec.taskAndPhaseTokens) {
-      allPlanTaskTokens.add(tok);
-    }
-    for (const tok of planRec.doneTokens) {
-      allDoneTokens.add(tok);
-    }
-    for (const tok of planRec.pendingTokens) {
-      allPendingTokens.add(tok);
-    }
-  }
-
-  const roadmapText = await readTextFile(paths.roadmapPath);
-  const roadmapMilestones = roadmapText ? parseRoadmapMilestones(roadmapText) : [];
-  const rawMilestoneFilters = options.milestones
-    ?.map(m => m.trim())
-    .filter(Boolean) ?? [];
-  const milestoneFilterEntries = rawMilestoneFilters.map(raw => {
-    const resolved = roadmapMilestones.length > 0 ? resolveRoadmapMilestone(roadmapMilestones, raw) : undefined;
-    return {
-      rawLower: raw.toLowerCase(),
-      resolvedLower: resolved ? resolved.name.toLowerCase() : undefined,
-    };
-  });
+  const { roadmapMilestones, rawMilestoneFilters, milestoneFilterEntries } =
+    await buildMilestoneFilter(paths.roadmapPath, options.milestones);
   const matchedFilterIndexes = new Set<number>();
 
   const referencedAcIds = new Set<string>();
@@ -465,7 +425,7 @@ export async function traceSpecs(
     (_, idx) => !matchedFilterIndexes.has(idx),
   );
   const warnings: SpecTraceWarning[] = [];
-  if (overviewRaw && !scopeSection) {
+  if (!scopeSection) {
     warnings.push({
       code: 'spec-trace-scope-missing',
       message: '00-overview.md has no Master Scope Register section; capability coverage cannot be traced.',
@@ -498,7 +458,7 @@ export async function traceSpecs(
     ? summary.mvpPartial - summary.mvpUnplanned
     : summary.mvpPartial;
   const hasGaps =
-    (Boolean(overviewRaw) && !scopeSection) ||
+    !scopeSection ||
     scopeTableUnparseable ||
     summary.mvpUnlinked > 0 ||
     relevantPartialCount > 0 ||

@@ -648,12 +648,7 @@ function scanPositivePlanContent(
  * Extract positive `SPEC-*` tokens and checklist completion state from a plan and its ultra phase files,
  * excluding `Deferred (Backlog)`, `Excluded (Out of Scope)`, and negative mentions.
  */
-export async function readPlanAndPhaseTokens(
-  canonicalRoot: string,
-  planFileAbs: string,
-  planContentOverride?: string,
-  phaseContentCache?: Map<string, string>,
-): Promise<{
+export interface PlanTokenRecord {
   planRel: string;
   inScopeTokens: Set<string>;
   reservedExtTokens: Set<string>;
@@ -663,7 +658,14 @@ export async function readPlanAndPhaseTokens(
   doneTokens: Set<string>;
   pendingTokens: Set<string>;
   phaseFiles: Array<{ fileRel: string; content: string }>;
-}> {
+}
+
+export async function readPlanAndPhaseTokens(
+  canonicalRoot: string,
+  planFileAbs: string,
+  planContentOverride?: string,
+  phaseContentCache?: Map<string, string>,
+): Promise<PlanTokenRecord> {
   const content = planContentOverride ?? (await readTextFile(planFileAbs)) ?? '';
   const planRel = normalizeRelPath(canonicalRoot, planFileAbs);
   const inScopeTokens = new Set<string>();
