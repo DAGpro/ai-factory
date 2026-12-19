@@ -1,7 +1,7 @@
 import { createReview2Dir } from './spec-test-fixtures.mjs';
 // Split from scripts/test-aif-spec.mjs: original lines 2973-3946.
 export async function runPart4(ctx) {
-  const { TEMP_DIR, analyzeSpecImpact, assert, checkPlanSpecPins, checkSpecs, cliPath, computeSpecHash, execFileSync, exitCodeFromError, fs, isActiveSpecContent, os, parseSpecFrontmatter, path, pinPlanSpecContext, read, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
+  const { TEMP_DIR, analyzeSpecImpact, assert, checkPlanSpecPins, checkSpecs, cliPath, computeSpecHash, execFileSync, exitCodeFromError, fs, isActiveSpecContent, parseSpecFrontmatter, path, pinPlanSpecContext, read, runSpecCliInProcess, traceSpecs, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
   const roadmapEntrypoint = read('skills/aif-roadmap/SKILL.md');
 
   const singularPlanDir = path.join(TEMP_DIR, 'singular-task-plan-trace');

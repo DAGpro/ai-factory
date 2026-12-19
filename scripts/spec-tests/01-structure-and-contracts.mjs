@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 70-1043.
 export async function runPart1(ctx) {
-  const { Command, ROADMAP_REFS, ROOT_DIR, TEMP_DIR, WORKFLOW_SKILLS, assert, checkSpecs, computeSpecHash, createSpecCliRunner, execFileSync, exitCodeFromError, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills, isActiveSpecContent, isInsideProject, normalizeSpecForHash, os, parseSpecFrontmatter, path, read, registerSpecCommands, spawnSync, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
+  const { Command, ROADMAP_REFS, ROOT_DIR, TEMP_DIR, WORKFLOW_SKILLS, assert, checkSpecs, computeSpecHash, createSpecCliRunner, execFileSync, exitCodeFromError, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills, isActiveSpecContent, isInsideProject, normalizeSpecForHash, os, parseSpecFrontmatter, path, read, registerSpecCommands, spawnSync, ensureSpecProject, ensureSpecsDir, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
   const expectedSpecBarrelExports = [
     'SPEC_FINDING_CODES', 'SPEC_PIN_WARNING_CODES', 'SPEC_TRACE_WARNING_CODES', 'analyzeSpecImpact',
     'checkPlanSpecPins', 'checkSpecs', 'compareCodePoints', 'computeSpecHash', 'detectDependencyCycles',

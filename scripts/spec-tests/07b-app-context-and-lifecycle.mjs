@@ -1,35 +1,27 @@
 // Split from 07-review-audit-regressions.mjs: sections 60-77.
-import { createSpecFixtures, pinRef } from './07-fixtures.mjs';
+import { createSpecFixtures, pinRef } from './spec-test-fixtures.mjs';
 
 export async function runPart7b(ctx) {
   const {
     TEMP_DIR,
-    analyzeSpecImpact,
     assert,
-    checkPlanSpecPins,
     checkSpecs,
     computeSpecHash,
-    countOpenQuestions,
     ensureSpecProject,
-    ensureSpecsDir,
     extractSectionsOutsideFences,
     extractDeclaredSpecIds,
     extractSpecTokens,
     fs,
-    getSpecStatus,
     isAcId,
     isCapId,
     isExtId,
     normalizeSpecForHash,
     parseAcceptanceCriteriaRows,
-    parsePlanSpecContext,
     path,
     pinPlanSpecContext,
-    readPlanAndPhaseTokens,
     runSpecCliInProcess,
     SPEC_ID_EXACT_RE,
     traceSpecs,
-    writeConfig,
     writePlanFile,
     writeRoadmap,
     writeSpecFile,

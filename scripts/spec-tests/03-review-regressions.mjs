@@ -1,7 +1,7 @@
-import { createSupOverviewDir, IDENTITY_PLAN_REL as identityPlanRel } from './spec-test-fixtures.mjs';
+import { createSupOverviewDir, extensionTable, IDENTITY_PLAN_REL as identityPlanRel } from './spec-test-fixtures.mjs';
 // Split from scripts/test-aif-spec.mjs: original lines 2006-2972.
-export async function runPart3(ctx) {
-  const { TEMP_DIR, assert, checkSpecs, cliPath, computeSpecHash, execFileSync, exitCodeFromError, fs, getSpecStatus, normalizeSpecForHash, os, path, pinPlanSpecContext, runSpecCliInProcess, scopedDir, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
+export async function runPart3(ctx, { scopedDir }) {
+  const { TEMP_DIR, assert, checkSpecs, cliPath, computeSpecHash, execFileSync, exitCodeFromError, fs, getSpecStatus, normalizeSpecForHash, os, path, pinPlanSpecContext, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
 
   //     (b) checklist items under ### Out of Scope, negative parent bullets, or ## Definition of Done must not leak
   const checklistLeakDir = path.join(TEMP_DIR, 'checklist-leak-fixture');
@@ -58,10 +58,7 @@ supersedes: [spec-core]
 <!-- aif:spec-mode:modular -->
 ## 4. Layer 3 — Extensions
 <!-- aif:section:extensions -->
-| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
-|---|---|---|---|---|---|
-| \`SPEC-RETIRED-CAP-001\` | Retired | \`[MVP]\` | \`SPEC-RETIRED-REQ-001\` | — | Replaced |
-## 6. Requirements
+${extensionTable(['\`SPEC-RETIRED-CAP-001\` | Retired | \`[MVP]\` | \`SPEC-RETIRED-REQ-001\` | — | Replaced'])}## 6. Requirements
 - \`SPEC-RETIRED-REQ-001\` [MVP]: THE SYSTEM SHALL stop.
 `);
   writeRoadmap(checklistLeakDir, '- [ ] **M1** — Core\n');
@@ -1023,7 +1020,6 @@ Specs:
     ],
     `Flagless spec pin refresh must report skipped superseded/missing refs, got: ${JSON.stringify(partialRefreshOut.skipped)}`,
   );
-  Object.assign(ctx, { extDepsPlanRel: extDepsPlanRel, extOnlyDir: extOnlyDir });
 
   const pruneCheckRes = await runSpecCliInProcess(scopedDir, ['pin', '--check', '--all-plans', '--prune', '--json']);
   assert.equal(pruneCheckRes.status, 1, '--prune must be rejected together with --check');

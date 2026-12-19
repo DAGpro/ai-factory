@@ -1,5 +1,4 @@
-import { createSupOverviewDir } from './spec-test-fixtures.mjs';
-import { createReview2Dir } from './spec-test-fixtures.mjs';
+import { createReview2Dir, createSupOverviewDir } from './spec-test-fixtures.mjs';
 // Split from scripts/test-aif-spec.mjs: original lines 3947-4903.
 export async function runPart5(ctx) {
   const { SPEC_FINDING_CODES, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, cliPath, computeSpecHash, countOpenQuestions, execFileSync, extractSectionsOutsideFences, findSection, fs, normalizeSpecForHash, parseSpecFrontmatter, path, pinPlanSpecContext, read, readPlanAndPhaseTokens, resolveSpecInputPath, resolveSpecProjectRoot, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;

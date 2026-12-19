@@ -1,7 +1,7 @@
 import { createTracePinDir, IDENTITY_PLAN_REL as identityPlanRel } from './spec-test-fixtures.mjs';
 // Split from scripts/test-aif-spec.mjs: original lines 1044-2005.
 export async function runPart2(ctx) {
-  const { TEMP_DIR, assert, checkSpecs, cliPath, execFileSync, exitCodeFromError, fs, path, pinPlanSpecContext, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
+  const { TEMP_DIR, assert, checkSpecs, cliPath, execFileSync, exitCodeFromError, fs, path, pinPlanSpecContext, traceSpecs, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } = ctx;
   const tracePinDir = createTracePinDir(ctx, 'trace-pin-fixture');
   writeSpecFile(tracePinDir, '01-auth.md', `---
 id: spec-auth
@@ -1029,5 +1029,5 @@ version: 1.0.0
     !scopedCheck.findings.some(f => f.file === identityPlanRel && f.code === 'spec-ref-missing'),
     `checkSpecs must accept active external spec pinned via --specs, got: ${JSON.stringify(scopedCheck.findings)}`,
   );
-  Object.assign(ctx, { scopedDir: scopedDir });
+  return { scopedDir };
 }

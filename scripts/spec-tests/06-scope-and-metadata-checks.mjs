@@ -1,7 +1,7 @@
 import { createLineDiagDir } from './spec-test-fixtures.mjs';
 // Split from scripts/test-aif-spec.mjs: original lines 4904-5884.
 export async function runPart6(ctx) {
-  const { ROOT_DIR, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, computeSpecHash, execFileSync, extractSectionsOutsideFences, findLineNumber, findMalformedAcceptanceCriteriaRows, fs, parseAcceptanceCriteriaRows, path, pinPlanSpecContext, read, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
+  const { ROOT_DIR, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, computeSpecHash, execFileSync, expectNoFinding, extractSectionsOutsideFences, findFinding: findFindingShared, findLineNumber, findMalformedAcceptanceCriteriaRows, fs, parseAcceptanceCriteriaRows, parseCliJson, path, pinPlanSpecContext, read, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
   const lineDiagDir = createLineDiagDir(ctx, 'line-diagnostics');
   const reportSchema = JSON.parse(read('schemas/spec-reports.schema.json'));
   writeSpecFile(lineDiagDir, '01-core.md', `---
@@ -35,7 +35,7 @@ version: 1.0.0
   );
   const lineDiagReport = await checkSpecs(lineDiagDir);
   const findFinding = (code, fileSuffix) =>
-    lineDiagReport.findings.find(f => f.code === code && (!fileSuffix || f.file?.endsWith(fileSuffix)));
+    findFindingShared(lineDiagReport, code, f => !fileSuffix || f.file?.endsWith(fileSuffix));
 
   const malformedOverview = findFinding('spec-malformed-table', '00-overview.md');
   assert.equal(malformedOverview?.line, 13, `Expected overview malformed-table line 13, got ${malformedOverview?.line}`);
@@ -57,7 +57,7 @@ version: 1.0.0
   assert.ok(impactNoCtx.affectedPlans.includes('.ai-factory/plans/no-ctx.md'));
   const lineDiagJsonRes = await runSpecCliInProcess(lineDiagDir, ['check', '--json']);
   assert.equal(lineDiagJsonRes.status, 1);
-  assertMatchesSchema(JSON.parse(lineDiagJsonRes.stdout), reportSchema.$defs.SpecCheckReport, reportSchema.$defs, 'SpecCheckReport.lineDiagnostics');
+  assertMatchesSchema(parseCliJson(lineDiagJsonRes, 'spec check --json'), reportSchema.$defs.SpecCheckReport, reportSchema.$defs, 'SpecCheckReport.lineDiagnostics');
 
   // (r) parsePlanSpecContext ignores HTML-commented spec bullets inside ## Spec Context,
   //     and frontmatter graph findings report file & line
@@ -822,7 +822,7 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
     metadataGuardFindings.some(f => f.code === code && predicate(f));
   assert.ok(hasFinding('spec-orphan-requirement', f => f.id === 'SPEC-AUTH-REQ-004'),
     `Requirement without AC must warn, got: ${JSON.stringify(metadataGuardFindings)}`);
-  assert.ok(!hasFinding('spec-orphan-requirement', f => f.id === 'SPEC-AUTH-REQ-002'),
+  expectNoFinding(metadataGuardFindings, 'spec-orphan-requirement', f => f.id === 'SPEC-AUTH-REQ-002',
     'Deferred [Backlog] requirement must not be flagged as orphan');
   assert.ok(hasFinding('spec-invalid-ac-metadata', f => f.id === 'SPEC-AUTH-AC-002'),
     'Unknown AC Category must warn');

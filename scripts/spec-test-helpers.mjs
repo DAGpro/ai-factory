@@ -130,6 +130,43 @@ export function withContextGuards(context) {
 }
 
 /**
+ * Shared assertions for the spec test parts.
+ * `reportOrFindings` accepts a CLI/core report (anything with `findings`) or a findings array.
+ */
+export function findingsOf(reportOrFindings) {
+  return Array.isArray(reportOrFindings) ? reportOrFindings : (reportOrFindings?.findings ?? []);
+}
+
+export function findFinding(reportOrFindings, code, predicate = () => true) {
+  return findingsOf(reportOrFindings).find(finding => finding.code === code && predicate(finding));
+}
+
+/** Assert that a finding with `code` (and an optional predicate) exists; returns it. */
+export function expectFinding(reportOrFindings, code, predicate = () => true, label = '') {
+  const hit = findFinding(reportOrFindings, code, predicate);
+  assert.ok(
+    hit,
+    `${label ? `${label}: ` : ''}expected finding ${code}, got ${JSON.stringify(findingsOf(reportOrFindings).map(finding => finding.code))}`,
+  );
+  return hit;
+}
+
+/** Assert that no finding with `code` (and an optional predicate) exists. */
+export function expectNoFinding(reportOrFindings, code, predicate = () => true, label = '') {
+  const hit = findFinding(reportOrFindings, code, predicate);
+  assert.equal(hit, undefined, `${label ? `${label}: ` : ''}unexpected finding ${code}: ${JSON.stringify(hit)}`);
+}
+
+/** Parse captured CLI stdout as JSON, failing with the captured streams instead of a bare SyntaxError. */
+export function parseCliJson(result, label = '') {
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    assert.fail(`${label ? `${label}: ` : ''}CLI stdout is not JSON.\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
+  }
+}
+
+/**
  * Every spec-aware skill must authorize both hashing entrypoints: the CLI and the bundled helper.
  * Only the frontmatter `allowed-tools` line grants permissions - a prose mention must not pass.
  * With `{ readOnly: true }`, every `ai-factory spec` allowance must be a read-only subcommand.

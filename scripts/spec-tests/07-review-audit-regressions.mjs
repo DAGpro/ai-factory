@@ -1,7 +1,7 @@
 // Regression coverage for the four external reviews of feat/roadmap-ultra-specs:
 // pin content preservation, pin --check path validation, dependency pin completeness,
 // Contexts Map link validation, hash alias precision, and comment-aware counting.
-import { createSpecFixtures, pinRef } from './07-fixtures.mjs';
+import { createSpecFixtures, pinLine, pinRef, specHeader } from './spec-test-fixtures.mjs';
 import { runPart7b } from './07b-app-context-and-lifecycle.mjs';
 export async function runPart7(ctx) {
   const {
@@ -14,16 +14,13 @@ export async function runPart7(ctx) {
     countOpenQuestions,
     ensureSpecProject,
     ensureSpecsDir,
+    expectFinding,
     extractSectionsOutsideFences,
-    extractDeclaredSpecIds,
     extractSpecTokens,
     fs,
     getSpecStatus,
-    isAcId,
     isCapId,
-    isExtId,
     normalizeSpecForHash,
-    parseAcceptanceCriteriaRows,
     parsePlanSpecContext,
     path,
     pinPlanSpecContext,
@@ -1356,7 +1353,7 @@ owners: [team]
   writePlanFile(crossDir, 'guard.md', `# Plan
 ## Spec Context
 Specs:
-- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: ${'0'.repeat(64)}, Norm: v1)
+${pinLine('.ai-factory/specs/00-overview.md', { sha256: '0'.repeat(64) })}
 In-Scope Requirements: SPEC-CORE-CAP-001
 Extension Points Reserved: —
 Deferred (Backlog): SPEC-CORE-CAP-002 (Deferred item explanation)
@@ -1880,7 +1877,7 @@ depends_on: [spec-overview]
   // Duplicate frontmatter ids make dependency resolution fail closed instead of picking the first file.
   const dupIdDir = path.join(TEMP_DIR, 'pin-duplicate-id');
   ensureSpecProject(dupIdDir);
-  const dupHeader = (id, extra = '') => `---\nid: ${id}\ntype: spec\nstatus: accepted\nversion: 1.0.0\nowners: [product]\n${extra}---\n<!-- aif:spec-mode:modular -->\n`;
+  const dupHeader = (id, extra = '') => specHeader({ id, extra });
   writeSpecFile(dupIdDir, '00-overview.md', `${dupHeader('spec-overview')}## 5. Master Scope Register\n<!-- aif:section:scope-register -->\n| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |\n|---|---|---|---|---|---|---|\n`);
   writeSpecFile(dupIdDir, '01-consumer.md', `${dupHeader('spec-consumer', 'depends_on: [spec-dup]\n')}## 6. Requirements\n- \`SPEC-CONSUMER-REQ-001\` [MVP]: THE SYSTEM SHALL work.\n`);
   writeSpecFile(dupIdDir, '02-dup-a.md', `${dupHeader('spec-dup')}## 6. Requirements\n- \`SPEC-DUPA-REQ-001\` [MVP]: THE SYSTEM SHALL a.\n`);
@@ -2110,15 +2107,8 @@ version: "1.0.0, Status: superseded, SHA256: ${'0'.repeat(64)}"
   }
 
   // Every documented finding code has at least one asserted emission.
-  const specFixtureHeader = (id, status = 'accepted', extra = '') =>
-    `---\nid: ${id}\ntype: spec\nstatus: ${status}\nversion: 1.0.0\nowners: [product]\n${extra}---\n<!-- aif:spec-mode:modular -->\n`;
-  const assertFinding = async (dir, code, label) => {
-    const report = await checkSpecs(dir);
-    assert.ok(
-      report.findings.some(f => f.code === code),
-      `${label}: expected ${code}, got ${JSON.stringify(report.findings.map(f => f.code))}`,
-    );
-  };
+  const specFixtureHeader = (id, status = 'accepted', extra = '') => specHeader({ id, status, extra });
+  const assertFinding = async (dir, code, label) => expectFinding(await checkSpecs(dir), code, () => true, label);
 
   const invalidOverviewDir = path.join(TEMP_DIR, 'finding-invalid-overview');
   ensureSpecProject(invalidOverviewDir);
@@ -2319,8 +2309,7 @@ status: accepted
   // 34. Declarations vs references: overview mentions and coverage appendices are not duplicates.
   const declDir = path.join(TEMP_DIR, 'declaration-vs-reference');
   ensureSpecProject(declDir);
-  const declHeader = (id, extra = '') =>
-    `---\nid: ${id}\ntype: spec\nstatus: accepted\nowners: [product]\nversion: 1.0.0\n${extra}---\n<!-- aif:spec-mode:modular -->\n`;
+  const declHeader = (id, extra = '') => specHeader({ id, extra });
   writeSpecFile(declDir, '00-overview.md', `${declHeader('spec-overview')}
 ## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
