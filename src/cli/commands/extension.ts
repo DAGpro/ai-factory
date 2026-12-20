@@ -184,7 +184,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
     if (manifest?.mcpServers?.length) {
       const mcpKeys = manifest.mcpServers.map(s => s.key);
       for (const agent of config.agents) {
-        await removeExtensionMcpServers(projectDir, agent.id, mcpKeys);
+        await removeExtensionMcpServers(projectDir, agent.id, mcpKeys.map(key => ({ key })));
       }
     }
 

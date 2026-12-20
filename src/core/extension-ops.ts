@@ -513,9 +513,8 @@ export async function removePreviousExtensionState(
   await stripInjectionsForAllAgents(projectDir, agents, extensionName, oldManifest);
 
   if (oldManifest?.mcpServers?.length) {
-    const mcpKeys = oldManifest.mcpServers.map(server => server.key);
     for (const agent of agents) {
-      await removeExtensionMcpServers(projectDir, agent.id, mcpKeys);
+      await removeExtensionMcpServers(projectDir, agent.id, oldManifest.mcpServers);
     }
   }
 
@@ -548,9 +547,8 @@ async function cleanupPartialExtensionState(
   await stripInjectionsForAllAgents(projectDir, agents, extensionName, manifest);
 
   if (manifest.mcpServers?.length) {
-    const mcpKeys = manifest.mcpServers.map(server => server.key);
     for (const agent of agents) {
-      await removeExtensionMcpServers(projectDir, agent.id, mcpKeys);
+      await removeExtensionMcpServers(projectDir, agent.id, manifest.mcpServers);
     }
   }
 
