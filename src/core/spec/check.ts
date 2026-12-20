@@ -80,7 +80,7 @@ import {
 import { isInsideProject, normalizeRelPath } from './paths.js';
 import { logDebug } from './log.js';
 import { tryResolveExternalSpec } from './external.js';
-import { loadSpecProject } from './project.js';
+import { loadSpecProject, loadSpecProjectDiscovery } from './project.js';
 import { describeMissingPlanRef, evaluatePlanRefs, findPlanRefLine, PLAN_PIN_FINDING_CODES } from './plan-pin.js';
 import {
   extractRoadmapMilestoneDependencies,
@@ -744,7 +744,7 @@ function validateChangelogSections(context: {
         ...optionalLineProp(changelogLine),
         id,
         code: 'spec-changelog-unexpected-content',
-        message: 'Spec Changelog contains subsections, SPEC declarations, normative requirement text (EARS/SHALL/MUST), or non-changelog prose excluded from SHA-256 drift checks.',
+        message: 'Spec Changelog contains subsections, SPEC declarations, or non-changelog prose excluded from SHA-256 drift checks.',
       });
     }
   }
@@ -2489,7 +2489,8 @@ async function checkPlanSpecIntegrity(
  * Run deterministic read-only specification consistency, coverage, and plan-drift checks.
  */
 export async function checkSpecs(projectDir: string, specsDirOverride?: string): Promise<SpecCheckReport> {
-  const { canonicalRoot, paths, specsDirExists, discovered } = await loadSpecProject(
+  // Check consumes only the discovery inventory: skip building the parsed project indexes.
+  const { canonicalRoot, paths, specsDirExists, discovered } = await loadSpecProjectDiscovery(
     projectDir,
     specsDirOverride,
   );

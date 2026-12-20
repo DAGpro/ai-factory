@@ -258,7 +258,8 @@ export interface SpecPinCheckIssue {
     | 'unpinned'
     | 'invalid'
     | 'version-stale'
-    | 'dependency-pin-missing';
+    | 'dependency-pin-missing'
+    | 'unverified-pin';
   message: string;
 }
 

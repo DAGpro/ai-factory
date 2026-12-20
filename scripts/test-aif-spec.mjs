@@ -50,6 +50,7 @@ const {
   traceSpecs,
 } = await import('../dist/core/spec.js');
 const { findLineNumber, extractDeclaredSpecIds, extractSectionsOutsideFences, extractSpecTokens, findSection, findMalformedAcceptanceCriteriaRows, parseAcceptanceCriteriaRows, countOpenQuestions, readPlanAndPhaseTokens, SPEC_ID_EXACT_RE, isAcId, isCapId, isExtId } = await import('../dist/core/spec/shared.js');
+const { parseRoadmapMilestones, resolveRoadmapMilestone } = await import('../dist/core/spec/roadmap.js');
 
 const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-spec-test-'));
 
@@ -95,8 +96,8 @@ try {
     extractDeclaredSpecIds, extractSectionsOutsideFences, extractSpecTokens, findLineNumber, findSection,
     findMalformedAcceptanceCriteriaRows, getSpecStatus, isActiveSpecContent, isAcId, isCapId, isExtId,
     isInsideProject, normalizeSpecForHash, parseAcceptanceCriteriaRows, parsePlanSpecContext,
-    parseSpecFrontmatter, pinPlanSpecContext, readPlanAndPhaseTokens, registerSpecCommands,
-    resolveSpecInputPath, resolveSpecProjectRoot, traceSpecs,
+    parseRoadmapMilestones, parseSpecFrontmatter, pinPlanSpecContext, readPlanAndPhaseTokens,
+    registerSpecCommands, resolveRoadmapMilestone, resolveSpecInputPath, resolveSpecProjectRoot, traceSpecs,
   };
   const guardedCtx = withContextGuards(ctx);
   await runPart1(guardedCtx);

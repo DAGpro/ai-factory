@@ -50,7 +50,7 @@ Completeness is not approval. Transition `draft → accepted` only with an expli
 2. **Preflight:** the target must be `draft` (report and stop if already `accepted`; refuse `superseded`). Run `ai-factory spec check` (or the Mode U4 manual audit) and list remaining `Open Questions`, blocking `FAIL`s, and `WARN`s for the target.
 3. **Gate:** do not accept with blocking findings or open questions unless the user explicitly overrides with a documented rationale.
 4. **Propose:** show the exact transition(s), files, `version` bump, and `Spec Changelog` row (author/session, date, rationale). Ask for explicit confirmation.
-5. **Apply atomically:** set `status: accepted`, bump `version` and `updated`, append the changelog row, and update the `00-overview.md` Bounded Contexts Map status for accepted contexts. Do not reorder milestones or change scope here.
+5. **Apply atomically:** set `status: accepted`, bump `version` and `updated`, append the changelog row, and update the `00-overview.md` Bounded Contexts Map status for accepted contexts. Do not reorder milestones or change scope here. `status` participates in the normalized hash, so report affected pinned plans (`WARN [spec-drift]`) and recommend re-pinning them.
 6. **Non-interactive:** in `HANDOFF_MODE=1` or subagent runs, return the proposed transition as a blocker; never accept autonomously. `--dry-run` stops after step 4.
 
 ## 1.3 Idempotent `ROADMAP.md` Regeneration (`roadmap-sync`)

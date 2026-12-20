@@ -95,15 +95,20 @@ function emptyDiscoveredSpecFiles(): DiscoveredSpecFiles {
 }
 
 /**
- * Read and parse `paths.specs` once.
- * `assertReadableCaller` turns escaped/broken/unreadable symlinks into a thrown error with that
- * caller name; `check` omits it because it reports them as findings instead.
+ * Discovery half of `loadSpecProject`, for commands that only need the file inventory
+ * (no parsed indexes): avoids reading and indexing every spec twice.
  */
-export async function loadSpecProject(
+export async function loadSpecProjectDiscovery(
   projectDir: string,
   specsDirOverride?: string,
   options: { assertReadableCaller?: string } = {},
-): Promise<SpecProjectModel> {
+): Promise<{
+  canonicalRoot: string;
+  paths: SpecPaths;
+  specsDirRel: string;
+  specsDirExists: boolean;
+  discovered: DiscoveredSpecFiles;
+}> {
   const canonicalRoot = await fs.realpath(projectDir);
   const paths = await resolveSpecPaths(canonicalRoot, specsDirOverride);
   const specsDirRel = normalizeRelPath(canonicalRoot, paths.specsDir);
@@ -114,6 +119,21 @@ export async function loadSpecProject(
   if (options.assertReadableCaller) {
     assertDiscoveredSpecsReadable(canonicalRoot, discovered, options.assertReadableCaller);
   }
+  return { canonicalRoot, paths, specsDirRel, specsDirExists, discovered };
+}
+
+/**
+ * Read and parse `paths.specs` once.
+ * `assertReadableCaller` turns escaped/broken/unreadable symlinks into a thrown error with that
+ * caller name; `check` omits it because it reports them as findings instead.
+ */
+export async function loadSpecProject(
+  projectDir: string,
+  specsDirOverride?: string,
+  options: { assertReadableCaller?: string } = {},
+): Promise<SpecProjectModel> {
+  const { canonicalRoot, paths, specsDirRel, specsDirExists, discovered } =
+    await loadSpecProjectDiscovery(projectDir, specsDirOverride, options);
 
   const files: SpecFileRecord[] = [];
   const byRel = new Map<string, SpecFileRecord>();
@@ -202,10 +222,11 @@ export async function loadSpecProject(
     }
   }
 
-  // A context's `overrides` frontmatter departs from a global APP requirement. Key it by every
-  // alias (context ID, slug, file name) and merge collisions, so an inconsistent Context column
-  // or a second file for the same context cannot silently drop an override.
+  // A context's `overrides` frontmatter departs from a global APP requirement. Key it by the
+  // resolved context ID first, then by unambiguous aliases (slug, file name): two files that
+  // share a slug must not merge their overrides into each other.
   const overridesByContext = new Map<string, Set<string>>();
+  const aliasOwners = new Map<string, string>();
   const addOverrides = (key: string, overrideIds: string[]): void => {
     if (!key) return;
     const target = overridesByContext.get(key) ?? new Set<string>();
@@ -217,9 +238,12 @@ export async function loadSpecProject(
     if (overrideIds.length === 0) continue;
     const fileBase = path.basename(record.rel).toLowerCase();
     const slug = fileBase.replace(/^\d+-/, '').replace(/\.md$/, '');
-    const contextId = contextFileToId.get(fileBase) ?? slug;
+    const contextId = (contextFileToId.get(fileBase) ?? slug).toLowerCase();
     for (const key of new Set([contextId, slug, fileBase, fileBase.replace(/\.md$/, '')])) {
-      addOverrides(key.toLowerCase(), overrideIds);
+      const owner = aliasOwners.get(key);
+      if (owner !== undefined && owner !== contextId) continue;
+      aliasOwners.set(key, contextId);
+      addOverrides(key, overrideIds);
     }
   }
 

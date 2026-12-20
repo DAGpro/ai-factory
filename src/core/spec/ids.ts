@@ -78,9 +78,13 @@ export function extractSpecTokens(text: string): string[] {
     // `SPEC` inside one segment. Split `001SPEC` into `001` + `SPEC` so both IDs are recovered;
     // letter-led contexts (`MYSPEC`, `API`) are untouched.
     const parts: string[] = [];
-    for (const part of rawParts) {
+    for (let index = 0; index < rawParts.length; index += 1) {
+      const part = rawParts[index];
       const glued = part.match(/^(\d+)(SPEC)$/);
-      if (glued) parts.push(glued[1], glued[2]);
+      const previous = rawParts[index - 1];
+      // Only a tail that follows a kind segment is a glued next ID: `SPEC-2SPEC-REQ-001` has a
+      // legitimate digit-led context code and must stay one ID.
+      if (glued && previous !== undefined && SPEC_ID_KIND_SET.has(previous)) parts.push(glued[1], glued[2]);
       else parts.push(part);
     }
     if (parts.length < 3 || parts[0] !== 'SPEC' || !parts.some(p => DIGITS_RE.test(p))) continue;
@@ -97,9 +101,12 @@ export function extractSpecTokens(text: string): string[] {
           brokenAt = j - 1;
           break;
         }
+        // Once an ID is complete, a `SPEC` segment starts the next (possibly glued) ID: never
+        // merge two IDs. Keep scanning otherwise so the last kind+digits wins
+        // (`...-AC-001-REQ-002`), and keep a leading `SPEC` context segment legal.
+        if (parts[j - 1] === 'SPEC' && matchedEnd >= 0) break;
         if (SPEC_ID_KIND_SET.has(parts[j]) && DIGITS_RE.test(parts[j + 1])) {
           matchedEnd = j + 1;
-          break;
         }
       }
       if (matchedEnd >= 0) {

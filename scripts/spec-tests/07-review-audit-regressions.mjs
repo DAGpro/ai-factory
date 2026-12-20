@@ -22,9 +22,11 @@ export async function runPart7(ctx) {
     isCapId,
     normalizeSpecForHash,
     parsePlanSpecContext,
+    parseRoadmapMilestones,
     path,
     pinPlanSpecContext,
     readPlanAndPhaseTokens,
+    resolveRoadmapMilestone,
     runSpecCliInProcess,
     SPEC_ID_EXACT_RE,
     traceSpecs,
@@ -1070,7 +1072,6 @@ depends_on: [spec-overview]
   // 17. ROADMAP short-code `depends on M1`, trailing prose, dash-containing names, parenthesized deps, and indented sub-checkboxes.
   const {
     extractRoadmapMilestoneDependencies,
-    parseRoadmapMilestones,
   } = await import('../../dist/core/spec/roadmap.js');
   const roadmapWithSubtask = `# Project Roadmap
 
@@ -1967,6 +1968,24 @@ version: "1.0.0, Status: superseded, SHA256: ${'0'.repeat(64)}"
     'A closed HTML comment must keep hiding its content',
   );
 
+  // Inline-code tracking uses absolute offsets: an earlier fenced block must not shift them
+  // and turn an unclosed `<!--` into a comment that hides the rest of the plan.
+  const unclosedAfterFencePlan =
+    '```\nx\n```\n`literal` <!--\n## Spec Context\nSpecs:\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n';
+  assert.equal(findSpecContextSectionLines(unclosedAfterFencePlan).length, 1,
+    'A fenced block must not make an unclosed HTML comment hide ## Spec Context');
+  assert.equal(parsePlanSpecContext(unclosedAfterFencePlan).length, 1,
+    'A fenced block must not make an unclosed HTML comment hide pinned refs');
+  for (const [label, prefix] of [
+    ['tilde fence', '~~~\nx\n~~~\n'],
+    ['longer fence', '````\n```\nx\n````\n'],
+    ['multi-line inline span', '```\nx\n```\n`span\ncontinues` '],
+  ]) {
+    const plan = `${prefix}<!--\n## Spec Context\nSpecs:\n- \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n`;
+    assert.equal(findSpecContextSectionLines(plan).length, 1,
+      `A ${label} must not desynchronize unclosed-comment detection`);
+  }
+
   // A fence-looking line inside a closed HTML comment is literal text (CommonMark), so it must
   // not swallow the rest of the plan.
   const phantomFencePlan =
@@ -2853,6 +2872,148 @@ depends_on: [spec-overview]
     ).state,
     'ok',
     'A pin from the current normalization contract must stay ok',
+  );
+
+  // 60. An inline-code `<!--` is literal: it must not block pinning or hide changelog text from
+  // hash exclusion (and normative text after it must stay in the hash).
+  const codeSpanDir = path.join(TEMP_DIR, 'inline-code-comment');
+  ensureSpecProject(codeSpanDir);
+  writeOverview(codeSpanDir);
+  writeContext(codeSpanDir, '01-auth.md', 'spec-auth');
+  const codeSpanPlanRel = '.ai-factory/plans/inline-code-comment.md';
+  writePlanFile(codeSpanDir, 'inline-code-comment.md', `# Inline Code Comment Plan
+
+## Spec Context
+Specs:
+- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
+
+## Tasks
+- [ ] Task 1: document the \`<!--\` escape
+`);
+  await pinPlanSpecContext(codeSpanDir, codeSpanPlanRel);
+  const codeSpanPlan = fs.readFileSync(path.join(codeSpanDir, codeSpanPlanRel), 'utf8');
+  assert.ok(
+    codeSpanPlan.includes('## Spec Context'),
+    'Pinning a plan with an inline-code `<!--` must not be rejected as an unclosed comment',
+  );
+
+  const codeSpanSpec = `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+
+## Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL validate tokens.
+
+## 7. Spec Changelog
+<!-- aif:section:changelog -->
+- 1.0.0: documented \`<!--\` escape.
+`;
+  assert.equal(
+    computeSpecHash(codeSpanSpec),
+    computeSpecHash(codeSpanSpec.replace('documented `<!--` escape.', 'documented `<!--` escape, updated.')),
+    'A structured changelog after an inline-code `<!--` must stay out of the normalized hash',
+  );
+  assert.notEqual(
+    computeSpecHash(codeSpanSpec),
+    computeSpecHash(codeSpanSpec.replace('THE SYSTEM SHALL validate tokens.', 'THE SYSTEM SHALL reject tokens.')),
+    'Normative text after an inline-code `<!--` must stay in the normalized hash',
+  );
+
+  // 61. pin --check reports pin-like lines preserved outside the `Specs:` region as advisory
+  // `unverified-pin` (WARN) without failing the gate.
+  const unverifiedDir = path.join(TEMP_DIR, 'pin-unverified-line');
+  ensureSpecProject(unverifiedDir);
+  writeOverview(unverifiedDir);
+  writeContext(unverifiedDir, '01-auth.md', 'spec-auth');
+  const unverifiedPlanRel = '.ai-factory/plans/unverified-plan.md';
+  writePlanFile(unverifiedDir, 'unverified-plan.md', '# Unverified Plan\n\n## Spec Context\nSpecs:\n\n## Tasks\n- [ ] Task 1\n');
+  await pinPlanSpecContext(unverifiedDir, unverifiedPlanRel);
+  const unverifiedPlanPath = path.join(unverifiedDir, unverifiedPlanRel);
+  const unverifiedPlan = fs.readFileSync(unverifiedPlanPath, 'utf8').replace(
+    /## Spec Context\n/,
+    '## Spec Context\n- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n',
+  );
+  fs.writeFileSync(unverifiedPlanPath, unverifiedPlan);
+  const unverifiedCheck = await checkPlanSpecPins(unverifiedDir, unverifiedPlanRel);
+  assert.ok(
+    unverifiedCheck.issues.some(issue => issue.state === 'unverified-pin' && issue.line !== undefined),
+    `A pin-like line outside the Specs: region must be reported as unverified-pin, got: ${JSON.stringify(unverifiedCheck.issues)}`,
+  );
+  assert.equal(
+    unverifiedCheck.status,
+    'pass',
+    'unverified-pin is advisory and must not fail the pin gate',
+  );
+
+  // 62. Longest valid ID wins; glued IDs split; SPEC context segments stay legal.
+  assert.ok(
+    extractSpecTokens('SPEC-AUTH-AC-001-REQ-002').includes('SPEC-AUTH-AC-001-REQ-002'),
+    'A compound valid ID must not be truncated to its first kind segment',
+  );
+  assert.ok(
+    extractSpecTokens('SPEC-2SPEC-REQ-001').includes('SPEC-2SPEC-REQ-001'),
+    'A digit-led context segment must not be split as a glued ID',
+  );
+  const gluedTokens = extractSpecTokens('SPEC-AUTH-CAP-001-SPEC-AUTH-AC-001');
+  assert.ok(
+    gluedTokens.includes('SPEC-AUTH-CAP-001') && gluedTokens.includes('SPEC-AUTH-AC-001'),
+    `Glued IDs must yield both tokens: ${JSON.stringify(gluedTokens)}`,
+  );
+
+  // 63. Changelog rows keyed by Unreleased/TBD are structured entries (excluded from the hash).
+  const unreleasedChangelogSpec = `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+
+## Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL validate tokens.
+
+## 7. Spec Changelog
+<!-- aif:section:changelog -->
+| Version | Date | Change |
+|---|---|---|
+| Unreleased | pending | Next |
+`;
+  assert.equal(
+    computeSpecHash(unreleasedChangelogSpec),
+    computeSpecHash(unreleasedChangelogSpec.replace('| Next |', '| Next change |')),
+    'An Unreleased changelog table row must be structured and excluded from the hash',
+  );
+
+  // 64. Milestone resolution strips markdown/quote formatting from both sides.
+  const milestoneEntries = parseRoadmapMilestones('- [ ] **M1 `Core` Auth** - Login\n- [ ] **"Quoted" Milestone**\n');
+  assert.equal(
+    resolveRoadmapMilestone(milestoneEntries, 'M1 Core Auth')?.name,
+    'M1 `Core` Auth',
+    'A target without backticks must resolve a backticked milestone',
+  );
+  assert.equal(
+    resolveRoadmapMilestone(milestoneEntries, 'Quoted Milestone')?.name,
+    '"Quoted" Milestone',
+    'A target without quotes must resolve a quoted milestone',
+  );
+
+  // 65. An idempotent re-pin reports no rewrite warning.
+  const repinResult = await pinPlanSpecContext(codeSpanDir, codeSpanPlanRel);
+  assert.ok(
+    !(repinResult.warnings ?? []).some(warning => warning.code === 'spec-context-rewritten'),
+    `An unchanged re-pin must not warn about rewritten content: ${JSON.stringify(repinResult.warnings)}`,
+  );
+
+  // 66. `--specs ,` is a CLI error, not a silent "no selector".
+  const emptySpecsResult = await runSpecCliInProcess(unverifiedDir, ['pin', unverifiedPlanRel, '--specs', ',']);
+  assert.notEqual(emptySpecsResult.status, 0, 'An empty --specs list must fail instead of pinning the default set');
+  assert.ok(
+    `${emptySpecsResult.stdout}${emptySpecsResult.stderr}`.includes('empty list'),
+    'The CLI must explain the empty --specs selection',
   );
 
   await runPart7b(ctx);

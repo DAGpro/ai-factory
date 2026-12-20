@@ -59,7 +59,20 @@ interface PlanSpecContextBlockOptions {
   inScopeOverviewRows?: ScopeRow[];
   preserveExistingScope?: boolean;
   extraInScopeIds?: string[];
-  overriddenGlobals?: Array<{ id: string; file: string }>;
+  overriddenGlobals?: Array<{ id: string; files: string[] }>;
+}
+
+/**
+ * Strip characters that would break a single markdown line when a value is echoed into a plan:
+ * delimiters that could become a link, code span, HTML tag/comment, heading, or a new
+ * `Version:`/`Status:`/`SHA256:` metadata field.
+ */
+function sanitizeInline(value: string): string {
+  return value
+    .replace(/[\r\n]+/g, ' ')
+    .replace(/[`[\]()<>:;,]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+    .trim();
 }
 
 function buildPlanSpecContextBlock(options: PlanSpecContextBlockOptions): string {
@@ -96,16 +109,6 @@ function buildPlanSpecContextBlock(options: PlanSpecContextBlockOptions): string
       logDebug('[FIX] Ignored non-canonical scope lines in ## Spec Context', { ignoredScopeLines });
     }
   }
-
-  const sanitizeInline = (value: string): string =>
-    value
-      .replace(/[\r\n]+/g, ' ')
-      // Values here are echoed into plan markdown read by agents: drop delimiters that could
-      // turn the value into a link, code span, HTML tag/comment, heading, or a new
-      // `Version:`/`Status:`/`SHA256:` metadata field (comma/colon/semicolon separators).
-      .replace(/[`[\]()<>:;,]/g, '')
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
-      .trim();
 
   const mvpInScopeIds: string[] = [];
   const mvpInScopeSeen = new Set<string>();
@@ -189,7 +192,7 @@ function buildPlanSpecContextBlock(options: PlanSpecContextBlockOptions): string
   // contexts override so the reader sees both rules and their relationship.
   const overriddenLine = overriddenGlobals.length > 0
     ? `Overridden Global Requirements: ${overriddenGlobals
-        .map(o => `${sanitizeInline(o.id)} (${sanitizeInline(path.basename(o.file))})`)
+        .map(o => `${sanitizeInline(o.id)} (${o.files.map(f => sanitizeInline(path.basename(f))).join(', ')})`)
         .join(', ')}`
     : null;
 
@@ -326,6 +329,17 @@ function buildPinnedSpecEntries(
  * Deterministically generate or update a plan's `## Spec Context` block with current versions,
  * statuses, and normalized SHA-256 digests (following transitive `depends_on`).
  */
+/**
+ * A bullet that carries a `.md` spec reference with optional pin metadata. Shared by the pin
+ * writer (preservation) and `pin --check` (unverified-line reporting) so both classify alike.
+ */
+function isPinLikeSpecContextLine(line: string): boolean {
+  return (
+    /^\s*[-*+]\s+`[^`]+\.md`/.test(line) ||
+    /^\s*[-*+]\s+[^\s`]+\.md\s*(?:\([^)]*\))?\s*$/.test(line)
+  );
+}
+
 export async function pinPlanSpecContext(
   projectDir: string,
   planTarget: string,
@@ -788,9 +802,6 @@ export async function pinPlanSpecContext(
     };
     // Parsed references are regenerated canonically; keeping their raw line too would duplicate
     // them. Cover both the backticked form and the lenient no-backtick fallback from plan-scan.
-    const isPinLikeSpecContextLine = (line: string): boolean =>
-      /^\s*[-*+]\s+`[^`]+\.md`/.test(line) ||
-      /^\s*[-*+]\s+[^\s`]+\.md\s*(?:\([^)]*\))?\s*$/.test(line);
     let normalizedPinLines = 0;
     const refRegion = findSpecContextRefRegion(scannedLines, specCtxStartLine);
     const parsedRefFiles = new Set(existingRefs.map(ref => ref.specFile));
@@ -833,7 +844,13 @@ export async function pinPlanSpecContext(
       const allCandidatesParsed =
         candidateFiles.length > 0 && candidateFiles.every(file => parsedRefFiles.has(file));
       if (!inSubsection && isPinLikeSpecContextLine(line) && inRefRegion && allCandidatesParsed) {
-        normalizedPinLines += 1;
+        // Only a line that differs from the canonical rendering is a rewrite: an idempotent
+        // re-pin must not warn that content was "rewritten".
+        const canonicalPin = pinned.find(p => line.trim().startsWith(`- \`${p.file}\``));
+        const canonicalRendering = canonicalPin
+          ? `- \`${canonicalPin.file}\` (Version: ${sanitizeInline(canonicalPin.version)}, Status: ${sanitizeInline(canonicalPin.status)}, SHA256: ${canonicalPin.sha256}, Norm: ${SPEC_HASH_NORMALIZATION_VERSION})`
+          : undefined;
+        if (line.trim() !== canonicalRendering) normalizedPinLines += 1;
         continue;
       }
       if (!inSubsection && isPinLikeSpecContextLine(line)) {
@@ -868,16 +885,18 @@ export async function pinPlanSpecContext(
     }
   }
 
-  const overriddenGlobals: Array<{ id: string; file: string }> = [];
-  const seenOverriddenGlobal = new Set<string>();
+  const overriddenFilesById = new Map<string, string[]>();
   for (const rel of orderedRels) {
     if (isOverviewSpecFile(rel)) continue;
     for (const id of specByRel.get(rel)?.fm?.overrides ?? []) {
-      if (seenOverriddenGlobal.has(id)) continue;
-      seenOverriddenGlobal.add(id);
-      overriddenGlobals.push({ id, file: rel });
+      const files = overriddenFilesById.get(id) ?? [];
+      if (!files.includes(rel)) files.push(rel);
+      overriddenFilesById.set(id, files);
     }
   }
+  // One entry per overridden global, listing every overriding context (not just the first):
+  // de-duplicating by ID hid the second file that removes the requirement.
+  const overriddenGlobals = [...overriddenFilesById].map(([id, files]) => ({ id, files }));
 
   const canonicalSpecContextBlock = buildPlanSpecContextBlock({
     pinned,
@@ -1097,6 +1116,31 @@ export async function checkPlanSpecPins(
         message: `Plan contains ${specContextSectionCount} ## Spec Context sections; only the first is checked. Merge them into one.`,
       });
     }
+    if (specContextSectionCount >= 1) {
+      // Pin-like lines outside the `Specs:` region are preserved by the writer but never
+      // parsed: report them so a stale pin cannot hide there silently.
+      const scannedLines = scanMarkdownLines(planContent);
+      const headingIndex = specContextSectionLines[0] - 1;
+      const refRegion = findSpecContextRefRegion(scannedLines, headingIndex);
+      if (refRegion) {
+        const nextHeading = scannedLines.findIndex(
+          (entry, idx) => idx > headingIndex && !entry.inFence && /^ {0,3}##\s+/.test(entry.outside),
+        );
+        const sectionEnd = nextHeading < 0 ? scannedLines.length : nextHeading;
+        for (let i = headingIndex + 1; i < sectionEnd; i += 1) {
+          if (i >= refRegion.start && i < refRegion.end) continue;
+          const entry = scannedLines[i];
+          if (entry.inFence || entry.outside.trim() === '') continue;
+          if (!isPinLikeSpecContextLine(entry.outside)) continue;
+          issues.push({
+            planFile: planRel,
+            line: i + 1,
+            state: 'unverified-pin',
+            message: 'Pin-like line outside the "Specs:" region is preserved but never verified; move it under "Specs:" or delete it.',
+          });
+        }
+      }
+    }
 
     if (refs.length === 0) {
       if (!isStandaloneFastOrFix && requiresSpecContext && hasActiveSpecSuite) {
@@ -1173,7 +1217,8 @@ export async function checkPlanSpecPins(
   }
 
   return {
-    status: issues.length > 0 ? 'fail' : 'pass',
+    // `unverified-pin` is advisory: it never hides a blocking issue but must not fail the gate.
+    status: issues.some(issue => issue.state !== 'unverified-pin') ? 'fail' : 'pass',
     specsDir: specsDirRel,
     checkedPlans,
     issues,

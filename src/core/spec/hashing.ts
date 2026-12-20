@@ -25,7 +25,7 @@ export const SPEC_HASH_NORMALIZATION_VERSION = 'v1';
 // A changelog entry starts with a version or a date (`1.2.3`, `v1.2.3`, `[1.2.3]`,
 // `2026-12-15`, `15.12.2026`). Free-form prose is not a changelog entry and stays in the hash.
 const CHANGELOG_ENTRY_RE =
-  /^(?:\[)?v?\d+(?:\.\d+){0,3}(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}/i;
+  /^(?:\[)?v?\d+(?:\.\d+){0,3}(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|(?:unreleased|tbd|wip|pending)\b/i;
 
 /**
  * True when every line of a changelog block is a recognized entry: version/date bullets with
@@ -42,7 +42,7 @@ export function isStructuredChangelogLines(lines: string[]): boolean {
   // bullet regex is not enough here: a context label like `01-auth: ...` also starts with
   // digits and a dash but is not a release.
   const tableEntryRe =
-    /^(?:\[)?v?\d+(?:\.\d+)+(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}/i;
+    /^(?:\[)?v?\d+(?:\.\d+)+(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|(?:unreleased|tbd|wip|pending)\b/i;
   const tableRowHasEntry = (row: string): boolean => {
     const firstCell = row.split('|').map(cell => cell.trim()).find(Boolean) ?? '';
     return tableEntryRe.test(firstCell);

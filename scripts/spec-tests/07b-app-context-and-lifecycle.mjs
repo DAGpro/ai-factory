@@ -568,6 +568,10 @@ depends_on: [spec-overview]
     appNfrCapWithAc?.linkedAcs.includes('SPEC-APP-AC-001'),
     'The APP AC from the overview table must resolve through the scope register',
   );
+  assert.ok(
+    !appNfrTraceWithAc.orphanAcs.includes('SPEC-APP-AC-001'),
+    `An APP AC whose global requirement is declared must not be an orphan: ${JSON.stringify(appNfrTraceWithAc.orphanAcs)}`,
+  );
 
   // 76. A context can override a global APP requirement for itself only.
   writePlanFile(appNfrDir, 'app-plan.md', `# APP Plan
@@ -619,6 +623,10 @@ depends_on: [spec-overview]
   assert.ok(
     appPlanPinnedText.includes('Overridden Global Requirements: SPEC-APP-NFR-001'),
     `The pinned plan must state which global requirement is overridden: ${appPlanPinnedText}`,
+  );
+  assert.ok(
+    /Overridden Global Requirements: SPEC-APP-NFR-001 \(01-auth\.md\)/.test(appPlanPinnedText),
+    `The overridden line must name every overriding context file: ${appPlanPinnedText}`,
   );
 
   // 76b. Override matching tolerates an inconsistent Context column via the CAP ID segment.

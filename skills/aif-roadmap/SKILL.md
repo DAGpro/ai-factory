@@ -76,6 +76,8 @@ If `config.yaml` doesn't exist, use defaults: `.ai-factory/` for all artifact pa
 
 Parse leading mode and subcommand from `$ARGUMENTS`:
 
+- First strip a standalone `--dry-run` token and remember it for this run: it is a global flag, never a subcommand, `<target>`, `<slug>`, or notes text. Every writing mode below honors it by stopping before any write (including `.drafts/` checkpoints).
+
 - Leading `regular` token → strip `regular` and enter **Regular Mode** (overrides `workflow.roadmap_mode: ultra` for this run).
 - Leading `ultra` token → strip `ultra` and enter **Ultra Mode** (overrides `workflow.roadmap_mode: regular` for this run).
 - Exact `check` (without leading `ultra`) → enter **Regular Mode 3: Check Progress** (codebase scan against `ROADMAP.md` milestones; when active `paths.specs` exists, note `/aif-roadmap spec-check` if spec audit is also desired).
@@ -208,7 +210,7 @@ Workflow:
 2. Verify the target is active and `draft` (already `accepted` → report and stop; `superseded` → refuse). Run `ai-factory spec check` (or the Mode U4 manual audit) and list every remaining `Open Questions`, blocking `FAIL`, and `WARN` finding for the target.
 3. Do not accept while blocking findings or open questions remain: route the user to `update <target>` first unless they explicitly override with a documented rationale.
 4. Present the exact status transition(s), affected files, `version` bump, and the `Spec Changelog` entry (author/session, date, rationale). Require explicit user/owner confirmation; never infer approval from completeness.
-5. On approval: set `status: accepted`, bump `version`/`updated`, append the changelog entry, and mirror the status in the `00-overview.md` Bounded Contexts Map when a context changes. Acceptance never changes scope or milestone order (use `roadmap-sync` if it did).
+5. On approval: set `status: accepted`, bump `version`/`updated`, append the changelog entry, and mirror the status in the `00-overview.md` Bounded Contexts Map when a context changes. Acceptance never changes scope or milestone order (use `roadmap-sync` if it did). Because `status` is part of the normalized spec hash, the final report must list active plans pinned to the target that will now hit `WARN [spec-drift]` and recommend re-pinning them (`/aif-improve` or the plan's pin step) before implementation continues.
 6. In `HANDOFF_MODE=1` or subagent runs, never accept autonomously: return the proposed transition as a blocker for the owner. With `--dry-run`, stop after step 4.
 
 ### Mode U8: Idempotent `ROADMAP.md` Regeneration (`roadmap-sync`)

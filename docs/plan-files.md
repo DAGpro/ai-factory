@@ -329,6 +329,8 @@ Exit codes:
 }
 ```
 
+An existing markdown artifact that cannot be read produces a `fail` finding instead of being silently dropped, and whitespace-only files are skipped entirely - they are neither audited nor counted in `markdown_without_metadata`.
+
 When a PR changes an artifact with downstream links, include an impact note that records the decision for each affected artifact:
 
 ```markdown
@@ -434,9 +436,13 @@ are preserved, including commas inside quoted names. `/aif-improve` retains the 
 implementation and verification assess completion of each linked milestone separately.
 Completed plans with still-open links remain pending reconciliation even after archiving.
 
-The English linkage/task headings and labels in examples are structural; artifact
-language still applies. Advisors and completion/verification recognize clear
-localized equivalents while preserving exact milestone names/IDs and task IDs.
+The English linkage/task headings and labels in examples are the machine-readable
+contract: spec tooling (`spec pin`, `spec check`, `pin --check`) recognizes only the
+canonical English structural headings (`## Tasks`, `Task <N>`, phase headings,
+`## Milestones`, `## Completed`, `and`/`or` connectors). Artifact language still applies
+to prose; translate those headings only if you accept that trace coverage and
+scope-leak detection will not see them. Advisors and completion/verification
+recognize clear localized equivalents while preserving exact milestone names/IDs and task IDs.
 Roadmap-next's copyable request carries the source path and every selection in an
 explicit ordered list; joining names into a prose description alone is insufficient.
 

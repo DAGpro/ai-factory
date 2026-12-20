@@ -522,7 +522,12 @@ export function registerSpecCommands(program: Command): void {
           } else {
             for (const issue of checkReport.issues) {
               const planLoc = formatFileLocation(issue.planFile, issue.line) ?? safeText(issue.planFile);
-              console.log(chalk.red(`FAIL [${issue.state}] ${planLoc}${issue.specFile ? ` (${stripControlChars(issue.specFile)})` : ''}: ${stripControlChars(issue.message)}`));
+              const text = `[${issue.state}] ${planLoc}${issue.specFile ? ` (${stripControlChars(issue.specFile)})` : ''}: ${stripControlChars(issue.message)}`;
+              if (issue.state === 'unverified-pin') {
+                console.log(chalk.yellow(`WARN ${text}`));
+              } else {
+                console.log(chalk.red(`FAIL ${text}`));
+              }
             }
           }
           if (checkReport.status === 'fail') {
@@ -545,6 +550,10 @@ export function registerSpecCommands(program: Command): void {
           if (fs.existsSync(path.resolve(cwd, value))) return [value];
           return value.split(',').map(part => part.trim()).filter(Boolean);
         });
+        if (expandedSpecs !== undefined && expandedSpecs.length === 0) {
+          // `--specs ,` would otherwise degrade to "no selector" and pin the default set.
+          throw new Error('--specs resolved to an empty list; pass at least one spec path.');
+        }
         const normalizedSpecs = expandedSpecs
           ? await Promise.all(expandedSpecs.map(s => resolveSpecInputPath(cwd, projectRoot, s)))
           : undefined;

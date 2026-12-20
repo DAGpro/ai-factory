@@ -65,18 +65,22 @@ export function resolveRoadmapMilestone(
   entries: RoadmapMilestoneEntry[],
   rawTarget: string,
 ): RoadmapMilestoneEntry | undefined {
-  const clean = rawTarget.replace(/`/g, '').trim().replace(/^["']|["']$/g, '').trim();
+  // Strip formatting from both sides: the ROADMAP entry keeps its markdown (`**M1 `Core`**`),
+  // while the target usually arrives copied without it.
+  const normalizeMilestoneLabel = (value: string): string =>
+    value.replace(/[`"']/g, '').trim();
+  const clean = normalizeMilestoneLabel(rawTarget);
   if (!clean) return undefined;
   const cleanLower = clean.toLowerCase();
 
-  const exact = entries.find(entry => entry.name.toLowerCase() === cleanLower);
+  const exact = entries.find(entry => normalizeMilestoneLabel(entry.name).toLowerCase() === cleanLower);
   if (exact) return exact;
 
   const escaped = clean.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const separatorPattern = CODE_PREFIX_RE.test(clean)
     ? new RegExp(`^${escaped}(?:[:—–-]|\\s+)(?=\\S)`, 'i')
     : new RegExp(`^${escaped}\\s*[:—–-]\\s*\\S`, 'i');
-  const prefixed = entries.filter(entry => separatorPattern.test(entry.name));
+  const prefixed = entries.filter(entry => separatorPattern.test(normalizeMilestoneLabel(entry.name)));
   return prefixed.length === 1 ? prefixed[0] : undefined;
 }
 

@@ -372,7 +372,7 @@
         "planFile": { "type": "string" },
         "line": { "type": "integer", "minimum": 1 },
         "specFile": { "type": "string" },
-        "state": { "enum": ["missing-context", "drift", "missing", "draft", "superseded", "unpinned", "invalid", "version-stale", "dependency-pin-missing"] },
+        "state": { "enum": ["missing-context", "drift", "missing", "draft", "superseded", "unpinned", "invalid", "version-stale", "dependency-pin-missing", "unverified-pin"] },
         "message": { "type": "string" }
       }
     },
