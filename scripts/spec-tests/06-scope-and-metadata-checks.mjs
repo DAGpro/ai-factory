@@ -1296,4 +1296,227 @@ depends_on: [spec-overview]
     'unlinked',
     'trace must report unlinked when no linked AC verifies the capability REQ',
   );
+
+  // (v) Cross-context depends_on milestone ordering is checked deterministically.
+  const ctxOrderDir = path.join(TEMP_DIR, 'spec-context-milestone-order');
+  ensureSpecProject(ctxOrderDir);
+  writeSpecFile(ctxOrderDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+| 02 | \`BILLING\` | [02-billing.md](02-billing.md) | Billing | Standard | \`accepted\` |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M1 |
+| \`SPEC-BILLING-CAP-001\` | \`BILLING\` | Invoice | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001\` | — | M2 |
+`);
+  const authOrderSpec = `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview, spec-billing]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core |
+
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL log in.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`;
+  const billingOrderSpec = `---
+id: spec-billing
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Layer 3 — Extensions
+<!-- aif:section:extensions -->
+| Cap ID | Capability | Status | Linked Reqs | Extension Point Contract | Rationale |
+|---|---|---|---|---|---|
+| \`SPEC-BILLING-CAP-001\` | Invoice | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001\` | — | Core |
+
+## 6. Behavioral Requirements
+- \`SPEC-BILLING-REQ-001\` [MVP]: THE SYSTEM SHALL issue invoices.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-BILLING-AC-001\` | \`SPEC-BILLING-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`;
+  writeSpecFile(ctxOrderDir, '01-auth.md', authOrderSpec);
+  writeSpecFile(ctxOrderDir, '02-billing.md', billingOrderSpec);
+  writeRoadmap(ctxOrderDir, `# Project Roadmap
+
+## Milestones
+
+- [ ] **M1 Auth** - Auth delivery (Specs: \`SPEC-AUTH-CAP-001\`)
+- [ ] **M2 Billing** - Billing delivery (Specs: \`SPEC-BILLING-CAP-001\`)
+`);
+  const ctxOrderCheck = await checkSpecs(ctxOrderDir);
+  assert.ok(
+    ctxOrderCheck.findings.some(
+      f => f.code === 'spec-milestone-dependency-order' && f.id === 'spec-auth' && f.message.includes('spec-billing'),
+    ),
+    `A context scheduled before a milestone of a context it depends_on must warn, got: ${JSON.stringify(ctxOrderCheck.findings)}`,
+  );
+  writeSpecFile(ctxOrderDir, '01-auth.md', authOrderSpec.replace('depends_on: [spec-overview, spec-billing]', 'depends_on: [spec-overview]'));
+  writeSpecFile(ctxOrderDir, '02-billing.md', billingOrderSpec.replace('depends_on: [spec-overview]', 'depends_on: [spec-overview, spec-auth]'));
+  const ctxOrderOk = await checkSpecs(ctxOrderDir);
+  assert.ok(
+    !ctxOrderOk.findings.some(f => f.code === 'spec-milestone-dependency-order'),
+    `Correct context dependency order must not warn, got: ${JSON.stringify(ctxOrderOk.findings)}`,
+  );
+
+  // (w) Deterministic EARS quality: vague wording and missing obligation keyword.
+  const earsDir = path.join(TEMP_DIR, 'spec-ears-quality');
+  ensureSpecProject(earsDir);
+  writeSpecFile(earsDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`CORE\` | [01-core.md](01-core.md) | Core | Standard | \`accepted\` |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | \`CORE\` | Login | \`[MVP]\` | \`SPEC-CORE-REQ-003, SPEC-CORE-AC-001\` | — | TBD |
+`);
+  writeSpecFile(earsDir, '01-core.md', `---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## 6. Behavioral Requirements
+- \`SPEC-CORE-REQ-001\` [MVP]: WHEN a user logs in, THE SYSTEM SHALL respond properly.
+- \`SPEC-CORE-REQ-002\` [MVP]: WHEN a user logs in, return a token.
+- \`SPEC-CORE-REQ-003\` [MVP]: WHEN a user logs in, THE SYSTEM SHALL return a token (HTTP 200).
+- \`SPEC-CORE-NFR-001\` [MVP]: [Context-specific pagination/limits rule]
+- \`SPEC-CORE-EXT-001\` [Backlog + extension point]: THE SYSTEM SHALL expose \`AuthPort\` without active implementation.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-003\` | \`Positive\` | **Given** fast input **When** submitted **Then** ok | \`unit\` |
+
+## 9. Spec Changelog
+<!-- aif:section:changelog -->
+| Version | Date | Author / Session | Summary |
+|---|---|---|---|
+| 1.0.0 | 2026-01-01 | test | Initial spec; quick delivery etc. |
+`);
+  writeSpecFile(earsDir, '02-legacy.md', `---
+id: spec-legacy
+type: spec
+status: superseded
+version: 1.0.0
+supersedes: [spec-core]
+---
+<!-- aif:spec-mode:modular -->
+## 6. Behavioral Requirements
+- \`SPEC-LEGACY-REQ-001\`: THE SYSTEM SHALL quickly work.
+`);
+  const earsCheck = await checkSpecs(earsDir);
+  const vagueFindings = earsCheck.findings.filter(f => f.code === 'spec-vague-wording');
+  assert.equal(vagueFindings.length, 1, `Only the live requirement with vague wording must warn, got: ${JSON.stringify(earsCheck.findings)}`);
+  assert.equal(vagueFindings[0].id, 'SPEC-CORE-REQ-001');
+  assert.equal(vagueFindings[0].line, 11, `Vague wording finding must point at the requirement line, got ${vagueFindings[0].line}`);
+  const earsFindings = earsCheck.findings.filter(f => f.code === 'spec-invalid-ears');
+  assert.equal(earsFindings.length, 1, `Only the REQ without SHALL must warn, got: ${JSON.stringify(earsCheck.findings)}`);
+  assert.equal(earsFindings[0].id, 'SPEC-CORE-REQ-002');
+
+  // (x) Supersede links are accepted in the documented direction: the replacement declares supersedes.
+  const supersedeDirectionDir = path.join(TEMP_DIR, 'spec-supersede-direction');
+  ensureSpecProject(supersedeDirectionDir);
+  writeSpecFile(supersedeDirectionDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-auth.md](01-auth.md) | Auth | Standard | \`accepted\` |
+| 02 | \`OLD\` | [02-old.md](02-old.md) | Legacy auth | Standard | \`superseded\` |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  const replacementSpec = `---
+id: spec-auth
+type: spec
+status: accepted
+version: 2.0.0
+owners: [product]
+depends_on: [spec-overview]
+supersedes: [spec-old]
+---
+<!-- aif:spec-mode:modular -->
+`;
+  writeSpecFile(supersedeDirectionDir, '01-auth.md', replacementSpec);
+  writeSpecFile(supersedeDirectionDir, '02-old.md', `---
+id: spec-old
+type: spec
+status: superseded
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+`);
+  const supersedeDirectionCheck = await checkSpecs(supersedeDirectionDir);
+  assert.ok(
+    !supersedeDirectionCheck.findings.some(f => f.code === 'spec-invalid-supersedes'),
+    `A superseded artifact whose replacement declares supersedes must not fail, got: ${JSON.stringify(supersedeDirectionCheck.findings)}`,
+  );
+  writeSpecFile(supersedeDirectionDir, '01-auth.md', replacementSpec.replace('supersedes: [spec-old]\n', ''));
+  const supersedeOrphanCheck = await checkSpecs(supersedeDirectionDir);
+  assert.ok(
+    supersedeOrphanCheck.findings.some(f => f.code === 'spec-invalid-supersedes' && f.id === 'spec-old'),
+    `A superseded artifact with no supersede link in either direction must fail, got: ${JSON.stringify(supersedeOrphanCheck.findings)}`,
+  );
 }

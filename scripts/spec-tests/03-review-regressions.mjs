@@ -545,7 +545,7 @@ depends_on: [spec-overview]
 | \`SPEC-TAG-CAP-001\` | Feature | \`[MVP]\` | \`SPEC-TAG-REQ-001, SPEC-TAG-AC-001\` | — | Ok |
 
 ## 6. Requirements
-- \`SPEC-TAG-REQ-001\` [MVP]: Rule.
+- \`SPEC-TAG-REQ-001\` [MVP]: THE SYSTEM SHALL apply the tag rule.
 ## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
 | AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
@@ -940,7 +940,7 @@ Text before the pre-heading marker.
 | \`SPEC-PRE-CAP-001\` | Item | \`[MVP]\` | \`SPEC-PRE-REQ-001, SPEC-PRE-AC-001\` | — | Active |
 
 ## 3. Requirements
-- \`SPEC-PRE-REQ-001\` [MVP]: Rule.
+- \`SPEC-PRE-REQ-001\` [MVP]: THE SYSTEM SHALL apply the pre-heading rule.
 
 <!-- aif:section:acceptance-criteria -->
 ## 4. Acceptance Criteria

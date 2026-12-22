@@ -82,7 +82,7 @@ ${scopeRegisterTable([
   ])}`);
   writeSpecFile(review2Dir, '01-auth.md', `${specHeader({ id: 'spec-auth', version: '2.0.0', owners: [], extra: 'depends_on: [spec-overview]\n' })}
 ## 6. Requirements
-- \`SPEC-AUTH-REQ-001\` [MVP]: User login.
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL authenticate the user.
 - \`SPEC-AUTH-REQ-002\` [MVP]: Password reset.
 
 ## 7. Acceptance Criteria

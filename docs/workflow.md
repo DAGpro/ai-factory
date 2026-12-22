@@ -316,7 +316,7 @@ for cards, provenance, and revision-bound results.
 
 Reliability-gate mode for evidence-backed answers. Use it when the task is already clear but the answer must be strictly verified: high-stakes requests, version-sensitive facts, current-state questions, or any prompt that says "no assumptions". Unlike `/aif-explore`, it is not for brainstorming or open-ended trade-off mapping; it either answers from evidence with `Confidence: 100/100` or stops with `INSUFFICIENT INFORMATION` and tells you what is missing.
 
-### `/aif-roadmap [regular|ultra|context|promote|update|accept|roadmap-sync|spec-check|audit|status|check|vision]` — strategic planning & ultra specs
+### `/aif-roadmap [regular|ultra|context|promote|update|supersede|accept|roadmap-sync|spec-check|audit|status|check|vision]` — strategic planning & ultra specs
 
 ```
 /aif-roadmap                              # Create or update roadmap (uses config, default regular)
@@ -329,9 +329,10 @@ Reliability-gate mode for evidence-backed answers. Use it when the task is alrea
 /aif-roadmap roadmap-sync                 # Idempotently rebuild ROADMAP.md ordering from specs, preserving [x] history
 /aif-roadmap spec-check                   # Audit EARS/GWT consistency and SHA256 drift (also `ultra check` / `audit`)
 /aif-roadmap update billing --dry-run      # Preview planned spec writes and ROADMAP.md diff without modifying files
+/aif-roadmap supersede billing            # Retire a context/rule in favor of its replacement, preserving history
 ```
 
-High-level project planning. Creates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`) — a strategic checklist of major milestones (not granular tasks). In `regular` mode (when `paths.specs` exists), `/aif-roadmap` aligns milestones with `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context dependencies, and `[Out of Scope]` exclusions. In `ultra` mode (or when `workflow.roadmap_mode: ultra`, or automatically for spec subcommands `context`/`promote`/`update`/`spec-check`/`audit`/`accept`/`roadmap-sync`/`status` once active `00-overview.md` exists), `/aif-roadmap` authors modular specifications under `paths.specs/` and sequences `ROADMAP.md` from them; see [Domain Specifications](specs.md). Writing ultra modes accept `--dry-run` to preview the exact file writes and roadmap diff; `accept` requires explicit owner approval, and `roadmap-sync` is idempotent and preserves `[x]` history. Without active specs, `update` falls back to regular roadmap updating (pre-ultra behavior). Use `check` to automatically scan the codebase and mark milestones that appear done (or `/aif-roadmap regular <change>` to update a regular roadmap without colliding with ultra `update`). `/aif-implement` also checks the roadmap after completing all tasks.
+High-level project planning. Creates `paths.roadmap` (default: `.ai-factory/ROADMAP.md`) — a strategic checklist of major milestones (not granular tasks). In `regular` mode (when `paths.specs` exists), `/aif-roadmap` aligns milestones with `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context dependencies, and `[Out of Scope]` exclusions. In `ultra` mode (or when `workflow.roadmap_mode: ultra`, or automatically for spec subcommands `context`/`promote`/`update`/`supersede`/`spec-check`/`audit`/`accept`/`roadmap-sync`/`status` once active `00-overview.md` exists), `/aif-roadmap` authors modular specifications under `paths.specs/` and sequences `ROADMAP.md` from them; see [Domain Specifications](specs.md). Writing ultra modes accept `--dry-run` to preview the exact file writes and roadmap diff; `accept` requires explicit owner approval, and `roadmap-sync` is idempotent and preserves `[x]` history. Without active specs, `update` falls back to regular roadmap updating (pre-ultra behavior). Use `check` to automatically scan the codebase and mark milestones that appear done (or `/aif-roadmap regular <change>` to update a regular roadmap without colliding with ultra `update`). `/aif-implement` also checks the roadmap after completing all tasks.
 
 ### `/aif-plan [fast|full|ultra] <description>` — plan the work
 

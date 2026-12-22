@@ -66,6 +66,7 @@ Execute the steps below in order. Do not write the architecture artifact or upda
 2. Resolve only these keys (do not read or write unrelated keys):
    - `paths.description` — default `.ai-factory/DESCRIPTION.md`
    - `paths.architecture` — default `.ai-factory/ARCHITECTURE.md`
+   - `paths.specs` — default `.ai-factory/specs/` (read-only domain context; this skill never writes it)
    - `language.ui` — default `en` (questions and reports)
    - `language.artifacts` — default `en` (generated/updated Markdown artifacts)
    If invoked by `/aif`, reuse the configuration written for that run without re-asking language choices.
@@ -74,6 +75,16 @@ Execute the steps below in order. Do not write the architecture artifact or upda
 5. Ensure context establishes what is built, the principal stack, and material constraints (team size/scale are supporting only; do not invent them):
    - If insufficient in interactive mode, combine any conversation details and ask one focused question at a time via `AskUserQuestion` (purpose/type → stack → constraints; team size/scale only if needed).
    - In non-interactive mode, return `BLOCKED` with the specific missing context.
+
+### Step 0.1: Read active domain specifications (read-only)
+
+When `paths.specs` contains active specs (`00-overview.md` carries `<!-- aif:spec-mode:modular -->` once outside fenced code blocks and frontmatter, with valid `type: spec` frontmatter), read `00-overview.md` and only the context files relevant to the structural decision (plus transitive `depends_on` contexts), and use them as domain evidence:
+
+- Bounded contexts and their "owns / does not own" boundaries indicate real module boundaries; keep `ARCHITECTURE.md` consistent with them or explicitly flag the divergence.
+- `[Backlog + extension point]` contracts name seams the architecture must be able to host without a rewrite.
+- Cross-cutting `SPEC-APP-NFR-*` rules (auth, tenancy, pagination, deletion, concurrency) constrain persistence and delivery structure.
+- Treat `accepted` specs as authoritative domain input, `draft` specs as provisional (`WARN [spec-draft]`), and ignore `superseded` specs. Specs never override explicit user choices or select a pattern on their own.
+- Never edit `paths.specs` from this skill. If the architecture decision contradicts an accepted spec, report the mismatch and recommend `/aif-roadmap ultra update <target>` (or re-running with an explicit pattern) instead of silently diverging.
 
 ### Step 1: Load architecture references
 

@@ -37,6 +37,8 @@
         "spec-comment-instruction",
         "spec-malformed-table",
         "spec-accepted-open-questions",
+        "spec-vague-wording",
+        "spec-invalid-ears",
         "spec-ac-context-mismatch",
         "spec-invalid-ac-metadata",
         "spec-orphan-requirement",

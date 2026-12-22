@@ -275,7 +275,7 @@ Unavailable UI uses plain-text choices; background runs return pending choices.
 See [roadmap-next settings](config-reference.md#roadmap-next-defaults) for fallback
 precedence, user-owned capacities and invalid-value behavior.
 
-### `/aif-roadmap [regular|ultra|init|context <name>|promote|update [<target>]|accept [<target>]|roadmap-sync|spec-check|audit|status|check|vision]`
+### `/aif-roadmap [regular|ultra|init|context <name>|promote|update [<target>]|supersede <target>|accept [<target>]|roadmap-sync|spec-check|audit|status|check|vision]`
 Creates or updates a strategic project roadmap, or runs `ultra` mode to author Domain-Driven Technical Specifications in `paths.specs` and sequence `ROADMAP.md` from them:
 ```
 /aif-roadmap                              # Analyze project and create/update roadmap (regular)
@@ -288,10 +288,11 @@ Creates or updates a strategic project roadmap, or runs `ultra` mode to author D
 /aif-roadmap roadmap-sync                 # Idempotently rebuild ROADMAP.md ordering from specs, preserving [x] history
 /aif-roadmap spec-check                   # Validate EARS/GWT format and cross-context consistency (also `ultra check` / `audit`)
 /aif-roadmap update billing --dry-run      # Preview planned writes and ROADMAP.md diff without modifying files
+/aif-roadmap supersede billing            # Retire a context/rule in favor of its replacement, preserving history
 /aif-roadmap status                       # Read-only coverage summary and active revisions
 ```
 - **Regular mode:** reads resolved description, architecture, and (when present) `paths.specs` read-only to align milestones with `[MVP]` capabilities, extension points, cross-context dependencies, and `[Out of Scope]` boundaries; supports `check` for automated codebase progress scanning
-- **Ultra mode** (leading `ultra` token, `workflow.roadmap_mode: ultra`, or automatically for `context`/`promote`/`update`/`spec-check`/`audit`/`accept`/`roadmap-sync`/`status` once `00-overview.md` exists; leading `regular` overrides config): decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`) with adaptive fast-track discovery for focused/pre-researched tools, runs 3-layer analysis, state machines, NFRs, EARS rules (`SPEC-<CTX>-*`), and `Given/When/Then` criteria, checks legacy files in `paths.specs` safely, supports interactive backlog promotion (`promote`) and owner-approved lifecycle acceptance (`accept`), regenerates roadmap ordering idempotently (`roadmap-sync`), and derives/syncs `ROADMAP.md` milestones in delivery order; writing modes accept `--dry-run` for a write-free preview; interrupted context sessions resume from `.drafts/` checkpoints; without active specs plain `update` stays in regular mode; see [Domain Specifications](specs.md)
+- **Ultra mode** (leading `ultra` token, `workflow.roadmap_mode: ultra`, or automatically for `context`/`promote`/`update`/`supersede`/`spec-check`/`audit`/`accept`/`roadmap-sync`/`status` once `00-overview.md` exists; leading `regular` overrides config): decomposes the product into bounded contexts (`00-overview.md` + `<NN>-<context>.md`) with adaptive fast-track discovery for focused/pre-researched tools, runs 3-layer analysis, state machines, NFRs, EARS rules (`SPEC-<CTX>-*`), and `Given/When/Then` criteria, checks legacy files in `paths.specs` safely, supports interactive backlog promotion (`promote`), owner-approved lifecycle acceptance (`accept`), and history-preserving retirement (`supersede`), regenerates roadmap ordering idempotently (`roadmap-sync`), and derives/syncs `ROADMAP.md` milestones in delivery order; writing modes accept `--dry-run` for a write-free preview; re-baselining an existing spec set requires explicit confirmation and interrupted init/context sessions resume from `.drafts/` checkpoints; without active specs plain `update` stays in regular mode; see [Domain Specifications](specs.md)
 - Milestones are high-level goals (not granular tasks — that's `/aif-plan`)
 - `/aif-implement` automatically marks roadmap milestones done when work completes
 

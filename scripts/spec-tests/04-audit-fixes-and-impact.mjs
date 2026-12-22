@@ -375,7 +375,7 @@ depends_on: [spec-overview]
 | \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core |
 
 ## 6. Requirements
-- \`SPEC-AUTH-REQ-001\` [MVP]: Supports \`A | B\` and escaped \\| pipe.
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL support \`A | B\` and escaped \\| pipe.
 
 ## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
@@ -454,7 +454,7 @@ depends_on: [spec-overview]
   const authSpecText = fs.readFileSync(path.join(p2Dir, '.ai-factory/specs/01-auth.md'), 'utf8');
   fs.writeFileSync(
     path.join(p2Dir, '.ai-factory/specs/01-auth.md'),
-    authSpecText.replace('Supports `A | B`', 'Supports `A | B | C`'),
+    authSpecText.replace('support `A | B`', 'support `A | B | C`'),
   );
   const driftLineCheck = await checkSpecs(p2Dir);
   const driftFinding = driftLineCheck.findings.find(f => f.code === 'spec-drift');
@@ -547,8 +547,8 @@ depends_on: [spec-overview]
 | \`SPEC-AUTH-CAP-0010\` | Token Rotation | \`[MVP]\` | \`SPEC-AUTH-REQ-002, SPEC-AUTH-AC-002\` | — | Core |
 
 ## 6. Requirements
-- \`SPEC-AUTH-REQ-001\` [MVP]: User login.
-- \`SPEC-AUTH-REQ-002\` [MVP]: Token rotation.
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL authenticate the user.
+- \`SPEC-AUTH-REQ-002\` [MVP]: THE SYSTEM SHALL rotate tokens.
 
 ## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
@@ -572,7 +572,7 @@ depends_on: [spec-overview]
 | \`SPEC-BILLING-CAP-001\` | Invoicing | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001\` | — | Core |
 
 ## 6. Requirements
-- \`SPEC-BILLING-REQ-001\` [MVP]: Issue invoices.
+- \`SPEC-BILLING-REQ-001\` [MVP]: THE SYSTEM SHALL issue invoices.
 
 ## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
@@ -741,7 +741,7 @@ depends_on: [spec-overview]
 | \`SPEC-AUTH-CAP-001\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | Core |
 
 ## 6. Requirements
-- \`SPEC-AUTH-REQ-001\` [MVP]: User login.
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL authenticate the user.
 
 ## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
@@ -771,7 +771,7 @@ depends_on: [spec-overview]
 | \`SPEC-BILLING-CAP-001\` | Billing | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001\` | — | Core |
 
 ## 6. Requirements
-- \`SPEC-BILLING-REQ-001\` [MVP]: Issue invoices.
+- \`SPEC-BILLING-REQ-001\` [MVP]: THE SYSTEM SHALL issue invoices.
 
 ## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
@@ -819,7 +819,7 @@ depends_on: [spec-overview]
   // Trigger spec-drift -> --fail-on text output must print FAIL [spec-drift]
   fs.writeFileSync(
     path.join(reviewSugDir, '.ai-factory/specs/01-auth.md'),
-    fs.readFileSync(path.join(reviewSugDir, '.ai-factory/specs/01-auth.md'), 'utf8').replace('User login.', 'User login v2.'),
+    fs.readFileSync(path.join(reviewSugDir, '.ai-factory/specs/01-auth.md'), 'utf8').replace('authenticate the user.', 'authenticate the user v2.'),
   );
   let failOnTextExit = 0;
   let failOnTextOut = '';

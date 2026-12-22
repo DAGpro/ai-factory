@@ -1,6 +1,6 @@
 # Controlled Spec Update and Consistency Audit
 
-Use this reference for `/aif-roadmap [ultra] update [<target>]`, `/aif-roadmap [ultra] promote`, `/aif-roadmap [ultra] accept [<target>]`, `/aif-roadmap [ultra] roadmap-sync`, `/aif-roadmap spec-check` (`audit`, `ultra check`), and `/aif-roadmap [ultra] status`.
+Use this reference for `/aif-roadmap [ultra] update [<target>]`, `/aif-roadmap [ultra] supersede <target>`, `/aif-roadmap [ultra] promote`, `/aif-roadmap [ultra] accept [<target>]`, `/aif-roadmap [ultra] roadmap-sync`, `/aif-roadmap spec-check` (`audit`, `ultra check`), and `/aif-roadmap [ultra] status`.
 
 ## 1. Controlled Update Protocol (`update`)
 
@@ -63,6 +63,20 @@ Re-derive `paths.roadmap` from the specs without losing history:
 4. Show the exact diff. If empty, report that the roadmap is in sync and write nothing.
 5. Require explicit confirmation before writing; `--dry-run` or `HANDOFF_MODE=1` stops after the diff.
 
+## 1.4 Explicit Supersede (`supersede <target>`)
+
+Use when an active context or rule is replaced instead of edited. History must remain readable and the replacement must become the only active contract:
+
+1. **Resolve the pair:** `<target>` is the retired context/file/`SPEC-*` owner; `[replacement]` is an existing context/file or is authored first via `context <slug>`. If the replacement does not exist and cannot be authored in this run, STOP and ask.
+2. **Impact analysis:** run §1 steps 1–3 on the outgoing contract, listing every dependent context (`depends_on`, domino table), roadmap milestone, active plan pin, and AC that references the retired IDs.
+3. **Write the pair atomically:**
+   - Retired artifact: set `status: superseded`, bump `version`/`updated`, append a `Spec Changelog` row with the deprecation rationale.
+   - Replacement: declare `supersedes: [<old artifact id>]` in frontmatter (the documented direction), bump `version`/`updated`, and add its changelog row.
+   - `ai-factory spec check` also accepts the legacy inverse (the retired file names its replacement in `supersedes`); follow the direction already used in the project and never mix both in one pair.
+4. **Update the registry and sequence:** remove the retired context from active `[MVP]` coverage, move its capabilities to `[Backlog]`/`[Out of Scope]` or re-link them to the replacement IDs in the Master Scope Register and Contexts Map, set the Contexts Map status to `superseded`, and run `roadmap-sync` (or update `ROADMAP.md`) so retired capabilities leave active `- [ ]` milestones while `[x]` history is preserved.
+5. **Downstream:** report plans pinned to the retired artifact as `WARN [spec-superseded]` and instruct `/aif-improve` (or `/aif-plan`) to re-pin against the replacement.
+6. **Verify:** run `ai-factory spec check` and confirm no active spec depends_on or affects the retired artifact and no active plan pins it.
+
 ## 2. Read-Only Spec Audit (`check` / `spec-check` / `audit`)
 
 Run all checks below without modifying any file (use `ai-factory spec check --json` and `ai-factory audit-artifacts --json` when available; if CLI binaries are unavailable in the runtime, perform the markdown checks below and explicitly report which CLI checks were skipped rather than claiming a full pass). Classify findings as `FAIL` (blocking) or `WARN` (advisory):
@@ -76,14 +90,14 @@ Run all checks below without modifying any file (use `ai-factory spec check --js
    - Every `[MVP]` capability links via `Linked Reqs` to at least one EARS `REQ`/`INV`/`NFR` and at least one `AC` (`FAIL`).
    - Every `[Backlog + extension point]` capability defines a concrete extension contract (`EXT` ID + interface/event/column + `Extension-Contract` `AC`) (`FAIL` if missing).
    - No item is marked `[MVP]` while contradicting an `[Out of Scope]` exclusion (`FAIL`).
-   - Every `[MVP]` row's `Target Milestone` (other than `TBD`) exists in `paths.roadmap`; `ai-factory spec check` validates existence as `WARN [spec-roadmap-mismatch]` and flags roadmap `Specs:` references to undeclared IDs as `WARN [spec-unknown-link]`. It also warns `spec-milestone-dependency-order` when an explicit `depends on <Milestone>` note points at a later active milestone, and `spec-roadmap-mismatch` when a CAP's `Target Milestone` disagrees with the milestone that lists it under `(Specs: ...)`, when an unpromoted `[Backlog]`/`[Out of Scope]` CAP appears under an active `- [ ]` milestone, or when one CAP is listed under multiple milestones. Milestone **ordering** against cross-context `depends_on` / domino order remains a manual audit item in this protocol (`WARN` if misordered).
+   - Every `[MVP]` row's `Target Milestone` (other than `TBD`) exists in `paths.roadmap`; `ai-factory spec check` validates existence as `WARN [spec-roadmap-mismatch]` and flags roadmap `Specs:` references to undeclared IDs as `WARN [spec-unknown-link]`. It also warns `spec-milestone-dependency-order` when an explicit `depends on <Milestone>` note points at a later active milestone, and `spec-roadmap-mismatch` when a CAP's `Target Milestone` disagrees with the milestone that lists it under `(Specs: ...)`, when an unpromoted `[Backlog]`/`[Out of Scope]` CAP appears under an active `- [ ]` milestone, or when one CAP is listed under multiple milestones. Milestone **ordering** against cross-context `depends_on` is checked deterministically (`spec-milestone-dependency-order` when a context's earliest `[MVP]` milestone precedes a milestone of a context it depends on); domino order without a declared `depends_on` remains a manual audit item (`WARN` if misordered).
 3. **Lifecycle & Cross-Cutting NFR Completeness:**
    - Stateful entities have both allowed AND explicitly forbidden transitions (`WARN` if forbidden transitions omitted).
    - Deletion/archiving/snapshot and concurrency/idempotency policies are defined (`WARN`/`FAIL` if stateful mutations lack them).
    - Pagination rule (`default` + `max` limit + deterministic sort) exists for list/search interfaces (`FAIL` if missing when lists exist).
    - Auth/authorization, validation, rate limiting, and error-redaction NFRs are resolved (`N/A` allowed only with rationale).
 4. **EARS & Meaning Quality:**
-   - Scan for vague adjectives/phrases without observable criteria (*"properly", "fast", "as needed", "etc."*).
+   - `ai-factory spec check` warns `spec-vague-wording` for known unmeasurable terms and `spec-invalid-ears` when a `REQ`/`INV` lacks an EARS obligation (`THE SYSTEM SHALL`); still review the remaining prose manually for vague claims without observable criteria.
    - Ensure no `Open Questions` remain on contexts marked `status: accepted` (`FAIL` if `accepted` still has blocking open questions).
 5. **Downstream Drift Check (Advisory / Policy-Gated):**
    - Compare normalized `SHA256` of normative spec files (`00-overview.md` and `<NN>-*.md`, excluding `Spec Changelog` / `<!-- aif:section:changelog -->` and volatile frontmatter metadata) against `## Spec Context` in active plans; report stale plans as `WARN [spec-drift]` (with `plans[].versionStale` recorded when only `version` changed, and enforced as `version-stale` under `spec pin --check --strict`), `[Backlog]`/`[Out of Scope]` task leakage as `FAIL [spec-scope-leak]` (a scope violation is fatal under every `workflow.spec_policy`), draft specs as `WARN [spec-draft]` (`FAIL` under `workflow.spec_policy: required`), missing/unverified `SHA256` pins as `WARN [spec-unpinned]` (`FAIL` under `required`), malformed pin metadata as `WARN [spec-context-invalid]` (`FAIL` under `required`), and missing target files as `WARN [spec-ref-missing]` (`FAIL` under `required`).
