@@ -17,7 +17,7 @@ Never jump directly from a brief prompt or early setup drafts into decomposing b
 1. **Separate Facts from Setup Hypotheses:** `DESCRIPTION.md` captures only an initial brief, and `ARCHITECTURE.md` (often generated during `/aif` setup before product discovery) frequently contains speculative example folders or starter-template assumptions. Audit what actually exists:
    - **Verified facts:** real domain models, workflows, and constraints already implemented in code or confirmed by the user.
    - **Unverified hypotheses:** example directory trees in `ARCHITECTURE.md`, framework boilerplate, and high-level guesses in `DESCRIPTION.md`.
-   Never promote unverified example folders into product bounded contexts. If confirmed positioning diverges from `ARCHITECTURE.md`, surface the drift explicitly and recommend updating `/aif-architecture`.
+   Never promote unverified example folders into product bounded contexts. The declared pattern, variant, module boundaries, and dependency rules remain authoritative: if confirmed positioning cannot fit them, surface the conflict and ask the user to either constrain the specification or explicitly re-run `/aif-architecture`; never rewrite architecture from the roadmap skill.
 2. **Intent & Ambition Disambiguation (Before Benchmarking):**
    - Whenever the user's prompt is broad, multi-interpretable, or references a famous incumbent (e.g., *"a competitor to WordPress"*), ask **1 focused clarifying question first** before running deep market research along the wrong axis:
      - **Modern-stack replacement:** preserve the incumbent's deployment/UX ergonomics (e.g., easy self-hosting, low friction) on a cleaner modern stack;
