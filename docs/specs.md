@@ -35,6 +35,15 @@ AI Factory 2.x previously documented `paths.specs` as an unused placeholder for 
 - `status` governs downstream authority: `accepted` is binding, `draft` triggers `WARN [spec-draft]` (blocking under `workflow.spec_policy: required`), and `superseded` is historical-only.
 - Unmarked markdown files (such as legacy archived plans) trigger a stop in `/aif-roadmap ultra` and ask the user whether to preserve them untouched alongside, relocate/archive them first, or configure a different `paths.specs` directory — `/aif-roadmap ultra` never overwrites or deletes unrecognized files. When `paths.specs` contains only unmarked legacy files with no active specs, `ai-factory spec check` treats the spec suite as inactive (`WARN [spec-inactive-dir]`, or `FAIL` under `workflow.spec_policy: required`). A file that carries the modular marker but has invalid or non-spec YAML frontmatter is a broken spec, not a legacy file, and fails as `FAIL [spec-invalid-frontmatter]`.
 
+### Supersede Direction
+
+A retired specification keeps history readable through `supersedes` frontmatter. Two directions are accepted by `ai-factory spec check`, but never mix them for one pair:
+
+- **Documented direction:** the replacement declares `supersedes: [<old artifact id>]`, and the retired artifact gets `status: superseded` (see `docs/plan-files.md`).
+- **Legacy inverse:** the retired artifact itself declares `supersedes` naming the artifact it replaces. Existing projects and older fixtures use this form; the CLI validates its targets exactly like the documented direction (they must exist and must not be self-references).
+
+A superseded artifact with no link in either direction fails `spec-invalid-supersedes`.
+
 ### Spec Changelog Contract (`## Spec Changelog`)
 
 The normalized `SHA256` excludes only a **structured** changelog. The exclusion is structural: contract or normative-looking text written inside a well-formed changelog entry is not separately detected, so keep requirement text out of `## Spec Changelog` - edits to it will not surface as pin drift:
