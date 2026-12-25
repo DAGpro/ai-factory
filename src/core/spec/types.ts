@@ -19,6 +19,7 @@ export interface SpecFrontmatter {
   depends_on: string[];
   affects: string[];
   supersedes: string[];
+  overrides: string[];
 }
 
 export interface SpecHashEntry {
@@ -53,6 +54,7 @@ export const SPEC_FINDING_CODES = [
   'spec-orphan-requirement',
   'spec-orphan-extension',
   'spec-context-status-mismatch',
+  'spec-ac-context-mismatch',
   'spec-unindexed-context',
   'spec-duplicate-artifact-id',
   'spec-duplicate-id',
@@ -60,7 +62,9 @@ export const SPEC_FINDING_CODES = [
   'spec-depends-on-superseded',
   'spec-affects-superseded',
   'spec-unknown-link',
+  'spec-reserved-context',
   'spec-invalid-supersedes',
+  'spec-invalid-override',
   'spec-dependency-cycle',
   'spec-section-missing',
   'spec-broken-link',
@@ -177,6 +181,10 @@ export interface SpecTraceCapabilityEntry {
   linkedAcs: string[];
   missingReqs: string[];
   missingAcs: string[];
+  /** Global APP requirements this capability's context fully overrides (frontmatter `overrides`). */
+  overriddenReqs: string[];
+  /** NFRs linked by several MVP capabilities: counted globally, not for plan attribution. */
+  sharedReqs: string[];
   plans: string[];
   leakedInPlans: string[];
   coverage: TraceCoverageState;
@@ -316,6 +324,18 @@ export interface MarkdownSection {
   tag?: string;
   tags?: string[];
   bodyLines: string[];
+}
+
+/** Result of scanning `paths.specs` for active, unmarked and unsafe markdown files. */
+export interface DiscoveredSpecFiles {
+  overviewPath?: string;
+  contextPaths: string[];
+  unmarkedFiles: string[];
+  escapedFiles: string[];
+  brokenSymlinks: string[];
+  unreadableFiles: string[];
+  nestedMarkdownFiles: string[];
+  contentsByPath: Map<string, string>;
 }
 
 export interface MarkdownTable {

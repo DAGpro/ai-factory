@@ -11,13 +11,15 @@
   "scripts": {
     "build": "tsc",
     "watch": "tsc -w",
-    "test": "npm run build && node scripts/run-bash-test.mjs scripts/test-skills.sh",
+    "test": "npm run build && npm run test:skills:only && npm run test:spec:only",
+    "test:skills:only": "node scripts/run-bash-test.mjs scripts/test-skills.sh",
     "test:runtime-questions": "node scripts/test-runtime-questions.mjs",
     "test:distillation-source-use": "node scripts/test-distillation-source-use.mjs",
     "test:skills-audit": "node scripts/test-skills-audit.mjs",
     "test:quality-setup": "node scripts/test-quality-setup.mjs",
     "test:quality-setup:native": "node scripts/test-quality-setup-native.mjs",
-    "test:spec": "npm run build && node scripts/test-aif-spec.mjs",
+    "test:spec": "npm run build && npm run test:spec:only",
+    "test:spec:only": "node scripts/test-aif-spec.mjs",
     "test:init": "node scripts/run-bash-test.mjs scripts/test-init.sh",
     "test:aif-explore-installation": "node scripts/test-aif-explore-installation.mjs",
     "test:evolve-ownership": "node scripts/test-evolve-ownership.mjs",
@@ -106,8 +108,7 @@
       "examples/**",
       "skills/aif-quality-setup/tests/fixtures/**",
       "skills/aif/references/update-config.mjs",
-      "skills/aif-review/references/pr-source.mjs",
-      "skills/aif-roadmap/references/spec-hash.mjs"
+      "skills/aif-review/references/pr-source.mjs"
     ],
     "ignoreDependencies": [
       "@cutcode/ai-tester"

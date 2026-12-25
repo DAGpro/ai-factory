@@ -10,13 +10,12 @@ export interface RoadmapMilestoneEntry {
 
 // Top-level milestone checkboxes only; indented sub-checkboxes are tasks/notes, not milestones.
 const MILESTONE_CHECKBOX_RE = /^-\s*\[([ xX])\]\s*\*\*(.+?)\*\*\s*(?:[-–—:]\s*)?(.*)$/;
-const CODE_PREFIX_RE = /^(?:M\d+|Milestone\s+\d+|Phase\s+\d+|Этап\s+\d+)$/i;
-// Section headings are human-readable and localized (artifact language is configurable); a
-// translated `## Этапы` must still delimit the milestone section, or every later checkbox
-// (decisions, risks) becomes a milestone.
-const MILESTONES_HEADING_RE =
-  /^##\s+(?:Milestones|Этапы|Вехи|Meilensteine|Jalons|Hitos|Marcos|Traguardi|里程碑|マイルストーン|마일스톤)(?=$|[\s:：])/i;
-const COMPLETED_HEADING_RE = /^##\s+(?:Completed|Завершено|Выполнено|Abgeschlossen|Terminé|Completado|Concluídos|完成|完了|완료)(?=$|[\s:：])/i;
+const CODE_PREFIX_RE = /^(?:M\d+|Milestone\s+\d+|Phase\s+\d+)$/i;
+// Section headings match their canonical English names only. Artifacts may be written in another
+// language, but parsing does not maintain per-language heading aliases: a translated heading is
+// not a contract, and `paths.roadmap` content is owned by the user.
+const MILESTONES_HEADING_RE = /^##\s+(?:\d+\.\s*)?Milestones(?=$|[\s:：])/i;
+const COMPLETED_HEADING_RE = /^##\s+(?:\d+\.\s*)?Completed(?=$|[\s:：])/i;
 
 /**
  * Parse milestone checkbox entries from `ROADMAP.md` (`## Milestones` when present,
@@ -150,9 +149,9 @@ export function extractRoadmapMilestoneDependencies(
       return stripped ? [stripped] : [];
     }
     if (resolveRoadmapMilestone(entries, part)) return [part];
-    // `depends on M1 and M2` / `M1 или M2` lists several milestones in one clause. Every piece
-    // must resolve: a prefix match against a shorter milestone name is deliberately rejected.
-    const conjunctionParts = part.split(/\s+(?:and|or|и|или)\s+/i).map(p => p.trim()).filter(Boolean);
+    // `depends on M1 and M2` lists several milestones in one clause. Every piece must
+    // resolve: a prefix match against a shorter milestone name is deliberately rejected.
+    const conjunctionParts = part.split(/\s+(?:and|or)\s+/i).map(p => p.trim()).filter(Boolean);
     if (conjunctionParts.length > 1 && conjunctionParts.every(p => resolveRoadmapMilestone(entries, p))) {
       return conjunctionParts;
     }

@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Command } from 'commander';
-import { assertMatchesSchema, assertSkillAuthorizesSpecTooling, createSpecCliRunner, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } from './spec-test-helpers.mjs';
+import { assertMatchesSchema, assertSkillAuthorizesSpecTooling, createSpecCliRunner, ensurePlansDir, ensureSpecProject, ensureSpecsDir, expectFinding, expectNoFinding, findFinding, findingsOf, parseCliJson, withContextGuards, writeConfig, writePlanFile, writeRoadmap, writeSpecFile } from './spec-test-helpers.mjs';
 import { runPart1 } from './spec-tests/01-structure-and-contracts.mjs';
 import { runPart2 } from './spec-tests/02-pin-and-trace.mjs';
 import { runPart3 } from './spec-tests/03-review-regressions.mjs';
@@ -16,6 +16,7 @@ import { runPart4 } from './spec-tests/04-audit-fixes-and-impact.mjs';
 import { runPart5 } from './spec-tests/05-comprehensive-audit-fixes.mjs';
 import { runPart6 } from './spec-tests/06-scope-and-metadata-checks.mjs';
 import { runPart7 } from './spec-tests/07-review-audit-regressions.mjs';
+
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_SPEC_PATH = path.join(ROOT_DIR, 'dist', 'core', 'spec.js');
 if (!fs.existsSync(DIST_SPEC_PATH)) {
@@ -48,9 +49,7 @@ const {
   SPEC_TRACE_WARNING_CODES,
   traceSpecs,
 } = await import('../dist/core/spec.js');
-const { findLineNumber, extractSectionsOutsideFences, extractSpecTokens, findSection, parseAcceptanceCriteriaRows, countOpenQuestions, readPlanAndPhaseTokens, SPEC_ID_EXACT_RE, isCapId } = await import('../dist/core/spec/shared.js');
-const { parseRoadmapMilestones } = await import('../dist/core/spec/roadmap.js');
-import { computeSpecHash as computeRefSpecHash, normalizeSpecForHash as normalizeRefSpecForHash, NORMALIZATION_VERSION as REF_NORMALIZATION_VERSION } from '../skills/aif-roadmap/references/spec-hash.mjs';
+const { findLineNumber, extractDeclaredSpecIds, extractSectionsOutsideFences, extractSpecTokens, findSection, findMalformedAcceptanceCriteriaRows, parseAcceptanceCriteriaRows, countOpenQuestions, readPlanAndPhaseTokens, SPEC_ID_EXACT_RE, isAcId, isCapId, isExtId } = await import('../dist/core/spec/shared.js');
 
 const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-spec-test-'));
 
@@ -76,14 +75,37 @@ function read(relPath) {
 }
 
 try {
-  const ctx = { Command, DIST_SPEC_PATH, ROADMAP_REFS, ROOT_DIR, SPEC_FINDING_CODES, SPEC_ID_EXACT_RE, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES, TEMP_DIR, WORKFLOW_SKILLS, analyzeSpecImpact, assert, assertMatchesSchema, assertSkillAuthorizesSpecTooling, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, countOpenQuestions, createSpecCliRunner, ensurePlansDir, ensureSpecProject, ensureSpecsDir, execFileSync, exitCodeFromError, extractSectionsOutsideFences, extractSpecTokens, fileURLToPath, findLineNumber, findSection, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, getSpecStatus, installSkills, isActiveSpecContent, isCapId, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseAcceptanceCriteriaRows, parsePlanSpecContext, parseRoadmapMilestones, parseSpecFrontmatter, path, pinPlanSpecContext, read, readPlanAndPhaseTokens, REF_NORMALIZATION_VERSION, registerSpecCommands, resolveSpecInputPath, resolveSpecProjectRoot, spawnSync, traceSpecs, writeConfig, writePlanFile, writeRoadmap, writeSpecFile };
-  await runPart1(ctx);
-  await runPart2(ctx);
-  await runPart3(ctx);
-  await runPart4(ctx);
-  await runPart5(ctx);
-  await runPart6(ctx);
-  await runPart7(ctx);
+  const ctx = {
+    // Runner locals and fixtures
+    ROOT_DIR, TEMP_DIR, ROADMAP_REFS, WORKFLOW_SKILLS, Command,
+    cliPath: path.join(ROOT_DIR, 'dist/cli/index.js'),
+    runSpecCliInProcess: createSpecCliRunner({ Command, registerSpecCommands }),
+    read, exitCodeFromError,
+    // Assertions and test helpers
+    assert, assertMatchesSchema, assertSkillAuthorizesSpecTooling, createSpecCliRunner,
+    expectFinding, expectNoFinding, findFinding, findingsOf, parseCliJson,
+    ensurePlansDir, ensureSpecProject, ensureSpecsDir,
+    writeConfig, writePlanFile, writeRoadmap, writeSpecFile,
+    // Node and package imports
+    execFileSync, fs, os, path, spawnSync,
+    getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills,
+    // Core spec API
+    SPEC_FINDING_CODES, SPEC_ID_EXACT_RE, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES,
+    analyzeSpecImpact, checkPlanSpecPins, checkSpecs, computeSpecHash, countOpenQuestions,
+    extractDeclaredSpecIds, extractSectionsOutsideFences, extractSpecTokens, findLineNumber, findSection,
+    findMalformedAcceptanceCriteriaRows, getSpecStatus, isActiveSpecContent, isAcId, isCapId, isExtId,
+    isInsideProject, normalizeSpecForHash, parseAcceptanceCriteriaRows, parsePlanSpecContext,
+    parseSpecFrontmatter, pinPlanSpecContext, readPlanAndPhaseTokens, registerSpecCommands,
+    resolveSpecInputPath, resolveSpecProjectRoot, traceSpecs,
+  };
+  const guardedCtx = withContextGuards(ctx);
+  await runPart1(guardedCtx);
+  const { scopedDir } = await runPart2(guardedCtx);
+  await runPart3(guardedCtx, { scopedDir });
+  await runPart4(guardedCtx);
+  await runPart5(guardedCtx);
+  await runPart6(guardedCtx);
+  await runPart7(guardedCtx);
 } finally {
   fs.rmSync(TEMP_DIR, { recursive: true, force: true });
 }

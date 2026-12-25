@@ -44,14 +44,8 @@ interface OpenCodeMcpServerConfig {
   environment?: Record<string, string>;
 }
 
-interface VsCodeMcpServerConfig {
-  type: 'stdio';
-  command: string;
-  args?: string[];
-  env?: Record<string, string>;
-}
-
-interface ZCodeMcpServerConfig {
+/** Stdio server shape shared by the JSON MCP settings of VS Code and ZCode. */
+interface JsonStdioMcpServerConfig {
   type: 'stdio';
   command: string;
   args?: string[];
@@ -91,8 +85,8 @@ function normalizeVsCodeEnvValue(value: string): string {
   return `\${env:${envRefMatch[1]}}`;
 }
 
-function toVsCodeFormat(config: McpServerConfig): VsCodeMcpServerConfig {
-  const result: VsCodeMcpServerConfig = { type: 'stdio', command: config.command };
+function toVsCodeFormat(config: McpServerConfig): JsonStdioMcpServerConfig {
+  const result: JsonStdioMcpServerConfig = { type: 'stdio', command: config.command };
 
   if (config.args && config.args.length > 0) {
     result.args = [...config.args];
@@ -111,8 +105,8 @@ function toVsCodeFormat(config: McpServerConfig): VsCodeMcpServerConfig {
 // server that has an unknown key. Stdio servers inherit the ZCode process
 // environment, so a bare placeholder is passed through by omitting it instead
 // of reaching the server as a literal string.
-function toZCodeFormat(config: McpServerConfig): ZCodeMcpServerConfig {
-  const result: ZCodeMcpServerConfig = { type: 'stdio', command: config.command };
+function toZCodeFormat(config: McpServerConfig): JsonStdioMcpServerConfig {
+  const result: JsonStdioMcpServerConfig = { type: 'stdio', command: config.command };
 
   if (config.args && config.args.length > 0) {
     result.args = [...config.args];
@@ -184,6 +178,11 @@ async function loadSettings(settingsPath: string): Promise<Record<string, unknow
       `Cannot update MCP settings: "${settingsPath}" exists but could not be read. Fix its permissions or remove the file, then retry.`,
     );
   }
+  // An empty (or whitespace-only) file holds no user data: treat it as an empty document
+  // instead of blocking configuration with a JSON parse error.
+  if (content.trim() === '') {
+    return {};
+  }
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
@@ -219,49 +218,62 @@ function resolveMcpSettingsFormat(agentId: string): McpSettingsFormat {
   return 'standard';
 }
 
-function getContainerKey(format: McpSettingsFormat): 'mcp' | 'mcpServers' | 'servers' {
-  if (format === 'codex-toml') {
-    throw new Error('Codex TOML MCP settings do not use a JSON container key');
+/**
+ * Directory path of the server container for each JSON settings format. Write and removal
+ * share it so a format can never be written under one key and removed from another.
+ */
+function getServerContainerPath(format: Exclude<McpSettingsFormat, 'codex-toml'>): string[] {
+  switch (format) {
+    case 'opencode':
+      return ['mcp'];
+    case 'zcode':
+      return ['mcp', 'servers'];
+    case 'vscode':
+      return ['servers'];
+    default:
+      return ['mcpServers'];
   }
-  if (format === 'opencode') {
-    return 'mcp';
+}
+
+function ensureServerContainer(
+  settings: Record<string, unknown>,
+  format: Exclude<McpSettingsFormat, 'codex-toml'>,
+): Record<string, unknown> {
+  let cursor = settings;
+  for (const key of getServerContainerPath(format)) {
+    cursor = ensureNestedRecord(cursor, key);
   }
-  if (format === 'zcode') {
-    return 'mcp';
+  return cursor;
+}
+
+function readServerContainer(
+  settings: Record<string, unknown>,
+  format: Exclude<McpSettingsFormat, 'codex-toml'>,
+): Record<string, unknown> | undefined {
+  let cursor: unknown = settings;
+  for (const key of getServerContainerPath(format)) {
+    if (!isRecord(cursor)) return undefined;
+    cursor = cursor[key];
   }
-  if (format === 'vscode') {
-    return 'servers';
-  }
-  return 'mcpServers';
+  return isRecord(cursor) ? cursor : undefined;
 }
 
 function applyServerConfig(
   settings: Record<string, unknown>,
-  format: McpSettingsFormat,
+  format: Exclude<McpSettingsFormat, 'codex-toml'>,
   key: string,
   template: McpServerConfig,
 ): void {
-  if (format === 'codex-toml') {
-    throw new Error('Codex TOML MCP settings must be written through the TOML settings editor');
-  }
-
+  const container = ensureServerContainer(settings, format);
   if (format === 'opencode') {
-    ensureNestedRecord(settings, 'mcp')[key] = toOpenCodeFormat(template);
-    return;
+    container[key] = toOpenCodeFormat(template);
+  } else if (format === 'zcode') {
+    container[key] = toZCodeFormat(template);
+  } else if (format === 'vscode') {
+    container[key] = toVsCodeFormat(template);
+  } else {
+    container[key] = template;
   }
-
-  if (format === 'zcode') {
-    const servers = ensureNestedRecord(ensureNestedRecord(settings, 'mcp'), 'servers');
-    servers[key] = toZCodeFormat(template);
-    return;
-  }
-
-  if (format === 'vscode') {
-    ensureNestedRecord(settings, 'servers')[key] = toVsCodeFormat(template);
-    return;
-  }
-
-  ensureNestedRecord(settings, 'mcpServers')[key] = template;
 }
 
 async function writeCodexTomlMcpSettings(
@@ -300,7 +312,6 @@ export async function configureMcp(projectDir: string, options: McpOptions, agen
   }
 
   const format = resolveMcpSettingsFormat(agentId);
-  const configuredServers: string[] = [];
   const settingsPath = path.join(projectDir, agent.settingsFile);
   const settingsDir = path.dirname(settingsPath);
 
@@ -320,11 +331,10 @@ export async function configureMcp(projectDir: string, options: McpOptions, agen
     }
 
     selectedServers.push({ key: server.key, template });
-    configuredServers.push(server.key);
   }
 
-  if (configuredServers.length === 0) {
-    return configuredServers;
+  if (selectedServers.length === 0) {
+    return [];
   }
 
   if (format === 'codex-toml') {
@@ -337,7 +347,7 @@ export async function configureMcp(projectDir: string, options: McpOptions, agen
     await writeJsonFile(settingsPath, settings);
   }
 
-  return configuredServers;
+  return selectedServers.map(server => server.key);
 }
 
 export function getMcpInstructions(servers: string[]): string[] {
@@ -400,16 +410,9 @@ export async function removeExtensionMcpServers(
   }
 
   const settings = await loadSettings(settingsPath);
+  const container = readServerContainer(settings, format);
 
-  let container: Record<string, unknown> | undefined;
-  if (format === 'zcode') {
-    const mcp = settings.mcp;
-    container = isRecord(mcp) ? mcp.servers as Record<string, unknown> | undefined : undefined;
-  } else {
-    container = settings[getContainerKey(format)] as Record<string, unknown> | undefined;
-  }
-
-  if (!isRecord(container)) return;
+  if (!container) return;
 
   let changed = false;
   for (const key of keys) {

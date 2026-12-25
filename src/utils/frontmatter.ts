@@ -5,38 +5,72 @@ export interface FrontmatterSplit {
   body: string;
 }
 
+export interface FrontmatterRange {
+  /** Offset of the first YAML character (after the opening delimiter line). */
+  yamlStart: number;
+  /** Exclusive end of the YAML block, without the line break before the closing delimiter. */
+  yamlEnd: number;
+  /** Offset just after the closing delimiter line (including its line break). */
+  bodyStart: number;
+}
+
+/**
+ * Locate a leading YAML frontmatter block in the original string, preserving offsets and line
+ * endings so writers can edit or remove the block without rewriting the rest of the document.
+ * The closing delimiter is a whole `---` line, not the first `\n---\n` substring.
+ */
+export function findFrontmatterRange(content: string): FrontmatterRange | null {
+  const bomOffset = content.startsWith('\uFEFF') ? 1 : 0;
+  const openMatch = content.slice(bomOffset).match(/^---[ \t]*(?:\r\n|\n|\r)/);
+  if (!openMatch) return null;
+  const yamlStart = bomOffset + openMatch[0].length;
+
+  let lineStart = yamlStart;
+  while (lineStart <= content.length) {
+    let lineEnd = lineStart;
+    while (lineEnd < content.length && content[lineEnd] !== '\n' && content[lineEnd] !== '\r') {
+      lineEnd += 1;
+    }
+    if (/^---[ \t]*$/.test(content.slice(lineStart, lineEnd))) {
+      let yamlEnd = lineStart;
+      if (yamlEnd > yamlStart) {
+        if (content.startsWith('\r\n', yamlEnd - 2)) yamlEnd -= 2;
+        else if (content[yamlEnd - 1] === '\n' || content[yamlEnd - 1] === '\r') yamlEnd -= 1;
+      }
+      const newlineLength = content.startsWith('\r\n', lineEnd) ? 2 : lineEnd < content.length ? 1 : 0;
+      return { yamlStart, yamlEnd, bodyStart: lineEnd + newlineLength };
+    }
+    if (lineEnd >= content.length) break;
+    lineStart = content.startsWith('\r\n', lineEnd) ? lineEnd + 2 : lineEnd + 1;
+  }
+  return null;
+}
+
 /**
  * Split a leading YAML frontmatter block from a markdown document.
  * The closing delimiter is a whole `---` line, not the first `\n---\n` substring:
  * a block scalar may legitimately contain an indented `---` line.
- *
- * `skills/aif-roadmap/references/spec-hash.mjs` keeps a dependency-free mirror for standalone
- * use outside the CLI; normalization parity is covered by `scripts/spec-tests`.
  */
 export function splitFrontmatter(
   content: string,
   options: { normalizeLineEndings?: boolean; stripBom?: boolean } = {},
 ): FrontmatterSplit | null {
   // Callers that already normalized line endings (spec hashing) must opt out: a second
-  // `\r\n` pass would turn `\r\r\n` into `\n` here but not in the bundled spec-hash mirror.
+  // `\r\n` pass would turn `\r\r\n` into `\n` here but not in the caller's original input.
   // The BOM strip is also opt-out: the spec hashing path already stripped exactly one BOM, and
-  // stripping a second one here made `\uFEFF\uFEFF---` hash differently from the mirror.
+  // stripping a second one here would change the document it sees.
   const withoutBom = options.stripBom === false ? content : content.replace(/^\uFEFF/, '');
   // Normalize lone CR too: hashing/scanners normalize `\r\n|\r`, and a CR-only file whose
   // frontmatter is invisible here would hash deterministically yet be reported as unmarked.
   const normalized = options.normalizeLineEndings === false ? withoutBom : withoutBom.replace(/\r\n|\r/g, '\n');
   if (!normalized.startsWith('---\n')) return null;
 
-  const lines = normalized.split('\n');
-  for (let i = 1; i < lines.length; i += 1) {
-    if (/^---\s*$/.test(lines[i])) {
-      return {
-        rawYaml: lines.slice(1, i).join('\n'),
-        body: lines.slice(i + 1).join('\n'),
-      };
-    }
-  }
-  return null;
+  const range = findFrontmatterRange(normalized);
+  if (!range) return null;
+  return {
+    rawYaml: normalized.slice(range.yamlStart, range.yamlEnd),
+    body: normalized.slice(range.bodyStart),
+  };
 }
 
 export type FrontmatterInspection =

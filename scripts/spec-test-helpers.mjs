@@ -114,6 +114,59 @@ export function writeConfig(projectDir, content) {
 }
 
 /**
+ * Wrap the shared test context so a missing value fails on access with the same message the
+ * per-part guard lines used to produce. Parts can then destructure from `ctx` without repeating
+ * one `if (ctx.X === undefined) throw ...` line per imported helper.
+ */
+export function withContextGuards(context) {
+  return new Proxy(context, {
+    get(target, property) {
+      if (!(property in target)) {
+        throw new Error(`spec split: missing context value ${String(property)}`);
+      }
+      return target[property];
+    },
+  });
+}
+
+/**
+ * Shared assertions for the spec test parts.
+ * `reportOrFindings` accepts a CLI/core report (anything with `findings`) or a findings array.
+ */
+export function findingsOf(reportOrFindings) {
+  return Array.isArray(reportOrFindings) ? reportOrFindings : (reportOrFindings?.findings ?? []);
+}
+
+export function findFinding(reportOrFindings, code, predicate = () => true) {
+  return findingsOf(reportOrFindings).find(finding => finding.code === code && predicate(finding));
+}
+
+/** Assert that a finding with `code` (and an optional predicate) exists; returns it. */
+export function expectFinding(reportOrFindings, code, predicate = () => true, label = '') {
+  const hit = findFinding(reportOrFindings, code, predicate);
+  assert.ok(
+    hit,
+    `${label ? `${label}: ` : ''}expected finding ${code}, got ${JSON.stringify(findingsOf(reportOrFindings).map(finding => finding.code))}`,
+  );
+  return hit;
+}
+
+/** Assert that no finding with `code` (and an optional predicate) exists. */
+export function expectNoFinding(reportOrFindings, code, predicate = () => true, label = '') {
+  const hit = findFinding(reportOrFindings, code, predicate);
+  assert.equal(hit, undefined, `${label ? `${label}: ` : ''}unexpected finding ${code}: ${JSON.stringify(hit)}`);
+}
+
+/** Parse captured CLI stdout as JSON, failing with the captured streams instead of a bare SyntaxError. */
+export function parseCliJson(result, label = '') {
+  try {
+    return JSON.parse(result.stdout);
+  } catch {
+    assert.fail(`${label ? `${label}: ` : ''}CLI stdout is not JSON.\nstdout: ${result.stdout}\nstderr: ${result.stderr}`);
+  }
+}
+
+/**
  * Every spec-aware skill must authorize both hashing entrypoints: the CLI and the bundled helper.
  * Only the frontmatter `allowed-tools` line grants permissions - a prose mention must not pass.
  * With `{ readOnly: true }`, every `ai-factory spec` allowance must be a read-only subcommand.
@@ -130,15 +183,9 @@ export function assertSkillAuthorizesSpecTooling(skillName, source, options = {}
   }
   const allowedTools = allowedToolLines.join(' ');
 
-  const specHashAllowances = [...allowedTools.matchAll(/Bash\(node ("?[^)\n]*spec-hash\.mjs"? \*)\)/g)].map(m => m[1]);
   assert.ok(
-    /Bash\(ai-factory spec [^)]*\)/.test(allowedTools) &&
-      !allowedTools.includes('Bash(node *spec-hash.mjs*)') &&
-      (allowedTools.includes('Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *)') ||
-        allowedTools.includes('Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *)')) &&
-      specHashAllowances.length > 0 &&
-      specHashAllowances.every(allowance => allowance.includes('{{skills_dir}}')),
-    `${skillName} must authorize ai-factory spec and {{skills_dir}}-anchored spec-hash.mjs only (no cwd-relative execution)`,
+    /Bash\(ai-factory spec [^)]*\)/.test(allowedTools) && !allowedTools.includes('spec-hash.mjs'),
+    `${skillName} must authorize ai-factory spec tooling (and no removed spec-hash.mjs helper)`,
   );
 
   if (options.readOnly) {

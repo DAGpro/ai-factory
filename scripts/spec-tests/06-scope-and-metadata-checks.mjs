@@ -1,27 +1,9 @@
+import { createLineDiagDir } from './spec-test-fixtures.mjs';
 // Split from scripts/test-aif-spec.mjs: original lines 4904-5884.
 export async function runPart6(ctx) {
-  const { ROOT_DIR, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, computeRefSpecHash, computeSpecHash, execFileSync, extractSectionsOutsideFences, findLineNumber, fs, lineDiagDir, parseAcceptanceCriteriaRows, path, pinPlanSpecContext, read, reportSchema, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
-  if (ctx.ROOT_DIR === undefined) throw new Error('spec split: missing context value ROOT_DIR');
-  if (ctx.TEMP_DIR === undefined) throw new Error('spec split: missing context value TEMP_DIR');
-  if (ctx.analyzeSpecImpact === undefined) throw new Error('spec split: missing context value analyzeSpecImpact');
-  if (ctx.assert === undefined) throw new Error('spec split: missing context value assert');
-  if (ctx.assertMatchesSchema === undefined) throw new Error('spec split: missing context value assertMatchesSchema');
-  if (ctx.checkPlanSpecPins === undefined) throw new Error('spec split: missing context value checkPlanSpecPins');
-  if (ctx.checkSpecs === undefined) throw new Error('spec split: missing context value checkSpecs');
-  if (ctx.computeRefSpecHash === undefined) throw new Error('spec split: missing context value computeRefSpecHash');
-  if (ctx.computeSpecHash === undefined) throw new Error('spec split: missing context value computeSpecHash');
-  if (ctx.execFileSync === undefined) throw new Error('spec split: missing context value execFileSync');
-  if (ctx.extractSectionsOutsideFences === undefined) throw new Error('spec split: missing context value extractSectionsOutsideFences');
-  if (ctx.findLineNumber === undefined) throw new Error('spec split: missing context value findLineNumber');
-  if (ctx.fs === undefined) throw new Error('spec split: missing context value fs');
-  if (ctx.lineDiagDir === undefined) throw new Error('spec split: missing context value lineDiagDir');
-  if (ctx.parseAcceptanceCriteriaRows === undefined) throw new Error('spec split: missing context value parseAcceptanceCriteriaRows');
-  if (ctx.path === undefined) throw new Error('spec split: missing context value path');
-  if (ctx.pinPlanSpecContext === undefined) throw new Error('spec split: missing context value pinPlanSpecContext');
-  if (ctx.read === undefined) throw new Error('spec split: missing context value read');
-  if (ctx.reportSchema === undefined) throw new Error('spec split: missing context value reportSchema');
-  if (ctx.runSpecCliInProcess === undefined) throw new Error('spec split: missing context value runSpecCliInProcess');
-  if (ctx.traceSpecs === undefined) throw new Error('spec split: missing context value traceSpecs');
+  const { ROOT_DIR, TEMP_DIR, analyzeSpecImpact, assert, assertMatchesSchema, checkPlanSpecPins, checkSpecs, computeSpecHash, execFileSync, expectNoFinding, extractSectionsOutsideFences, findFinding: findFindingShared, findLineNumber, findMalformedAcceptanceCriteriaRows, fs, parseAcceptanceCriteriaRows, parseCliJson, path, pinPlanSpecContext, read, runSpecCliInProcess, traceSpecs, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
+  const lineDiagDir = createLineDiagDir(ctx, 'line-diagnostics');
+  const reportSchema = JSON.parse(read('schemas/spec-reports.schema.json'));
   writeSpecFile(lineDiagDir, '01-core.md', `---
 id: spec-core
 type: spec
@@ -53,7 +35,7 @@ version: 1.0.0
   );
   const lineDiagReport = await checkSpecs(lineDiagDir);
   const findFinding = (code, fileSuffix) =>
-    lineDiagReport.findings.find(f => f.code === code && (!fileSuffix || f.file?.endsWith(fileSuffix)));
+    findFindingShared(lineDiagReport, code, f => !fileSuffix || f.file?.endsWith(fileSuffix));
 
   const malformedOverview = findFinding('spec-malformed-table', '00-overview.md');
   assert.equal(malformedOverview?.line, 13, `Expected overview malformed-table line 13, got ${malformedOverview?.line}`);
@@ -75,7 +57,7 @@ version: 1.0.0
   assert.ok(impactNoCtx.affectedPlans.includes('.ai-factory/plans/no-ctx.md'));
   const lineDiagJsonRes = await runSpecCliInProcess(lineDiagDir, ['check', '--json']);
   assert.equal(lineDiagJsonRes.status, 1);
-  assertMatchesSchema(JSON.parse(lineDiagJsonRes.stdout), reportSchema.$defs.SpecCheckReport, reportSchema.$defs, 'SpecCheckReport.lineDiagnostics');
+  assertMatchesSchema(parseCliJson(lineDiagJsonRes, 'spec check --json'), reportSchema.$defs.SpecCheckReport, reportSchema.$defs, 'SpecCheckReport.lineDiagnostics');
 
   // (r) parsePlanSpecContext ignores HTML-commented spec bullets inside ## Spec Context,
   //     and frontmatter graph findings report file & line
@@ -89,7 +71,7 @@ version: 1.0.0
 owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
-## 4. Bounded Contexts Map
+## 4. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Role | Depends On | Status |
 |---|---|---|---|---|---|
@@ -226,8 +208,8 @@ version: 1.0.0
   assert.equal(unkAfterComment?.file, '.ai-factory/specs/01-a.md');
   assert.equal(unkAfterComment?.line, 8);
 
-  // (t) Inline <!-- aif:section:changelog --> and <!-- aif:section:contexts-map --> on localized H2 headings
-  //     strip changelog and normalize contexts-map status in both shared.ts and spec-hash.mjs (ignoring backticked markers)
+  // (t) Inline <!-- aif:section:changelog --> and <!-- aif:section:contexts-map --> on H2 headings
+  //     strip changelog and normalize contexts-map status in shared.ts (ignoring backticked markers)
   const inlineHashSpecA = `---
 id: spec-inline-hash
 type: spec
@@ -235,16 +217,16 @@ status: accepted
 version: 1.0.0
 ---
 <!-- aif:spec-mode:modular -->
-## Контексты <!-- aif:section:contexts-map -->
+## Contexts <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Role | Depends On | Status |
 |---|---|---|---|---|---|
 | 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | draft |
 
-## Заметка \`<!-- aif:section:changelog -->\`
-- v1.0.0: Нормативный текст
+## Note \`<!-- aif:section:changelog -->\`
+- v1.0.0: Normative text
 
-## История изменений <!-- aif:section:changelog -->
-- v1.0.0: Первоначальная версия
+## Change History <!-- aif:section:changelog -->
+- v1.0.0: Initial version
 `;
   const inlineHashSpecB = `---
 id: spec-inline-hash
@@ -253,32 +235,22 @@ status: accepted
 version: 1.0.1
 ---
 <!-- aif:spec-mode:modular -->
-## Контексты <!-- aif:section:contexts-map -->
+## Contexts <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Role | Depends On | Status |
 |---|---|---|---|---|---|
 | 1 | \`CORE\` | [01-core.md](01-core.md) | Core | — | accepted |
 
-## Заметка \`<!-- aif:section:changelog -->\`
-- v1.0.0: Нормативный текст
+## Note \`<!-- aif:section:changelog -->\`
+- v1.0.0: Normative text
 
-## История изменений <!-- aif:section:changelog -->
-- v1.0.1: Обновлён только changelog
+## Change History <!-- aif:section:changelog -->
+- v1.0.1: Changelog only updated
 `;
-  const inlineHashSpecC = inlineHashSpecB.replace('- v1.0.0: Нормативный текст', '- v1.0.0: Изменён нормативный текст');
+  const inlineHashSpecC = inlineHashSpecB.replace('- v1.0.0: Normative text', '- v1.0.0: Normative text changed');
   assert.equal(
     computeSpecHash(inlineHashSpecA),
     computeSpecHash(inlineHashSpecB),
     'Inline <!-- aif:section:changelog --> and <!-- aif:section:contexts-map --> must be ignored/normalized during hashing',
-  );
-  assert.equal(
-    computeSpecHash(inlineHashSpecA),
-    computeRefSpecHash(inlineHashSpecA),
-    'shared.ts and spec-hash.mjs must match on inline heading section markers',
-  );
-  assert.equal(
-    computeRefSpecHash(inlineHashSpecA),
-    computeRefSpecHash(inlineHashSpecB),
-    'spec-hash.mjs must match across inline changelog and contexts-map updates',
   );
   assert.notEqual(
     computeSpecHash(inlineHashSpecA),
@@ -297,7 +269,7 @@ version: 1.0.0
 owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
-## 4. Bounded Contexts Map
+## 4. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Role | Depends On | Status |
 |---|---|---|---|---|---|
@@ -361,7 +333,7 @@ version: 1.0.0
 owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
-## 4. Bounded Contexts Map
+## 4. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Role | Depends On | Status |
 |---|---|---|---|---|---|
@@ -653,7 +625,7 @@ version: 1.0.0
 |---|---|---|
 | Auth | Login | 01-auth.md |
 
-## 3. Bounded Contexts Map
+## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 
 ## 5. Master Scope Register
@@ -767,7 +739,7 @@ version: 1.0.0
 <!-- aif:spec-mode:modular -->
 # Overview
 
-## 3. Bounded Contexts Map
+## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset | Status |
 |---|---|---|---|---|---|
@@ -850,7 +822,7 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
     metadataGuardFindings.some(f => f.code === code && predicate(f));
   assert.ok(hasFinding('spec-orphan-requirement', f => f.id === 'SPEC-AUTH-REQ-004'),
     `Requirement without AC must warn, got: ${JSON.stringify(metadataGuardFindings)}`);
-  assert.ok(!hasFinding('spec-orphan-requirement', f => f.id === 'SPEC-AUTH-REQ-002'),
+  expectNoFinding(metadataGuardFindings, 'spec-orphan-requirement', f => f.id === 'SPEC-AUTH-REQ-002',
     'Deferred [Backlog] requirement must not be flagged as orphan');
   assert.ok(hasFinding('spec-invalid-ac-metadata', f => f.id === 'SPEC-AUTH-AC-002'),
     'Unknown AC Category must warn');
@@ -923,6 +895,53 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
   assert.deepEqual(acCommentedRows.map(row => row.acId), ['SPEC-X-AC-001'],
     `Commented-out AC tables must not be parsed as live rows, got: ${JSON.stringify(acCommentedRows.map(row => row.acId))}`);
 
+  const acMalformedRows = findMalformedAcceptanceCriteriaRows(extractSectionsOutsideFences(`## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH--AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** d | \`unit\` |
+| \`SPEC-AUTH-AC-002\` |
+|  | \`SPEC-AUTH-REQ-001\` |
+`));
+  assert.deepEqual(acMalformedRows, [
+    { acId: 'SPEC-AUTH--AC-001', reason: 'invalid-id' },
+    { acId: 'SPEC-AUTH-AC-002', reason: 'missing-columns' },
+    { acId: '', reason: 'missing-id' },
+  ], `Malformed AC rows must report every reason, got: ${JSON.stringify(acMalformedRows)}`);
+
+  const acMissingHeader = findMalformedAcceptanceCriteriaRows(extractSectionsOutsideFences(`## 7. Acceptance Criteria
+| Something | Else |
+|---|---|
+| a | b |
+`));
+  assert.deepEqual(acMissingHeader, [{ acId: '', reason: 'missing-header' }],
+    `An AC table without AC ID / Linked Req columns must report missing-header, got: ${JSON.stringify(acMissingHeader)}`);
+
+  const prevLogLevel = process.env.LOG_LEVEL;
+  const prevConsoleError = console.error;
+  const acDebugLines = [];
+  process.env.LOG_LEVEL = 'debug';
+  console.error = (...parts) => acDebugLines.push(parts.map(String).join(' '));
+  try {
+    parseAcceptanceCriteriaRows(extractSectionsOutsideFences(`## 7. Acceptance Criteria
+| AC ID | Linked Req(s) | Category | Verification Method |
+|---|---|---|---|
+| \`SPEC-AUTH--AC-001\` | \`SPEC-AUTH-REQ-001\` | Positive | unit |
+`), '.ai-factory/specs/01-auth.md');
+  } finally {
+    console.error = prevConsoleError;
+    if (prevLogLevel === undefined) delete process.env.LOG_LEVEL;
+    else process.env.LOG_LEVEL = prevLogLevel;
+  }
+  assert.ok(
+    acDebugLines.some(line =>
+      line.includes('Skipping non-canonical AC ID') &&
+      line.includes('.ai-factory/specs/01-auth.md') &&
+      line.includes('SPEC-AUTH--AC-001')),
+    `Skipping a non-canonical AC must debug-log its source file, got: ${JSON.stringify(acDebugLines)}`,
+  );
+
   await assert.rejects(
     pinPlanSpecContext(metadataGuardDir, '.ai-factory/specs/01-auth.md'),
     /Refusing to pin into the specification directory/,
@@ -975,29 +994,14 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
   );
 
   if (process.platform === 'win32') {
-    const specHashCliLower = path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs').toLowerCase();
+    // A differently-cased Windows invocation path must still resolve the CLI entrypoint.
+    const cliLower = path.join(ROOT_DIR, 'bin/ai-factory.js').toLowerCase();
     const specHashCaseOut = JSON.parse(execFileSync(process.execPath, [
-      specHashCliLower, '--json', '.ai-factory/specs/00-overview.md',
+      cliLower, 'spec', 'hash', '--json', '.ai-factory/specs/00-overview.md',
     ], { cwd: metadataGuardDir, encoding: 'utf8' }));
     assert.equal(specHashCaseOut.status, 'ok',
-      'spec-hash.mjs must run when invoked through a differently-cased Windows path');
+      'ai-factory spec hash must run when invoked through a differently-cased Windows path');
   }
-
-  // The helper anchors the project boundary at the enclosing project like `ai-factory spec
-  // hash`: from a subdirectory, cwd-relative inputs inside the project are accepted and the
-  // reported paths stay project-root-relative instead of being rejected as "outside project".
-  const metadataGuardSubdir = path.join(metadataGuardDir, 'nested', 'deeper');
-  fs.mkdirSync(metadataGuardSubdir, { recursive: true });
-  const specRelFromSubdir = path
-    .relative(metadataGuardSubdir, path.join(metadataGuardDir, '.ai-factory/specs/00-overview.md'))
-    .replaceAll('\\', '/');
-  const specHashFromSubdir = JSON.parse(execFileSync(process.execPath, [
-    path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs'), '--json', specRelFromSubdir,
-  ], { cwd: metadataGuardSubdir, encoding: 'utf8' }));
-  assert.equal(specHashFromSubdir.status, 'ok',
-    'spec-hash.mjs must accept cwd-relative spec paths that stay inside the enclosing project');
-  assert.equal(specHashFromSubdir.files[0]?.file, '.ai-factory/specs/00-overview.md',
-    'spec-hash.mjs must report paths relative to the project root, not the cwd');
 
   const statusPlainDir = path.join(TEMP_DIR, 'status-no-version');
   ensureSpecsDir(statusPlainDir);
@@ -1042,7 +1046,7 @@ version: 1.0.0
 owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
-## 3. Bounded Contexts Map
+## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
 |---|---|---|---|---|---|
@@ -1101,7 +1105,7 @@ version: 1.0.0
 owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
-## 3. Bounded Contexts Map
+## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
 |---|---|---|---|---|---|
@@ -1171,7 +1175,7 @@ version: 1.0.0
 owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
-## 3. Bounded Contexts Map
+## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
 <!-- aif:section:contexts-map -->
 | # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
 |---|---|---|---|---|---|

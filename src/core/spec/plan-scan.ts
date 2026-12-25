@@ -19,18 +19,19 @@ import {
 } from './markdown.js';
 import { SHA256_HEX_RE, extractSpecTokens } from './ids.js';
 import { isInsideProject, normalizeRelPath } from './paths.js';
+import { matchSpecContextScopeSource, type SpecContextScopeSource } from './plan-context.js';
 
 export const TASK_HEADING_RE =
-  /^ {0,3}##\s+(?:\d+\.\s*)?(?:Tasks?|Задач[аи]?|Fix Checklist|Aufgaben|Tâches|Tareas|任务)(?=\s|$|:)/i;
+  /^ {0,3}##\s+(?:\d+\.\s*)?(?:Tasks?|Fix Checklist)(?=\s|$|:)/i;
 
 const PHASE_INDEX_HEADING_RE =
-  /^ {0,3}##\s+(?:\d+\.\s*)?(?:Phase Index|Индекс фаз|План фаз|Phasenindex|Index des phases|Índice de fases|阶段索引|フェーズ索引|단계 색인|Indice delle fasi)(?=\s|$|:)/i;
+  /^ {0,3}##\s+(?:\d+\.\s*)?(?:Phase Index)(?=\s|$|:)/i;
 
 const PHASE_TASK_HEADING_NUM_RE =
-  /^ {0,3}##\s+(?:Task|Задача|Aufgabe|Tâche|Tarea|任务)\s+(\d+)\b/i;
+  /^ {0,3}##\s+(?:Task)\s+(\d+)\b/i;
 
 const CHECKBOX_TASK_NUM_RE =
-  /^\s*[-*+]\s+\[([ xX])\]\s+(?:Task|Задача|Aufgabe|Tâche|Tarea|任务)\s+(\d+)\b/i;
+  /^\s*[-*+]\s+\[([ xX])\]\s+(?:Task)\s+(\d+)\b/i;
 
 /**
  * Locate the 1-based line numbers of `## Spec Context` headings outside fenced code blocks and HTML comments.
@@ -147,7 +148,7 @@ export function parsePlanSpecContext(
     let parsedOnLine = false;
     while (cursor <= rest.length) {
       const slice = rest.slice(cursor);
-      const connector = parsedOnLine ? slice.match(/^\s*(?:,|;|and|и)\s+/i) : null;
+      const connector = parsedOnLine ? slice.match(/^\s*(?:,|;|and)\s+/i) : null;
       if (parsedOnLine && !connector) break;
       const offset = connector ? connector[0].length : 0;
       const match = slice.slice(offset).match(/^`([^`]+\.md)`(?:\s*\(([^)]*)\))?/i);
@@ -166,17 +167,17 @@ export function parsePlanSpecContext(
 }
 
 const NEGATIVE_GUARDRAIL_LINE_RE =
-  /^\s*(?:[-*+]\s*(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?(?:Deferred\s*\(Backlog\)|Excluded\s*\(Out of Scope\)|Out of Scope|Deferred|Excluded|Отложено(?:\s*\(Backlog\))?|Исключено(?:\s*\(Out of Scope\))?|Вне\s+области(?:\s*\(Out of Scope\))?|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外):/i;
+  /^\s*(?:[-*+]\s*(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?(?:Deferred\s*\(Backlog\)|Excluded\s*\(Out of Scope\)|Out of Scope|Deferred|Excluded):/i;
 const ACTIVE_NEGATIVE_TRIGGER_RE =
-  /(?:\b(?:do|does|did|must|should|shall|will|would|can|could|may|might)\s+not\s+(?:implement|add|create|ship|include|introduce|touch)\b|won't\s+(?:implement|add|ship)\b|can't\s+(?:implement|add)\b|cannot\s+(?:implement|add)\b|never\s+(?:implement|add|ship)\b|don't\s+(?:implement|add)\b|doesn't\s+(?:implement|add)\b|didn't\s+(?:implement|add)\b|\b(?:but|except)\s+not\b|\bwithout\b|\bskip(?:ping)?\b|(?:^|[^\p{L}\p{N}_])(?:не\s+реализовывать|не\s+внедрять|не\s+добавлять|запрещено\s+реализовывать)(?=$|[^\p{L}\p{N}_]))/iu;
+  /(?:\b(?:do|does|did|must|should|shall|will|would|can|could|may|might)\s+not\s+(?:implement|add|create|ship|include|introduce|touch)\b|won't\s+(?:implement|add|ship)\b|can't\s+(?:implement|add)\b|cannot\s+(?:implement|add)\b|never\s+(?:implement|add|ship)\b|don't\s+(?:implement|add)\b|doesn't\s+(?:implement|add)\b|didn't\s+(?:implement|add)\b|\b(?:but|except)\s+not\b|\bwithout\b|\bskip(?:ping)?\b)/iu;
 // Passive prohibitions put the subject before the trigger ("SPEC-X must not be implemented"),
 // so the clause holding the trigger must not count as positive scope.
 const PASSIVE_NEGATIVE_TRIGGER_RE =
-  /(?:\b(?:must|should|shall|will|would|can|could|may|might)\s+not\s+(?:be\s+|get\s+)?implemented\b|won't\s+be\s+implemented\b|can't\s+be\s+implemented\b|cannot\s+be\s+implemented\b|never\s+(?:be\s+)?implemented\b|(?:^|[^\p{L}\p{N}_])(?:не\s+(?:должен|должна|должно|следует)\s+(?:быть\s+)?(?:реализов|внедр|добавл)\p{L}*|не\s+подлежит\s+реализации)(?=$|[^\p{L}\p{N}_]))/iu;
+  /(?:\b(?:must|should|shall|will|would|can|could|may|might)\s+not\s+(?:be\s+|get\s+)?implemented\b|won't\s+be\s+implemented\b|can't\s+be\s+implemented\b|cannot\s+be\s+implemented\b|never\s+(?:be\s+)?implemented\b)/iu;
 const CLAUSE_BOUNDARY_RE =
-  /(?:[.!?;](?=\s|$)|[,;]?\s*\b(?:but|however|yet|although|whereas|но|однако)\b\s*)/gi;
+  /(?:[.!?;](?=\s|$)|[,;]?\s*\b(?:but|however|yet|although|whereas)\b\s*)/gi;
 const CLAUSE_SPLIT_RE =
-  /([.!?;](?=\s|$)|,?\s*\b(?:but|however|yet|although|whereas|но|однако)\b\s*|,?\s*\b(?:and|и)\b\s*)/gi;
+  /([.!?;](?=\s|$)|,?\s*\b(?:but|however|yet|although|whereas)\b\s*|,?\s*\b(?:and)\b\s*)/gi;
 const MODAL_OBLIGATION_RE = /\b(?:must|shall|should|will|would|can|could|may|might)\b/i;
 
 function firstAtOrAfter(sorted: number[], target: number): number | undefined {
@@ -192,7 +193,7 @@ function firstAtOrAfter(sorted: number[], target: number): number | undefined {
 
 /**
  * Split a line into independently-classifiable clauses. Contrastive boundaries always split;
- * `and`/`и` splits only when the following clause carries its own modal obligation, so
+ * `and` splits only when the following clause carries its own modal obligation, so
  * "Do not implement X and Y" keeps Y inside the negation while
  * "X must not be implemented and Y must be implemented" yields a positive second clause.
  */
@@ -220,7 +221,7 @@ function splitIntoClauses(line: string): string[] {
   let match: RegExpExecArray | null;
   while ((match = CLAUSE_SPLIT_RE.exec(line)) !== null) {
     const separator = match[1];
-    if (/^(?:,?\s*)(?:and|и)\s*$/i.test(separator)) {
+    if (/^(?:,?\s*)(?:and)\s*$/i.test(separator)) {
       const tailStart = match.index + separator.length;
       const tailEnd = firstAtOrAfter(sentenceBoundaries, tailStart) ?? line.length;
       const nextModal = firstAtOrAfter(modalPositions, tailStart);
@@ -272,19 +273,19 @@ function splitPositivePrefixBeforeNegative(line: string): { isNegative: boolean;
 }
 
 function isSkippedChecklistH2(headingLine: string): boolean {
-  return /^ {0,3}##\s+(?:\d+\.\s*)?(?:Spec Context|Research Context|Requirements Reconciliation|Out of Scope|Deferred|Excluded|Definition of Done|Phase Risks|Risks|Вне\s+области|Исключено|Отложено|Определение\s+готовности|Риски|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外)(?=$|[\s:：])/i.test(
+  return /^ {0,3}##\s+(?:\d+\.\s*)?(?:Spec Context|Research Context|Requirements Reconciliation|Out of Scope|Deferred|Excluded|Definition of Done|Phase Risks|Risks)(?=$|[\s:：])/i.test(
     headingLine.trim(),
   );
 }
 
 function isNegativeSpecSubheading(line: string): boolean {
-  return /^ {0,3}#{3,6}\s+(?:Out of Scope|Deferred|Excluded|Вне\s+области|Исключено|Отложено|Zurückgestellt|Ausgeschlossen|Außerhalb\s+des\s+Umfangs|Nicht\s+im\s+Umfang|Reporté|Différé|Exclu|Hors\s+périmètre|Hors\s+scope|Diferido|Excluido|Fuera\s+de\s+alcance|延期|推迟|排除|不在范围内|范围外)(?=$|[\s:：])/i.test(line.trim());
+  return /^ {0,3}#{3,6}\s+(?:Out of Scope|Deferred|Excluded)(?=$|[\s:：])/i.test(line.trim());
 }
 
 interface PositivePlanLineMatch {
   lineNo: number;
   line: string;
-  source: 'in-scope' | 'ext-reserved' | 'deferred' | 'excluded' | 'task';
+  source: SpecContextScopeSource | 'task';
   taskState: 'done' | 'pending' | null;
   tokens: string[];
 }
@@ -328,7 +329,7 @@ interface PlanScanState {
   phaseTaskState: 'done' | 'pending' | null;
   currentTaskState: 'done' | 'pending' | null;
   outOfSectionCheckboxIndent: number | null;
-  specContextSource: 'in-scope' | 'ext-reserved' | 'deferred' | 'excluded' | null;
+  specContextSource: SpecContextScopeSource | null;
   pendingTaskTag: boolean;
   inHtmlComment: boolean;
 }
@@ -402,15 +403,7 @@ function scanPositivePlanBodyLine(
   onMatch: (match: PositivePlanLineMatch) => boolean | void,
 ): boolean {
   if (state.inSpecContext) {
-    const source = /^In-Scope Requirements:/i.test(activeTrimmed)
-      ? 'in-scope'
-      : /^Extension Points Reserved:/i.test(activeTrimmed)
-        ? 'ext-reserved'
-        : /^Deferred\s*\(Backlog\):/i.test(activeTrimmed)
-          ? 'deferred'
-          : /^Excluded\s*\(Out of Scope\):/i.test(activeTrimmed)
-            ? 'excluded'
-            : null;
+    const source = matchSpecContextScopeSource(activeTrimmed);
     if (source) {
       state.specContextSource = source;
       const tokens = extractSpecTokens(activeLine);
@@ -655,12 +648,7 @@ function scanPositivePlanContent(
  * Extract positive `SPEC-*` tokens and checklist completion state from a plan and its ultra phase files,
  * excluding `Deferred (Backlog)`, `Excluded (Out of Scope)`, and negative mentions.
  */
-export async function readPlanAndPhaseTokens(
-  canonicalRoot: string,
-  planFileAbs: string,
-  planContentOverride?: string,
-  phaseContentCache?: Map<string, string>,
-): Promise<{
+export interface PlanTokenRecord {
   planRel: string;
   inScopeTokens: Set<string>;
   reservedExtTokens: Set<string>;
@@ -670,7 +658,14 @@ export async function readPlanAndPhaseTokens(
   doneTokens: Set<string>;
   pendingTokens: Set<string>;
   phaseFiles: Array<{ fileRel: string; content: string }>;
-}> {
+}
+
+export async function readPlanAndPhaseTokens(
+  canonicalRoot: string,
+  planFileAbs: string,
+  planContentOverride?: string,
+  phaseContentCache?: Map<string, string>,
+): Promise<PlanTokenRecord> {
   const content = planContentOverride ?? (await readTextFile(planFileAbs)) ?? '';
   const planRel = normalizeRelPath(canonicalRoot, planFileAbs);
   const inScopeTokens = new Set<string>();
@@ -1123,4 +1118,40 @@ export function evaluatePlanSpecPinRef(
     isVersionStale,
     state,
   };
+}
+
+export type PlanPinProblemState = 'superseded' | 'unpinned' | 'invalid' | 'drift' | 'version-stale' | 'draft';
+
+export interface PlanPinProblems {
+  evaluated: EvaluatedPlanSpecPin;
+  /** True when `Norm:` names another normalization contract, so the digest cannot be verified. */
+  normalizationMismatch: boolean;
+  states: PlanPinProblemState[];
+}
+
+/**
+ * Single policy source for the per-reference `## Spec Context` verdict shared by `spec check`
+ * (audit) and `pin --check` (CI gate). Every applicable state is reported independently: a
+ * superseded spec can also be drifted, and an unpinned digest is never reported as drift.
+ * `strictVersion` promotes version-only changes; `includeDraft` controls whether a draft pin is
+ * reported (the audit always warns, the CI gate only under `workflow.spec_policy: required`).
+ */
+export function collectPlanPinProblems(
+  ref: ParsedPlanSpecRef,
+  current: { sha256: string; status?: string; version?: string },
+  options: { strictVersion: boolean; includeDraft: boolean },
+): PlanPinProblems {
+  const evaluated = evaluatePlanSpecPinRef(ref, current);
+  const normalizationMismatch = Boolean(
+    ref.normalizationVersion &&
+      ref.normalizationVersion.toLowerCase() !== SPEC_HASH_NORMALIZATION_VERSION,
+  );
+  const states: PlanPinProblemState[] = [];
+  if (evaluated.isSuperseded) states.push('superseded');
+  if (evaluated.isUnverifiedOrUnpinned) states.push('unpinned');
+  else if (evaluated.isMalformedMetadata) states.push('invalid');
+  if (evaluated.isDrifted) states.push('drift');
+  if (options.strictVersion && evaluated.isVersionStale) states.push('version-stale');
+  if (options.includeDraft && evaluated.isDraft) states.push('draft');
+  return { evaluated, normalizationMismatch, states };
 }

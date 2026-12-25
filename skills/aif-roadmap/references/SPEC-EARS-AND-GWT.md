@@ -10,12 +10,14 @@ Every product capability, normative rule, and acceptance criterion must have a p
 - `SPEC-<CTX>-REQ-NNN` — Functional behavioral requirement (EARS)
 - `SPEC-<CTX>-INV-NNN` — Domain invariant or state-machine constraint (always holds)
 - `SPEC-<CTX>-NFR-NNN` — Context-specific non-functional requirement
-- `SPEC-NFR-<AREA>-NNN` — Cross-cutting non-functional requirement in `00-overview.md` (e.g., `SPEC-NFR-AUTH-001`, `SPEC-NFR-SEC-001`, `SPEC-NFR-RATE-001`, `SPEC-NFR-PAGE-001`)
+- `SPEC-APP-<KIND>-NNN` — Cross-cutting requirement in `00-overview.md`; `APP` is the whole-application context and `NFR` is the baseline kind (e.g., `SPEC-APP-NFR-001`, `SPEC-APP-INV-001`). APP requirements are global: every bounded context must follow them unless that context states an explicit override. The APP context owns its own ACs (`SPEC-APP-AC-NNN`) in the overview Acceptance Criteria table.
 - `SPEC-<CTX>-EXT-NNN` — `[Backlog + extension point]` contract **exclusively** (stub/port/event/column reserved in MVP; never used for `[MVP]`, `[Backlog]`, or `[Out of Scope]` capabilities)
 - `SPEC-<CTX>-AC-NNN` — Verifiable Acceptance Criterion (`Given / When / Then`)
 
 Rules:
-- Use concise uppercase ASCII context codes (`AUTH`, `BILLING`, `ORDERS`, `CATALOG`) and area codes (`AUTH`, `SEC`, `RATE`, `PAGE`, `DEL`, `CONC`, `LOG`).
+- Use concise uppercase ASCII context codes (`APP`, `AUTH`, `BILLING`, `ORDERS`, `CATALOG`) and keep topic segments (e.g. `SEC`, `PAGE`, `RATE`) uppercase ASCII. `APP` is reserved for whole-application requirements and must never be declared as a bounded context.
+- A context that departs from a global APP requirement lists it in `overrides:` frontmatter (e.g. `overrides: [SPEC-APP-NFR-001]`) for a full override: the override applies to that context only, every other context keeps following the global rule, and the pinned plan records the overridden IDs. A partial override needs no frontmatter: a context AC that verifies the global requirement narrows or extends it while the global requirement stays in force.
+- Mark reference-only appendices (coverage, trace matrices, ID lists) with `<!-- aif:section:references -->` so their IDs are never treated as declarations, regardless of heading language.
 - Never renumber or reuse deleted IDs. If a requirement or capability is removed, mark it `Deprecated` / `Superseded` in the changelog and keep IDs monotonic.
 - Every `SPEC-<CTX>-CAP-NNN` tagged `[MVP]` MUST link explicitly via `Linked Reqs` to at least one `REQ`/`INV`/`NFR` and at least one `AC`.
 - Every `SPEC-<CTX>-CAP-NNN` tagged `[Backlog + extension point]` MUST link explicitly via `Linked Reqs` to a `SPEC-<CTX>-EXT-NNN` contract and an `Extension-Contract` `AC`.
