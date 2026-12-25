@@ -53,9 +53,8 @@ Only do this step when there is something concrete to capture.
 **ROADMAP.md (allowed, limited):**
 
 - This command may mark milestone completion when evidence is clear.
-- If milestone mapping is ambiguous, emit `WARN [roadmap] ...` and suggest the owner command:
-    - `/aif-roadmap check`
-    - or `/aif-roadmap <short update request>`
+- If milestone mapping is ambiguous, emit `WARN [roadmap]` and suggest `/aif-roadmap check`.
+- Keep `paths.specs` strictly read-only.
 
 **RULES.md (NOT allowed in this command):**
 

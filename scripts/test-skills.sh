@@ -1163,7 +1163,7 @@ fi
 
 if grep -Fq '`handoff_outcome: blocked_external`' "$AIF_PLAN_SKILL" \
    && grep -Fq '`handoff_outcome: blocked_external`' "$AIF_IMPLEMENT_SKILL" \
-   && grep -Fq '`status: blocked_external` and `blocker: requirement-conflict`' "$PLAN_POLISHER" \
+   && grep -Fq '`status: blocked_external` and `blocker:` from the canonical enum (`requirement-conflict | spec-gap | spec-missing`)' "$PLAN_POLISHER" \
    && grep -Fq '`status: blocked_external`' "$ROOT_DIR/subagents/claude/agents/plan-coordinator.md" \
    && grep -Fq '`status: blocked_external`' "$CODEX_PLAN_POLISHER" \
    && grep -Fq '`status: blocked_external`' "$ROOT_DIR/subagents/codex/agents/plan-coordinator.toml" \
@@ -1201,7 +1201,7 @@ if grep -Fq 'Before editing, run the requirement consistency gate:' "$ROOT_DIR/s
    && grep -Fq 'return exactly `handoff_outcome: blocked_external` and' "$ROOT_DIR/subagents/codex/agents/implement-worker.toml" \
    && grep -Fq 'check for `handoff_outcome: blocked_external`' "$ROOT_DIR/subagents/codex/agents/implement-coordinator.toml" \
    && grep -Fq 'do not merge or commit any' "$ROOT_DIR/subagents/codex/agents/implement-coordinator.toml" \
-   && grep -Fq 'and `Blocker: requirement-conflict`' "$ROOT_DIR/subagents/codex/agents/implement-coordinator.toml"; then
+   && grep -Fq 'exact `Blocker` unchanged (`requirement-conflict | spec-gap`)' "$ROOT_DIR/subagents/codex/agents/implement-coordinator.toml"; then
     pass "delegated Codex conflicts run the gate and return a first-class blocker"
 else
     fail "delegated Codex conflicts can implement or enter normal completion"
@@ -2514,6 +2514,14 @@ if node "$ROOT_DIR/scripts/test-quality-setup.mjs"; then
     pass "quality setup discovery, installation, rendering and package inventory"
 else
     fail "quality setup packaging or installation"
+fi
+
+echo -e "\n${BOLD}=== Domain specification (/aif-roadmap ultra) lifecycle and integration ===${NC}\n"
+
+if node "$ROOT_DIR/scripts/test-aif-spec.mjs"; then
+    pass "aif-roadmap ultra spec methodology, installation, multi-agent rendering, CLI helpers, and traceability contracts"
+else
+    fail "aif-roadmap ultra spec methodology, installation, multi-agent rendering, CLI helpers, or traceability contracts"
 fi
 
 echo -e "\n${BOLD}=== Results ===${NC}"
