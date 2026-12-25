@@ -114,28 +114,10 @@ function parseTomlTableSegments(line: string): { segments: string[]; isArrayTabl
 
     const ch = trimmed[i];
     if (ch === '"' || ch === "'") {
-      const quote = ch;
-      i += 1;
-      let value = '';
-      let closed = false;
-      while (i < trimmed.length) {
-        const cur = trimmed[i];
-        if (quote === '"' && cur === '\\' && i + 1 < trimmed.length) {
-          const next = trimmed[i + 1];
-          value += next === 'n' ? '\n' : next === 't' ? '\t' : next === 'r' ? '\r' : next;
-          i += 2;
-          continue;
-        }
-        if (cur === quote) {
-          i += 1;
-          closed = true;
-          break;
-        }
-        value += cur;
-        i += 1;
-      }
-      if (!closed) return null;
-      segments.push(value);
+      const parsed = parseTomlQuotedStringAt(trimmed, i);
+      if (!parsed) return null;
+      segments.push(parsed.value);
+      i = parsed.nextIndex;
     } else {
       const start = i;
       while (i < trimmed.length && /[A-Za-z0-9_-]/.test(trimmed[i])) i += 1;
@@ -461,6 +443,7 @@ export function removeCodexMcpServersToml(content: string, keys: string[]): stri
 export function removeExtensionCodexMcpServersToml(
   content: string,
   servers: Array<{ key: string; template?: McpServerConfig | string }>,
+  options: { onPreserved?: (key: string) => void } = {},
 ): string {
   const keysToRemove: string[] = [];
   for (const { key, template } of servers) {
@@ -468,6 +451,7 @@ export function removeExtensionCodexMcpServersToml(
       const inspection = inspectCodexMcpServerBlock(content, key, template);
       if (inspection === 'missing') continue;
       if (inspection === 'modified') {
+        options.onPreserved?.(key);
         if (isMcpFixDebugEnabled()) {
           console.log('[FIX] Preserving user-modified Codex TOML MCP server on uninstall', { key });
         }

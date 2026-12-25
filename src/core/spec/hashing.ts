@@ -1,6 +1,7 @@
 import { createHash } from 'crypto';
 import { splitFrontmatter } from '../../utils/frontmatter.js';
 import { stripControlChars } from '../../utils/text.js';
+import { logDebug } from './log.js';
 import {
   compareCodePoints,
   extractInlineHeadingSectionTags,
@@ -25,8 +26,9 @@ export const SPEC_HASH_NORMALIZATION_VERSION = 'v1';
 
 // A changelog entry starts with a version or a date (`1.2.3`, `v1.2.3`, `[1.2.3]`,
 // `2026-12-15`, `15.12.2026`). Free-form prose is not a changelog entry and stays in the hash.
+// All alternatives are wrapped inside `^...` so mid-line dates or words like "pending" never match.
 const CHANGELOG_ENTRY_RE =
-  /^(?:\[)?v?\d+(?:\.\d+){0,3}(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|(?:unreleased|tbd|wip|pending)\b/i;
+  /^(?:\[?(?:v\d+(?:\.\d+){0,3}|\d+(?:\.\d+){1,3})(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}\b|\d{1,2}[./]\d{1,2}[./]\d{2,4}\b|(?:unreleased|tbd|wip|pending)\b)/i;
 
 /**
  * True when every line of a changelog block is a recognized entry: version/date bullets with
@@ -43,7 +45,7 @@ export function isStructuredChangelogLines(lines: string[]): boolean {
   // bullet regex is not enough here: a context label like `01-auth: ...` also starts with
   // digits and a dash but is not a release.
   const tableEntryRe =
-    /^(?:\[)?v?\d+(?:\.\d+)+(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}|(?:unreleased|tbd|wip|pending)\b/i;
+    /^(?:\[?(?:v\d+(?:\.\d+){0,3}|\d+(?:\.\d+){1,3})(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}\b|\d{1,2}[./]\d{1,2}[./]\d{2,4}\b|(?:unreleased|tbd|wip|pending)\b)/i;
   const tableRowHasEntry = (row: string): boolean => {
     const firstCell = row.split('|').map(cell => cell.trim()).find(Boolean) ?? '';
     return tableEntryRe.test(firstCell);
@@ -118,7 +120,14 @@ export function isStructuredChangelogLines(lines: string[]): boolean {
       previousWasEntry = true;
       continue;
     }
-    if (previousWasEntry && /^\s+\S/.test(raw) && !/^#{1,6}\s+/.test(trimmed)) continue;
+    if (previousWasEntry && /^\s+\S/.test(raw) && !/^#{1,6}\s+/.test(trimmed)) {
+      // A continuation line carrying requirement declarations or EARS obligation keywords must
+      // keep the section in the hash instead of hiding normative edits inside a changelog.
+      if (/\bSPEC-(?:[A-Z0-9]+-)+(?:CAP|REQ|INV|NFR|EXT|AC)-\d+\b/.test(trimmed) || /\bTHE SYSTEM SHALL\b/.test(trimmed)) {
+        return false;
+      }
+      continue;
+    }
     return false;
   }
 
@@ -241,11 +250,40 @@ function stripChangelogSectionsOutsideFences(body: string): string {
   // A marker before a heading is not carried into that heading: only anchors inside a
   // section tag it, so an orphaned marker stays visible in the hash (fail-safe).
   const keptSegments: string[] = [];
-  for (const block of blocks) {
+  for (let blockIdx = 0; blockIdx < blocks.length; blockIdx += 1) {
+    const block = blocks[blockIdx];
     const inlineHeadingTags =
       block.headingLine && /^ {0,3}##\s+/.test(block.headingLine)
         ? extractInlineHeadingSectionTags(block.headingLine)
         : [];
+    // Detect a standalone `<!-- aif:section:changelog -->` marker placed immediately before `##`
+    // (skipping only blank lines and complete HTML comments at the end of the preceding block),
+    // matching `findMisplacedChangelogMarkerLines` (`attachedBeforeH2`) while keeping `contexts-map`
+    // section-scoped so a stray pre-heading `contexts-map` marker never strips non-map rows.
+    const preHeadingChangelogTags: string[] = [];
+    if (blockIdx > 0 && block.headingLine && /^ {0,3}##\s+/.test(block.headingLine)) {
+      const prevLines = blocks[blockIdx - 1].lines;
+      const startIdx = blocks[blockIdx - 1].headingLine ? 1 : 0;
+      if (!blocks[blockIdx - 1].hasUnclosedTail) {
+        for (let idx = prevLines.length - 1; idx >= startIdx; idx -= 1) {
+          const prevEntry = prevLines[idx];
+          if (prevEntry.inFence) break;
+          const m = stripInlineCodeSpans(prevEntry.text).match(SECTION_MARKER_RE);
+          if (m) {
+            if (m[1].toLowerCase() === 'changelog') {
+              preHeadingChangelogTags.push('changelog');
+              logDebug('[FIX] Matched pre-heading changelog marker before heading', {
+                heading: block.headingLine.trim(),
+              });
+            }
+            break;
+          }
+          const trimmed = prevEntry.text.trim();
+          if (trimmed === '' || /^<!--[\s\S]*-->$/.test(trimmed)) continue;
+          break;
+        }
+      }
+    }
     // A standalone section marker tags this `##` block only when it appears right after
     // `## <Heading>` before any body content (or immediately before `## <Heading>` via
     // `preHeadingLines`, or inline on the `##` line). Markers after prose or inside `###`
@@ -292,6 +330,9 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     };
     const hasSectionTag = (tag: string): boolean =>
       inlineHeadingTags.includes(tag) ||
+      (tag === 'changelog' &&
+        preHeadingChangelogTags.includes('changelog') &&
+        !inlineHeadingTags.some(t => KNOWN_NON_CHANGELOG_TAGS.has(t))) ||
       block.lines.some((entry, idx) => {
         if (entry.inFence) return false;
         const m = stripInlineCodeSpans(entry.text).match(SECTION_MARKER_RE);
@@ -530,7 +571,7 @@ function normalizeFrontmatterForHash(rawYaml: string): string {
     }
 
     const inlineTrimmed = stripYamlInlineComment(entry.inlineRest).trim();
-    const isBlockScalar = /^[|>][+-]?\d*$/.test(inlineTrimmed);
+    const isBlockScalar = /^[|>](?:[+-]?\d*|\d+[+-]?)$/.test(inlineTrimmed);
     const continuation = isBlockScalar
       ? entry.continuationLines
       : entry.continuationLines.map(l => stripYamlInlineComment(l));

@@ -329,18 +329,28 @@ export async function traceSpecs(
       }
     } else if (row.statusTag === 'ext') {
       const extIds = linkedReqs.filter(id => isExtId(id));
-      const hasExtAc = extIds.some(extId =>
-        allAcRows.some(ac => ac.linkedReqIds.includes(extId) && ac.category.toLowerCase() === 'extension-contract'),
+      const extAcIds = linkedAcs.filter(acId =>
+        allAcRows.some(
+          ac =>
+            ac.acId === acId &&
+            ac.category.toLowerCase() === 'extension-contract' &&
+            (extIds.length === 0 || ac.linkedReqIds.some(reqId => extIds.includes(reqId))),
+        ),
       );
+      const hasExtAc = extAcIds.length > 0;
       if (extIds.length === 0 || !hasExtAc) {
         coverage = 'unlinked';
         summary.extUnlinked += 1;
       } else if (plans.length > 0) {
         coverage = 'covered';
         summary.extCovered += 1;
-        implementationState = extIds.every(id => allDoneTokens.has(id) && !allPendingTokens.has(id))
+        const extTracked = [...extIds, ...extAcIds];
+        const allDone =
+          extTracked.every(id => allDoneTokens.has(id) && !allPendingTokens.has(id)) ||
+          (extAcIds.some(id => allDoneTokens.has(id)) && !extTracked.some(id => allPendingTokens.has(id)));
+        implementationState = allDone
           ? 'done'
-          : extIds.some(id => allDoneTokens.has(id))
+          : extTracked.some(id => allDoneTokens.has(id))
             ? 'in-progress'
             : 'planned';
       } else {
@@ -425,7 +435,16 @@ export async function traceSpecs(
     else if (cap.coverage === 'leaked') bucket.leaked += 1;
     else bucket.unknown += 1;
   }
-  const byMilestone = [...milestoneBuckets.values()].sort((a, b) => compareCodePoints(a.milestone, b.milestone));
+  const byMilestone = [...milestoneBuckets.values()].sort((a, b) => {
+    const orderA = roadmapMilestones.length > 0 ? resolveRoadmapMilestone(roadmapMilestones, a.milestone)?.order : undefined;
+    const orderB = roadmapMilestones.length > 0 ? resolveRoadmapMilestone(roadmapMilestones, b.milestone)?.order : undefined;
+    if (orderA !== undefined && orderB !== undefined && orderA !== orderB) {
+      return orderA - orderB;
+    }
+    if (orderA !== undefined && orderB === undefined) return -1;
+    if (orderA === undefined && orderB !== undefined) return 1;
+    return compareCodePoints(a.milestone, b.milestone);
+  });
 
   const unmatchedMilestones = rawMilestoneFilters.filter(
     (_, idx) => !matchedFilterIndexes.has(idx),

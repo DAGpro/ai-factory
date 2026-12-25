@@ -16,6 +16,7 @@ import { runPart4 } from './spec-tests/04-audit-fixes-and-impact.mjs';
 import { runPart5 } from './spec-tests/05-comprehensive-audit-fixes.mjs';
 import { runPart6 } from './spec-tests/06-scope-and-metadata-checks.mjs';
 import { runPart7 } from './spec-tests/07-review-audit-regressions.mjs';
+import { runPart8 } from './spec-tests/08-audit-and-review-fixes.mjs';
 
 const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DIST_SPEC_PATH = path.join(ROOT_DIR, 'dist', 'core', 'spec.js');
@@ -109,6 +110,7 @@ try {
   await runPart5(guardedCtx);
   await runPart6(guardedCtx);
   await runPart7(guardedCtx);
+  await runPart8(guardedCtx);
 } finally {
   fs.rmSync(TEMP_DIR, { recursive: true, force: true });
 }

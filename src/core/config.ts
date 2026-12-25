@@ -51,6 +51,8 @@ export interface ExtensionRecord {
   source: string;
   version: string;
   replacedSkills?: string[];
+  /** MCP server keys created by this extension per agent id (excludes pre-existing user servers). */
+  ownedMcpServers?: Record<string, string[]>;
 }
 
 export type DispatchMode = 'manual' | 'auto';

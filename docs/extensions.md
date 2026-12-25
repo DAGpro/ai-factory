@@ -293,7 +293,7 @@ ai-factory hello
 ai-factory hello --name Alice
 ```
 
-Commands are loaded dynamically at CLI startup. A broken command module won't crash the CLI — it will log a warning to stderr and continue.
+Commands are loaded dynamically when invoking a non-built-in command (including `ai-factory <command> --help`), while top-level `--help`, `help`, `--version`, and built-in commands stay extension-free. A broken command module won't crash the CLI — it will log a warning to stderr and continue.
 
 ---
 

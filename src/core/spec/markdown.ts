@@ -534,6 +534,16 @@ export function extractSectionsOutsideFences(content: string): MarkdownSection[]
           : lineIndex === unclosedOpener.lineIndex
             ? unclosedOpener.column
             : 0;
+    if (!inHtmlComment && /^ {0,3}#\s+/.test(line)) {
+      if (current) {
+        sections.push(current);
+        current = null;
+      }
+      currentHasBodyContent = false;
+      pendingTag = undefined;
+      inHtmlComment = stripHtmlCommentsFromLine(line, inHtmlComment, literalOpenersFrom).inHtmlComment;
+      continue;
+    }
     if (!inHtmlComment && /^ {0,3}##\s+/.test(line)) {
       if (current) {
         sections.push(current);

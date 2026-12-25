@@ -135,9 +135,13 @@ function scanSpecDeclarations(
   // "resolves" an AC link to a requirement that exists nowhere else. The explicit
   // `<!-- aif:section:references -->` marker (or a known reference-only tag) is
   // language-independent; the heading keywords remain the fallback.
-  const isReferenceOnlySection = (heading: string): boolean =>
-    /aif:section:(?:references?|coverage|trace(?:ability)?|changelog|open-questions)\b/i.test(heading) ||
-    /(?:coverage|appendix|references?|trace(?:ability)?|matrix|changelog|open questions)/i.test(heading);
+  const isReferenceOnlySection = (heading: string): boolean => {
+    if (/aif:section:(?:references?|coverage|trace(?:ability)?|changelog|open-questions)\b/i.test(heading)) {
+      return true;
+    }
+    const cleanTitle = heading.replace(/<!--[\s\S]*?-->/g, '').trim();
+    return /^(?:\d+(?:\.\d+)*\.?\s+)?(?:coverage(?:\s+(?:appendix|matrix|table|report|summary|notes))?|appendix|references?|trace(?:ability)?(?:\s+(?:matrix|notes))?|change\s*log|spec\s+changelog|open\s+questions)(?:\s*$|\s*[:：—–-])/i.test(cleanTitle);
+  };
 
   for (let i = 0; i < scanned.length; i += 1) {
     const entry = scanned[i];

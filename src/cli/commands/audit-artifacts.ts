@@ -49,20 +49,30 @@ function printHumanReport(
 }
 
 export async function auditArtifactsCommand(paths: string[] = [], options: AuditOptions = {}): Promise<void> {
-  const report = await auditArtifacts(process.cwd(), paths, { strict: options.strict });
+  try {
+    const report = await auditArtifacts(process.cwd(), paths, { strict: options.strict });
 
-  if (options.json) {
-    console.log(JSON.stringify({
-      status: report.status,
-      artifacts: report.artifacts.length,
-      markdown_without_metadata: report.markdownWithoutMetadata,
-      findings: report.findings,
-    }, null, 2));
-  } else {
-    printHumanReport(report.artifacts, report.findings, report.markdownWithoutMetadata, options.strict ?? false);
-  }
+    if (options.json) {
+      console.log(JSON.stringify({
+        status: report.status,
+        artifacts: report.artifacts.length,
+        markdown_without_metadata: report.markdownWithoutMetadata,
+        findings: report.findings,
+      }, null, 2));
+    } else {
+      printHumanReport(report.artifacts, report.findings, report.markdownWithoutMetadata, options.strict ?? false);
+    }
 
-  if (report.exitCode === 1) {
+    if (report.exitCode === 1) {
+      process.exitCode = 1;
+    }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    if (options.json) {
+      console.error(JSON.stringify({ status: 'error', error: message }, null, 2));
+    } else {
+      console.error(chalk.red(`Error: ${sanitizeTerminalLine(message)}`));
+    }
     process.exitCode = 1;
   }
 }

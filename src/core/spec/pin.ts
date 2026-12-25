@@ -17,6 +17,7 @@ import type {
 import {
   assertBoundedPath,
   isInsideProject,
+  isSameProjectPath,
   normalizeRelPath,
   stripMdExtension,
 } from './paths.js';
@@ -180,8 +181,9 @@ function buildPlanSpecContextBlock(options: PlanSpecContextBlockOptions): string
   const existingExt = existingLines.get('extension points reserved');
   const hasCuratedInScope = Boolean(existingInScope && !isPlaceholderScopeValue(existingInScope));
   const hasOverviewRows = overviewScopeRows.length > 0;
-  // Without 00-overview.md there is nothing to recompute scope from: keep curated lines.
-  const keepExistingScope = preserveExistingScope || !hasOverviewRows;
+  // Without 00-overview.md there is nothing to recompute scope from unless the caller selected
+  // specs explicitly and those specs declare [MVP] IDs (`extraInScopeIds`).
+  const keepExistingScope = preserveExistingScope || (!hasOverviewRows && extraInScopeIds.length === 0);
   const inScopeLine =
     keepExistingScope && hasCuratedInScope
       ? existingInScope!
@@ -253,8 +255,8 @@ async function resolvePlanEntrypoint(
   // In-project symlinks are allowed only when their canonical target is itself a configured
   // plan location. Raw-path membership alone would let `plans/shortcut.md -> ../../README.md`
   // (or a phase file) authorize writes to an arbitrary project file.
-  const isRootPlan = planAbs === paths.planPath;
-  const isFixPlan = planAbs === paths.fixPlanPath;
+  const isRootPlan = isSameProjectPath(planAbs, paths.planPath);
+  const isFixPlan = isSameProjectPath(planAbs, paths.fixPlanPath);
   const inPlansByCanonical = isInsideProject(paths.plansDir, planAbs);
   const isConfiguredPlanPath = isRootPlan || isFixPlan || inPlansByCanonical;
   if (!isConfiguredPlanPath) {
@@ -1144,7 +1146,8 @@ export async function checkPlanSpecPins(
       continue;
     }
     const refs = parsePlanSpecContext(planContent, { knownSpecFiles: knownSpecRels });
-    const isStandaloneFastOrFix = planAbs === paths.planPath || planAbs === paths.fixPlanPath;
+    const isStandaloneFastOrFix =
+      isSameProjectPath(planAbs, paths.planPath) || isSameProjectPath(planAbs, paths.fixPlanPath);
 
     const specContextSectionLines = findSpecContextSectionLines(planContent);
     const specContextSectionCount = specContextSectionLines.length;
@@ -1164,7 +1167,7 @@ export async function checkPlanSpecPins(
       const refRegion = findSpecContextRefRegion(scannedLines, headingIndex);
       if (refRegion) {
         const nextHeading = scannedLines.findIndex(
-          (entry, idx) => idx > headingIndex && !entry.inFence && /^ {0,3}##\s+/.test(entry.outside),
+          (entry, idx) => idx > headingIndex && !entry.inFence && /^ {0,3}#{1,2}\s+/.test(entry.outside),
         );
         const sectionEnd = nextHeading < 0 ? scannedLines.length : nextHeading;
         for (let i = headingIndex + 1; i < sectionEnd; i += 1) {
@@ -1183,20 +1186,20 @@ export async function checkPlanSpecPins(
     }
 
     if (refs.length === 0) {
-      if (!isStandaloneFastOrFix && requiresSpecContext && hasActiveSpecSuite) {
-        if (specContextSectionCount === 1) {
-          issues.push({
-            planFile: planRel,
-            state: 'invalid',
-            message: `Plan "${planRel}" has a ## Spec Context section but no parseable pinned spec entries (expected \`- \`<path>.md\` (Version: ..., Status: ..., SHA256: ...)\`).`,
-          });
-        } else if (specContextSectionCount === 0) {
-          issues.push({
-            planFile: planRel,
-            state: 'missing-context',
-            message: `Plan "${planRel}" does not contain a ## Spec Context block.`,
-          });
-        }
+      if (specContextSectionCount === 1) {
+        // An existing ## Spec Context section with unparseable entries is broken under every policy,
+        // matching checkSpecs instead of silently passing under optional/recommended.
+        issues.push({
+          planFile: planRel,
+          state: 'invalid',
+          message: `Plan "${planRel}" has a ## Spec Context section but no parseable pinned spec entries (expected \`- \`<path>.md\` (Version: ..., Status: ..., SHA256: ...)\`).`,
+        });
+      } else if (!isStandaloneFastOrFix && requiresSpecContext && hasActiveSpecSuite && specContextSectionCount === 0) {
+        issues.push({
+          planFile: planRel,
+          state: 'missing-context',
+          message: `Plan "${planRel}" does not contain a ## Spec Context block.`,
+        });
       }
       continue;
     }

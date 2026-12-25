@@ -66,15 +66,10 @@ export interface SpecProjectModel {
   discovered: DiscoveredSpecFiles;
   /** Overview first (when present), then context files, in deterministic discovery order. */
   files: SpecFileRecord[];
-  byRel: Map<string, SpecFileRecord>;
-  /** Canonical (symlink-resolved) relative path -> discovered relative path. */
-  relByCanonicalRel: Map<string, string>;
-  byFrontmatterId: Map<string, SpecFileRecord[]>;
   /** Raw overview entry (may be superseded). */
   overview?: SpecFileRecord;
   /** Overview entry only when it is a usable active contract. */
   activeOverview?: SpecFileRecord;
-  activeContexts: SpecFileRecord[];
   contextFileToId: Map<string, string>;
   acceptanceCriteria: SpecAcRow[];
   declared: SpecDeclaredIds;
@@ -136,9 +131,6 @@ export async function loadSpecProject(
     await loadSpecProjectDiscovery(projectDir, specsDirOverride, options);
 
   const files: SpecFileRecord[] = [];
-  const byRel = new Map<string, SpecFileRecord>();
-  const relByCanonicalRel = new Map<string, string>();
-  const byFrontmatterId = new Map<string, SpecFileRecord[]>();
   const allAbsPaths = [
     ...(discovered.overviewPath ? [discovered.overviewPath] : []),
     ...discovered.contextPaths,
@@ -165,17 +157,6 @@ export async function loadSpecProject(
       isSuperseded: frontmatter?.status?.toLowerCase() === 'superseded',
     };
     files.push(record);
-    byRel.set(rel, record);
-    const canonicalRel = normalizeRelPath(canonicalRoot, canonicalAbs);
-    // Prefer the entry whose discovered path already is canonical (pin used the same rule).
-    if (!relByCanonicalRel.has(canonicalRel) || abs === canonicalAbs) {
-      relByCanonicalRel.set(canonicalRel, rel);
-    }
-    if (frontmatter?.id) {
-      const owners = byFrontmatterId.get(frontmatter.id) ?? [];
-      owners.push(record);
-      byFrontmatterId.set(frontmatter.id, owners);
-    }
   }
 
   const overview = files.find(file => file.isOverview);
@@ -254,12 +235,8 @@ export async function loadSpecProject(
     specsDirExists,
     discovered,
     files,
-    byRel,
-    relByCanonicalRel,
-    byFrontmatterId,
     overview,
     activeOverview,
-    activeContexts,
     contextFileToId,
     acceptanceCriteria,
     declared,

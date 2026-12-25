@@ -421,9 +421,13 @@ export interface InstalledExtensionManifest {
 
 interface LoadExtensionManifestOptions {
   allowLegacyAgentFileTargetAliases?: boolean;
+  allowLegacyCommandNames?: boolean;
 }
 
-function isSafeRelativeAssetPath(filePath: string): boolean {
+function isSafeRelativeAssetPath(
+  filePath: string,
+  options: { allowTrailingSlash?: boolean } = {},
+): boolean {
   // Any drive-letter prefix is rejected, including drive-relative `C:evil.js`: it resolves
   // against the process's per-drive cwd and escapes the extension directory on Windows.
   const windowsDrivePath = /^[a-zA-Z]:/.test(filePath);
@@ -433,7 +437,13 @@ function isSafeRelativeAssetPath(filePath: string): boolean {
     return false;
   }
 
-  const normalized = filePath.replaceAll('\\', '/').replace(/^\.\//, '');
+  let normalized = filePath.replaceAll('\\', '/').replace(/^\.\//, '');
+  if (options.allowTrailingSlash) {
+    normalized = normalized.replace(/\/+$/, '');
+  }
+  if (!normalized) {
+    return false;
+  }
 
   return !normalized.split('/').some(segment => segment === '.' || segment === '..' || segment.length === 0);
 }
@@ -567,7 +577,10 @@ function validateExtensionAgentFile(manifest: ExtensionManifest, agentFile: Exte
   }
 }
 
-function validateExtensionManifest(manifest: ExtensionManifest): void {
+function validateExtensionManifest(
+  manifest: ExtensionManifest,
+  options: { allowLegacyCommandNames?: boolean } = {},
+): void {
   validateExtensionName(manifest.name);
 
   if (!isValidVersionString(manifest.version)) {
@@ -601,7 +614,7 @@ function validateExtensionManifest(manifest: ExtensionManifest): void {
       throw new Error('replaces must be a mapping from extension skill paths to base skill names.');
     }
     for (const [extSkillPath, baseSkillName] of Object.entries(manifest.replaces)) {
-      if (!isSafeRelativeAssetPath(extSkillPath)) {
+      if (!isSafeRelativeAssetPath(extSkillPath, { allowTrailingSlash: true })) {
         throw new Error(`Extension replacement skill path ${JSON.stringify(extSkillPath)} is unsafe: skills must resolve inside the extension directory.`);
       }
       validateSkillName(baseSkillName);
@@ -611,14 +624,14 @@ function validateExtensionManifest(manifest: ExtensionManifest): void {
   if (manifest.skills !== undefined) {
     if (!Array.isArray(manifest.skills)) throw new Error('skills must be an array.');
     for (const skillPath of manifest.skills) {
-      if (typeof skillPath !== 'string' || !isSafeRelativeAssetPath(skillPath)) {
+      if (typeof skillPath !== 'string' || !isSafeRelativeAssetPath(skillPath, { allowTrailingSlash: true })) {
         logExtension('warn', '[FIX] Rejected unsafe extension skill path', {
           extension: manifest.name,
           skillPath,
         });
         throw new Error(`Extension skill path ${JSON.stringify(skillPath)} is unsafe: skills must resolve inside the extension directory.`);
       }
-      const derivedName = path.posix.basename(skillPath.replaceAll('\\', '/'));
+      const derivedName = path.posix.basename(skillPath.replaceAll('\\', '/').replace(/\/+$/, ''));
       validateSkillName(derivedName);
     }
   }
@@ -630,8 +643,19 @@ function validateExtensionManifest(manifest: ExtensionManifest): void {
     if (!command || typeof command !== 'object') {
       throw new Error('Each extension command must be an object.');
     }
-    if (typeof command.name !== 'string' || !/^[a-z][a-z0-9-]*$/.test(command.name)) {
+    const isStrictCommandName = typeof command.name === 'string' && /^[a-z][a-z0-9-]*$/.test(command.name);
+    const isLegacyColonCommandName =
+      options.allowLegacyCommandNames === true &&
+      typeof command.name === 'string' &&
+      /^[a-z][a-z0-9:-]*$/.test(command.name);
+    if (!isStrictCommandName && !isLegacyColonCommandName) {
       throw new Error(`Invalid extension command name: ${JSON.stringify(command.name)}. Use lowercase letters, digits, and dashes.`);
+    }
+    if (isLegacyColonCommandName) {
+      logExtension('warn', '[FIX] Allowing legacy installed extension command name containing ":"', {
+        extension: manifest.name,
+        command: command.name,
+      });
     }
     if (commandNames.has(command.name)) throw new Error(`Duplicate extension command name: ${command.name}`);
     commandNames.add(command.name);
@@ -757,13 +781,16 @@ export async function loadExtensionManifest(
   if (options.allowLegacyAgentFileTargetAliases) {
     manifest = normalizeLegacyExtensionManifestTargets(manifest, extensionDir);
   }
-  validateExtensionManifest(manifest);
+  validateExtensionManifest(manifest, { allowLegacyCommandNames: options.allowLegacyCommandNames });
   await assertExtensionAssetPathsConfined(extensionDir, manifest);
   return manifest;
 }
 
 export async function loadInstalledExtensionManifest(extensionDir: string): Promise<ExtensionManifest | null> {
-  return loadExtensionManifest(extensionDir, { allowLegacyAgentFileTargetAliases: true });
+  return loadExtensionManifest(extensionDir, {
+    allowLegacyAgentFileTargetAliases: true,
+    allowLegacyCommandNames: true,
+  });
 }
 
 export async function loadAllExtensions(

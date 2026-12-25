@@ -73,6 +73,13 @@ export function isAppRequirementId(token: string): boolean {
 export function extractSpecTokens(text: string): string[] {
   const tokens: string[] = [];
   for (const match of text.matchAll(SPEC_TOKEN_CANDIDATE_RE)) {
+    if (match.index !== undefined && match.index > 0 && /[A-Za-z0-9_-]/.test(text[match.index - 1])) {
+      logDebug('[FIX] Skipped SPEC candidate without left word boundary', {
+        candidate: match[0],
+        prevChar: text[match.index - 1],
+      });
+      continue;
+    }
     const rawParts = match[0].split('-');
     // Glued IDs such as `SPEC-AUTH-REQ-001SPEC-APP-NFR-101` merge a digit tail with the next
     // `SPEC` inside one segment. Split `001SPEC` into `001` + `SPEC` so both IDs are recovered;

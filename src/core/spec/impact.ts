@@ -4,7 +4,7 @@ import { loadSpecProject } from './project.js';
 import { compareCodePoints, findSection } from './markdown.js';
 import { logDebug } from './log.js';
 import { extractNormativeSpecBody } from './hashing.js';
-import { extractSpecTokens, isAcId, isCapId, SPEC_ID_EXACT_RE } from './ids.js';
+import { extractSpecTokens, isAcId, isCapId, SPEC_ID_EXACT_RE, TRACE_REQ_LIKE_SPEC_ID_RE } from './ids.js';
 import { isInsideProject, normalizeRelPath } from './paths.js';
 import { parseScopeTableRows } from './scope.js';
 import { collectActivePlanFiles, parsePlanSpecContext, readPlanAndPhaseTokens, readTextFilesMap } from './plan-scan.js';
@@ -72,6 +72,7 @@ export async function analyzeSpecImpact(
     throw new Error(`Spec impact target "${cleanTarget}" is outside project directory "${canonicalRoot}".`);
   }
   const needleLower = cleanTarget.toLowerCase();
+  const normalizedRelNeedleLower = cleanTarget.replaceAll('\\', '/').replace(/^\.\//, '').toLowerCase();
   const needleUpper = cleanTarget.toUpperCase();
   const isSpecIdTarget = SPEC_ID_EXACT_RE.test(cleanTarget);
 
@@ -132,6 +133,7 @@ export async function analyzeSpecImpact(
       entry.fm?.id?.toLowerCase() === needleLower ||
       entry.slug === needleLower ||
       entry.rel.toLowerCase() === needleLower ||
+      entry.rel.toLowerCase() === normalizedRelNeedleLower ||
       baseLower === needleLower ||
       mappedContextId === needleLower;
 
@@ -257,8 +259,8 @@ export async function analyzeSpecImpact(
     if (touchesRow) {
       if (row.capId) affectedCaps.add(row.capId);
       for (const tok of linkedTokens) {
-        if (/-AC-\d+$/.test(tok)) affectedAcs.add(tok);
-        else affectedReqs.add(tok);
+        if (isAcId(tok)) affectedAcs.add(tok);
+        else if (TRACE_REQ_LIKE_SPEC_ID_RE.test(tok)) affectedReqs.add(tok);
       }
     }
   }

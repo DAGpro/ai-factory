@@ -167,7 +167,7 @@ export function parseCliJson(result, label = '') {
 }
 
 /**
- * Every spec-aware skill must authorize both hashing entrypoints: the CLI and the bundled helper.
+ * Every spec-aware skill must authorize the `ai-factory spec` CLI (and not the removed `spec-hash.mjs` helper).
  * Only the frontmatter `allowed-tools` line grants permissions - a prose mention must not pass.
  * With `{ readOnly: true }`, every `ai-factory spec` allowance must be a read-only subcommand.
  */

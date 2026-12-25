@@ -307,6 +307,7 @@ async function writeCodexTomlMcpSettings(
 async function removeCodexTomlMcpSettings(
   settingsPath: string,
   servers: Array<{ key: string; template?: McpServerConfig | string }>,
+  options: { onPreserved?: (key: string) => void } = {},
 ): Promise<void> {
   const keys = servers.map(server => server.key);
   try {
@@ -320,7 +321,7 @@ async function removeCodexTomlMcpSettings(
     if (currentSettings === null) {
       return;
     }
-    const nextSettings = removeExtensionCodexMcpServersToml(currentSettings, servers);
+    const nextSettings = removeExtensionCodexMcpServersToml(currentSettings, servers, options);
     if (nextSettings !== currentSettings) {
       await writeTextFile(settingsPath, nextSettings);
     }
@@ -386,6 +387,12 @@ export interface ConfigureExtensionMcpOptions {
   /** Keys owned by an earlier version of this extension (or rollback target) whose user-edited config must be preserved instead of failing. */
   preserveKeys?: ReadonlySet<string>;
   onPreserved?: (key: string) => void;
+  /** Called for keys newly created by this extension (not pre-existing identical user entries). */
+  onCreated?: (key: string) => void;
+}
+
+export interface RemoveExtensionMcpOptions {
+  onPreserved?: (key: string) => void;
 }
 
 export async function configureExtensionMcpServers(
@@ -426,6 +433,14 @@ export async function configureExtensionMcpServers(
           `MCP server key "${server.key}" already exists in "${settingsPath}" with a different configuration; rename the extension server or remove the existing entry before installing.`,
         );
       }
+      if (inspection === 'missing') {
+        options.onCreated?.(server.key);
+      } else if (isMcpFixDebugEnabled()) {
+        console.log('[FIX] Reusing pre-existing identical Codex TOML MCP server without claiming ownership', {
+          agentId,
+          key: server.key,
+        });
+      }
       serversToWrite.push(server);
       configured.push(server.key);
     }
@@ -452,6 +467,14 @@ export async function configureExtensionMcpServers(
       throw new Error(
         `MCP server key "${key}" already exists in "${settingsPath}" with a different configuration; rename the extension server or remove the existing entry before installing.`,
       );
+    }
+    if (existing === undefined) {
+      options.onCreated?.(key);
+    } else if (isMcpFixDebugEnabled()) {
+      console.log('[FIX] Reusing pre-existing identical JSON MCP server without claiming ownership', {
+        agentId,
+        key,
+      });
     }
     applyServerConfig(settings, format, key, template);
     configured.push(key);
@@ -491,6 +514,7 @@ export async function removeExtensionMcpServers(
   projectDir: string,
   agentId: string,
   servers: Array<{ key: string; template?: McpServerConfig | string } | string>,
+  options: RemoveExtensionMcpOptions = {},
 ): Promise<void> {
   const normalizedServers = servers.map(server =>
     typeof server === 'string' ? { key: server } : server,
@@ -504,7 +528,7 @@ export async function removeExtensionMcpServers(
   const settingsPath = path.join(projectDir, agent.settingsFile);
 
   if (format === 'codex-toml') {
-    await removeCodexTomlMcpSettings(settingsPath, normalizedServers);
+    await removeCodexTomlMcpSettings(settingsPath, normalizedServers, options);
     return;
   }
 
@@ -524,6 +548,7 @@ export async function removeExtensionMcpServers(
       typeof template !== 'string' &&
       !isDeepStrictEqual(container[key], renderServerConfig(format, template))
     ) {
+      options.onPreserved?.(key);
       if (isMcpFixDebugEnabled()) {
         console.log('[FIX] Preserving user-modified MCP server on uninstall', { agentId, key });
       }

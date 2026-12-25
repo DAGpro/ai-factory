@@ -150,7 +150,7 @@ export function resolveScopeRowLinks(
 export function findPlanScopeLeaks(
   overviewScopeRows: ScopeRow[],
   allAcRows: Array<{ acId: string; linkedReqIds: string[] }>,
-  planTokens: { inScopeTokens: Set<string>; taskAndPhaseTokens: Set<string> },
+  planTokens: { inScopeTokens: Set<string>; taskAndPhaseTokens: Set<string>; outOfSectionNoteTokens?: Set<string> },
 ): PlanScopeLeak[] {
   const { active: activeMvpOrExtTokens } = collectScopeTokenBuckets(overviewScopeRows, allAcRows);
   const parsedRows = overviewScopeRows.map(row => resolveScopeRowLinks(row, allAcRows));
@@ -165,7 +165,10 @@ export function findPlanScopeLeaks(
       ...entry.linkedAcs.filter(id => !activeMvpOrExtTokens.has(id)),
     ];
     const matchedTokens = [...new Set(leakTokens)].filter(
-      tok => planTokens.inScopeTokens.has(tok) || planTokens.taskAndPhaseTokens.has(tok),
+      tok =>
+        planTokens.inScopeTokens.has(tok) ||
+        planTokens.taskAndPhaseTokens.has(tok) ||
+        Boolean(planTokens.outOfSectionNoteTokens?.has(tok)),
     );
     if (matchedTokens.length > 0) {
       leaks.push({

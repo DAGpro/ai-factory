@@ -296,7 +296,7 @@ function isNegativeSpecSubheading(line: string): boolean {
 interface PositivePlanLineMatch {
   lineNo: number;
   line: string;
-  source: SpecContextScopeSource | 'task';
+  source: SpecContextScopeSource | 'task' | 'out-of-section-note';
   taskState: 'done' | 'pending' | null;
   tokens: string[];
 }
@@ -505,9 +505,20 @@ function scanPositivePlanBodyLine(
       state.outOfSectionCheckboxIndent = indent;
       return false;
     }
+    const tokens = extractSpecTokens(positivePrefix);
+    return tokens.length > 0 && Boolean(onMatch({ lineNo, line: activeLine, source: 'task', taskState: state.currentTaskState, tokens }));
   } else if (state.outOfSectionCheckboxIndent !== null && indent > state.outOfSectionCheckboxIndent) {
-    // Indented sub-bullet/continuation under an out-of-section checklist item inherits its
-    // state: it is still scanned so a scope leak cannot hide under a Notes checklist.
+    // Indented sub-bullet/continuation under an out-of-section checklist item is scanned only
+    // for scope leaks (`out-of-section-note`), never as `task` coverage in `traceSpecs`.
+    const tokens = extractSpecTokens(positivePrefix);
+    if (tokens.length > 0) {
+      logDebug('[FIX] Emitting out-of-section-note tokens for leak detection only (excluded from task coverage)', {
+        lineNo,
+        tokens,
+      });
+      return Boolean(onMatch({ lineNo, line: activeLine, source: 'out-of-section-note', taskState: null, tokens }));
+    }
+    return false;
   } else {
     state.outOfSectionCheckboxIndent = null;
     if (!state.inTaskSection) {
@@ -520,10 +531,9 @@ function scanPositivePlanBodyLine(
       }
       state.currentTaskState = state.phaseTaskState;
     }
+    const tokens = extractSpecTokens(positivePrefix);
+    return tokens.length > 0 && Boolean(onMatch({ lineNo, line: activeLine, source: 'task', taskState: state.currentTaskState, tokens }));
   }
-
-  const tokens = extractSpecTokens(positivePrefix);
-  return tokens.length > 0 && Boolean(onMatch({ lineNo, line: activeLine, source: 'task', taskState: state.currentTaskState, tokens }));
 }
 
 /**
@@ -626,7 +636,11 @@ function scanPositivePlanContent(
       const activeLine = commentStripped.outside;
       const activeTrimmed = activeLine.trim();
 
-      if (!wasInHtmlComment && /^ {0,3}#\s+/.test(activeTrimmed)) {
+      // Use `!wasInHtmlComment || activeTrimmed.startsWith('#')`? Wait: if a multiline comment
+      // closed on this line (`end --> ## Tasks`), `wasInHtmlComment` was true, yet `activeTrimmed`
+      // starts with `## ` outside the comment. Only suppress headings when the line started and
+      // stayed inside an HTML comment (`activeTrimmed` empty or preceded by commented text).
+      if ((!wasInHtmlComment || /^ {0,3}#{1,2}\s+/.test(activeTrimmed)) && /^ {0,3}#\s+/.test(activeTrimmed)) {
         // An H1 (e.g. `# Appendix`) closes any preceding `##` section such as `## Spec Context`.
         state.seenH2 = false;
         state.inSpecContext = false;
@@ -643,8 +657,8 @@ function scanPositivePlanContent(
         continue;
       }
 
-      if (!wasInHtmlComment && /^ {0,3}##\s+/.test(activeTrimmed)) {
-        const inlineHeadingTags = extractInlineHeadingSectionTags(trimmed);
+      if ((!wasInHtmlComment || /^ {0,3}##\s+/.test(activeTrimmed)) && /^ {0,3}##\s+/.test(activeTrimmed)) {
+        const inlineHeadingTags = extractInlineHeadingSectionTags(line, wasInHtmlComment);
         if (applyPlanH2Heading(state, activeLine, activeTrimmed, lineNo, onMatch, taskStateByNumber, inlineHeadingTags)) {
           return;
         }
@@ -680,6 +694,7 @@ export interface PlanTokenRecord {
   deferredTokens: Set<string>;
   excludedTokens: Set<string>;
   taskAndPhaseTokens: Set<string>;
+  outOfSectionNoteTokens: Set<string>;
   doneTokens: Set<string>;
   pendingTokens: Set<string>;
   phaseFiles: Array<{ fileRel: string; content: string }>;
@@ -698,6 +713,7 @@ export async function readPlanAndPhaseTokens(
   const deferredTokens = new Set<string>();
   const excludedTokens = new Set<string>();
   const taskAndPhaseTokens = new Set<string>();
+  const outOfSectionNoteTokens = new Set<string>();
   const doneTokens = new Set<string>();
   const pendingTokens = new Set<string>();
   const phaseFiles: Array<{ fileRel: string; content: string }> = [];
@@ -730,6 +746,10 @@ export async function readPlanAndPhaseTokens(
         if (includeSpecContext) {
           for (const tok of match.tokens) excludedTokens.add(tok);
         }
+        return;
+      }
+      if (match.source === 'out-of-section-note') {
+        for (const tok of match.tokens) outOfSectionNoteTokens.add(tok);
         return;
       }
       for (const tok of match.tokens) {
@@ -772,6 +792,7 @@ export async function readPlanAndPhaseTokens(
     let phaseIndexBody = '';
     let inPhaseIndex = false;
     let inPhaseIndexHtmlComment = false;
+    let phaseIndexHasBody = false;
     let pendingPhaseIndexTag = false;
     for (const entry of indexScanned) {
       if (entry.inFence) continue;
@@ -784,22 +805,39 @@ export async function readPlanAndPhaseTokens(
           pendingPhaseIndexTag ||
           inlineTags.includes('phase-index') ||
           PHASE_INDEX_HEADING_RE.test(outsideTrimmed);
+        phaseIndexHasBody = false;
         pendingPhaseIndexTag = false;
         inPhaseIndexHtmlComment = false;
         continue;
       }
       if (/^ {0,3}#\s+/.test(outsideTrimmed)) {
         inPhaseIndex = false;
+        phaseIndexHasBody = false;
         pendingPhaseIndexTag = false;
         inPhaseIndexHtmlComment = false;
         continue;
       }
       if (markerMatch && markerMatch[1].toLowerCase() === 'phase-index') {
+        if (!inPhaseIndex && !phaseIndexHasBody) {
+          // Support post-heading `<!-- aif:section:phase-index -->` immediately after `## Phases`.
+          // Only activates the preceding heading when no body content appeared yet; otherwise
+          // acts as a pre-heading tag for the next `##` heading.
+          const prevNonEmpty = indexScanned
+            .slice(0, indexScanned.indexOf(entry))
+            .reverse()
+            .find(prev => !prev.inFence && prev.outside.trim() !== '');
+          if (prevNonEmpty && /^ {0,3}##\s+/.test(prevNonEmpty.outside.trim())) {
+            inPhaseIndex = true;
+            pendingPhaseIndexTag = false;
+            continue;
+          }
+        }
         pendingPhaseIndexTag = true;
         continue;
       }
       if (trimmed !== '' && outsideTrimmed !== '') {
         pendingPhaseIndexTag = false;
+        phaseIndexHasBody = true;
       }
       if (inPhaseIndex) {
         phaseIndexBody += `${entry.outside}\n`;
@@ -810,14 +848,23 @@ export async function readPlanAndPhaseTokens(
     if (!linkSource.trim()) {
       logDebug('Ultra plan index has no Phase Index section; skipping phase files', { planRel });
     }
-    const linkMatches = [...linkSource.matchAll(/\]\(([^)#]+\.md)(?:#[^)]*)?\)/g)];
+    const linkMatches = [...linkSource.matchAll(/\]\(([^)#]+\.md)(?:#[^)]*)?\)/gi)];
     const seen = new Set<string>();
     for (const m of linkMatches) {
-      const targetAbs = path.resolve(bundleDir, m[1]);
+      let decodedHref = m[1];
+      try {
+        decodedHref = decodeURIComponent(m[1]);
+      } catch {
+        // Keep raw href when percent-encoding is malformed.
+      }
+      const targetAbs = path.resolve(bundleDir, decodedHref);
       if (path.dirname(targetAbs) !== bundleDir || path.basename(targetAbs).toLowerCase() === 'index.md') {
         continue;
       }
-      if (!await fs.pathExists(targetAbs)) continue;
+      if (!await fs.pathExists(targetAbs)) {
+        logDebug('[FIX] Skipping missing phase file linked from Phase Index', { planRel, href: m[1] });
+        continue;
+      }
       let canonicalTarget: string;
       try {
         canonicalTarget = await fs.realpath(targetAbs);
@@ -854,6 +901,7 @@ export async function readPlanAndPhaseTokens(
     deferredTokens,
     excludedTokens,
     taskAndPhaseTokens,
+    outOfSectionNoteTokens,
     doneTokens,
     pendingTokens,
     phaseFiles,
@@ -876,7 +924,7 @@ export function findPlanLeakLineInContent(
   let matchedLine: number | undefined;
   scanPositivePlanContent(planContent, match => {
     if (
-      (match.source === 'in-scope' || match.source === 'task') &&
+      (match.source === 'in-scope' || match.source === 'task' || match.source === 'out-of-section-note') &&
       match.tokens.some(t => tokenSet.has(t))
     ) {
       matchedLine = match.lineNo;

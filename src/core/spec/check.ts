@@ -79,7 +79,7 @@ import {
   readPlanAndPhaseTokens,
   readTextFilesMap,
 } from './plan-scan.js';
-import { isInsideProject, normalizeRelPath, stripMdExtension } from './paths.js';
+import { isInsideProject, isSameProjectPath, normalizeRelPath, stripMdExtension } from './paths.js';
 import { logDebug } from './log.js';
 import { loadSpecProject, loadSpecProjectDiscovery } from './project.js';
 import {
@@ -680,6 +680,7 @@ async function checkSpecsWithContext(
     idOwners,
     specIdOwners,
     frontmatterGraph,
+    frontmatterByRel,
     fileHashes,
     specsDirRel,
     findings,
@@ -820,11 +821,12 @@ function validateChangelogSections(context: {
   content: string;
   rel: string;
   id?: string;
+  isOverview: boolean;
   sections: MarkdownSection[];
   normalizedStatus?: string;
   findings: SpecFinding[];
 }): MarkdownSection[] {
-  const { content, rel, id, sections, normalizedStatus, findings } = context;
+  const { content, rel, id, isOverview, sections, normalizedStatus, findings } = context;
   const changelogSections = normalizedStatus !== 'superseded'
     ? sections.filter(sec => sec.tag === 'changelog' || sec.tags?.includes('changelog') || isChangelogHeading(sec.heading))
     : [];
@@ -855,7 +857,7 @@ function validateChangelogSections(context: {
       continue;
     }
     const changelogBody = changelogSection.bodyLines.join('\n');
-    const declaredInChangelog = extractDeclaredSpecIds(changelogBody, true);
+    const declaredInChangelog = extractDeclaredSpecIds(changelogBody, isOverview);
     let inChangelogListItem = false;
     let hasUnexpectedChangelogContent =
       declaredInChangelog.length > 0 ||
@@ -1206,6 +1208,7 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
       content,
       rel,
       id: fm?.id,
+      isOverview,
       sections,
       normalizedStatus,
       findings,
@@ -1222,7 +1225,8 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
       const contextsMapSec =
         sections.find(sec => sec.tag === 'contexts-map' || sec.tags?.includes('contexts-map')) ??
         sections.find(sec => isContextsMapHeading(sec.heading));
-      overviewContextsMapText = contextsMapSec ? contextsMapSec.bodyLines.join('\n') : '';
+      // Use only visible (non-commented) lines so an HTML-commented link cannot hide spec-unindexed-context.
+      overviewContextsMapText = contextsMapSec ? visibleSectionLines(contextsMapSec.bodyLines).join('\n') : '';
       overviewHasContextsMapSection = Boolean(contextsMapSec);
       overviewContextFileToId = parseContextFileToIdMap(sections);
       if (contextsMapSec) {
@@ -1295,6 +1299,24 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
               }
             }
           }
+        }
+      }
+      if (normalizedStatus === 'accepted') {
+        const overviewOpenQuestions = countOpenQuestions(sections);
+        if (overviewOpenQuestions > 0) {
+          const openQSection = findSection(sections, 'open-questions', /^##\s+(?:\d+\.\s*)?Open Questions\b/i);
+          const openQLine = openQSection
+            ? findLineNumber(content, openQSection.heading) ??
+              findLineNumber(content, /^\s*<!--\s*aif:section:open-questions\s*-->\s*$/i)
+            : undefined;
+          findings.push({
+            level: 'fail',
+            file: rel,
+            ...(openQLine !== undefined ? { line: openQLine } : {}),
+            id: fm?.id,
+            code: 'spec-accepted-open-questions',
+            message: `Overview is status: accepted but still has ${overviewOpenQuestions} unresolved open question(s).`,
+          });
         }
       }
     } else {
@@ -1728,6 +1750,7 @@ interface FrontmatterGraphContext {
   idOwners: Map<string, string[]>;
   specIdOwners: Map<string, string[]>;
   frontmatterGraph: Map<string, SpecFrontmatter>;
+  frontmatterByRel: Map<string, SpecFrontmatter | null>;
   fileHashes: Map<string, SpecCheckFileState>;
   specsDirRel: string;
   findings: SpecFinding[];
@@ -1738,7 +1761,7 @@ interface FrontmatterGraphContext {
  * (unknown, superseded, self, repeated), supersedes integrity and dependency cycles.
  */
 function validateFrontmatterGraph(context: FrontmatterGraphContext): void {
-  const { idOwners, specIdOwners, frontmatterGraph, fileHashes, specsDirRel, findings } = context;
+  const { idOwners, specIdOwners, frontmatterGraph, frontmatterByRel, fileHashes, specsDirRel, findings } = context;
   for (const [id, owners] of idOwners) {
     if (owners.length > 1) {
       const firstContent = fileHashes.get(owners[0])?.content ?? '';
@@ -1773,14 +1796,16 @@ function validateFrontmatterGraph(context: FrontmatterGraphContext): void {
   // The documented direction is `supersedes` on the replacement artifact; existing projects
   // may also declare it on the retired one. Accept either as long as the link is recorded.
   const supersedesTargets = new Set<string>();
-  for (const fm of frontmatterGraph.values()) {
+  for (const fm of frontmatterByRel.values()) {
+    if (!fm) continue;
     for (const target of fm.supersedes) supersedesTargets.add(target);
   }
-  for (const [id, fm] of frontmatterGraph) {
-    dependencyAdjacency.set(id, fm.depends_on);
-    const ownerFile = idOwners.get(id)?.[0];
-    const ownerContent = ownerFile ? (fileHashes.get(ownerFile)?.content ?? '') : '';
-    const ownerFileProp = ownerFile ? { file: ownerFile } : {};
+  for (const [ownerFile, fm] of frontmatterByRel) {
+    if (!fm?.id) continue;
+    const id = fm.id;
+    dependencyAdjacency.set(id, [...new Set([...(dependencyAdjacency.get(id) ?? []), ...fm.depends_on])]);
+    const ownerContent = fileHashes.get(ownerFile)?.content ?? '';
+    const ownerFileProp = { file: ownerFile };
 
     for (const dep of fm.depends_on) {
       const target = frontmatterGraph.get(dep);
@@ -2564,7 +2589,8 @@ async function checkPlanSpecIntegrity(
       continue;
     }
     const refs = parsePlanSpecContext(planContent, { knownSpecFiles: baseKnownSpecFiles });
-    const isStandaloneFastOrFix = planFileAbs === paths.planPath || planFileAbs === paths.fixPlanPath;
+    const isStandaloneFastOrFix =
+      isSameProjectPath(planFileAbs, paths.planPath) || isSameProjectPath(planFileAbs, paths.fixPlanPath);
 
     const specContextSectionLines = findSpecContextSectionLines(planContent);
     const specContextSectionCount = specContextSectionLines.length;

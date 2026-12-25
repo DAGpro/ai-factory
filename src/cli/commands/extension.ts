@@ -1,7 +1,7 @@
 import { applyExtensionToolPermissions, captureToolPermissionBases, restoreToolPermissionBases } from '../../core/tool-permissions.js';
 import chalk from 'chalk';
 import path from 'path';
-import { hydrateAgentFileSources, loadConfig, saveConfig, type AiFactoryConfig } from '../../core/config.js';
+import { hydrateAgentFileSources, loadConfig, saveConfig, type AiFactoryConfig, type ExtensionRecord } from '../../core/config.js';
 import { hydrateProjectAgentRegistry } from '../../core/agents.js';
 import { prepareSkillTargets, withSkillProjectLock } from '../../core/skills-migration.js';
 import {
@@ -10,6 +10,7 @@ import {
   getExtensionsDir,
   loadInstalledExtensionManifest,
   loadAllExtensions,
+  type InstalledExtensionManifest,
 } from '../../core/extensions.js';
 import { assertExtensionMcpSettingsRemovable, removeExtensionMcpServers } from '../../core/mcp.js';
 import {
@@ -32,9 +33,32 @@ import {
   assertNoConfiguredRuntimeOrphans,
 } from '../../core/extension-ops.js';
 
+async function loadInstalledExtensionsTolerantly(
+  projectDir: string,
+  records: readonly ExtensionRecord[],
+): Promise<{
+  valid: InstalledExtensionManifest[];
+  validRecords: ExtensionRecord[];
+  errors: Map<string, string>;
+}> {
+  const valid: InstalledExtensionManifest[] = [];
+  const validRecords: ExtensionRecord[] = [];
+  const errors = new Map<string, string>();
+  for (const record of records) {
+    try {
+      const loaded = await loadAllExtensions(projectDir, [record.name]);
+      valid.push(...loaded);
+      validRecords.push(record);
+    } catch (error) {
+      errors.set(record.name, (error as Error).message);
+    }
+  }
+  return { valid, validRecords, errors };
+}
+
 async function loadHydratedExtensionConfig(
   projectDir: string,
-  options: { showInitHint?: boolean } = {},
+  options: { showInitHint?: boolean; tolerant?: boolean } = {},
 ): Promise<AiFactoryConfig> {
   const config = await loadConfig(projectDir);
   if (!config) {
@@ -45,9 +69,17 @@ async function loadHydratedExtensionConfig(
     process.exit(1);
   }
 
-  await hydrateProjectAgentRegistry(projectDir, {
-    extensionNames: config.extensions?.map(extension => extension.name) ?? [],
-  });
+  const extensions = config.extensions ?? [];
+  if (options.tolerant) {
+    const { valid } = await loadInstalledExtensionsTolerantly(projectDir, extensions);
+    await hydrateProjectAgentRegistry(projectDir, {
+      extensionNames: valid.map(entry => entry.manifest.name),
+    });
+  } else {
+    await hydrateProjectAgentRegistry(projectDir, {
+      extensionNames: extensions.map(extension => extension.name),
+    });
+  }
 
   return config;
 }
@@ -112,11 +144,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
 
   console.log(chalk.bold.blue('\n🏭 AI Factory - Remove Extension\n'));
 
-  const config = await loadHydratedExtensionConfig(projectDir);
-  await prepareSkillTargets(projectDir, config);
-  await hydrateAgentFileSources(projectDir, config);
-
-  const permissionBases = await captureToolPermissionBases(projectDir, config.agents, config.extensions);
+  const config = await loadHydratedExtensionConfig(projectDir, { tolerant: true });
   const extensions = config.extensions ?? [];
   const index = extensions.findIndex(e => e.name === name);
 
@@ -125,11 +153,29 @@ async function extensionRemoveLocked(name: string): Promise<void> {
     process.exit(1);
   }
 
+  const { valid: validInstalledExtensions, validRecords, errors: manifestErrors } =
+    await loadInstalledExtensionsTolerantly(projectDir, extensions);
+  const manifestError = manifestErrors.get(name);
+  if (manifestError) {
+    console.log(
+      chalk.yellow(
+        `⚠ Warning: Extension "${name}" has an invalid manifest (${manifestError}); removing recorded state.`,
+      ),
+    );
+  }
+  const tolerantConfig: AiFactoryConfig = { ...config, extensions: validRecords };
+  await prepareSkillTargets(projectDir, tolerantConfig);
+  config.agents = tolerantConfig.agents;
+  await hydrateAgentFileSources(projectDir, config, { installedExtensions: validInstalledExtensions });
+
+  const permissionBases = await captureToolPermissionBases(projectDir, config.agents, validRecords);
+
   try {
     const extensionDir = path.join(getExtensionsDir(projectDir), name);
-    const manifest = await loadInstalledExtensionManifest(extensionDir);
+    const manifest = validInstalledExtensions.find(entry => entry.manifest.name === name)?.manifest ?? null;
+    const extRecord = extensions[index];
     assertNoConfiguredRuntimeOrphans(config, getManifestRuntimeIds(manifest), name, 'remove');
-    if (manifest?.mcpServers?.length) {
+    if (manifest?.mcpServers?.length || extRecord.ownedMcpServers) {
       // Fail before removing skills/agents so a corrupt or unreadable MCP settings file never
       // leaves the extension half-removed on disk while still registered in .ai-factory.json.
       await assertExtensionMcpSettingsRemovable(projectDir, config.agents);
@@ -157,7 +203,6 @@ async function extensionRemoveLocked(name: string): Promise<void> {
     await stripInjectionsForAllAgents(projectDir, config.agents, name, manifest);
 
     // Remove replacement skills (installed under base names)
-    const extRecord = extensions[index];
     if (extRecord.replacedSkills?.length) {
       const removed = await removeSkillsForAllAgents(projectDir, config.agents, extRecord.replacedSkills);
       for (const [agentId, skills] of removed) {
@@ -186,11 +231,37 @@ async function extensionRemoveLocked(name: string): Promise<void> {
       }
     }
 
-    // Remove MCP servers (resolve file templates before deleting the extension directory)
+    // Remove only extension-owned MCP servers (resolve file templates before deleting the extension directory)
+    const remainingManifests = validInstalledExtensions.filter(entry => entry.manifest.name !== name);
+    const remainingDeclaredKeys = new Set<string>();
+    for (const { manifest: otherManifest } of remainingManifests) {
+      for (const server of otherManifest.mcpServers ?? []) {
+        remainingDeclaredKeys.add(server.key);
+      }
+    }
     if (manifest?.mcpServers?.length) {
       const mcpServers = await resolveManifestMcpServersForRemoval(extensionDir, manifest.mcpServers);
       for (const agent of config.agents) {
-        await removeExtensionMcpServers(projectDir, agent.id, mcpServers);
+        const ownedKeys = extRecord.ownedMcpServers
+          ? new Set(extRecord.ownedMcpServers[agent.id] ?? [])
+          : null;
+        const serversToRemove = mcpServers.filter(server =>
+          !remainingDeclaredKeys.has(server.key) && (!ownedKeys || ownedKeys.has(server.key)),
+        );
+        if (serversToRemove.length > 0) {
+          await removeExtensionMcpServers(projectDir, agent.id, serversToRemove, {
+            onPreserved: key => {
+              console.log(chalk.yellow(`⚠ Preserving user-modified MCP server "${key}" for ${agent.id}`));
+            },
+          });
+        }
+      }
+    } else if (extRecord.ownedMcpServers) {
+      for (const agent of config.agents) {
+        const keys = (extRecord.ownedMcpServers[agent.id] ?? []).filter(key => !remainingDeclaredKeys.has(key));
+        if (keys.length > 0) {
+          await removeExtensionMcpServers(projectDir, agent.id, keys);
+        }
       }
     }
 
@@ -198,8 +269,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
 
     extensions.splice(index, 1);
     config.extensions = extensions;
-    const remaining = await loadAllExtensions(projectDir, extensions.map(extension => extension.name));
-    await applyExtensionToolPermissions(projectDir, config.agents, remaining.map(({ manifest: other }) => ({
+    await applyExtensionToolPermissions(projectDir, config.agents, remainingManifests.map(({ manifest: other }) => ({
       ...other, toolPermissions: other.toolPermissions?.filter(permission => extRecord.replacedSkills?.includes(permission.target)),
     })));
     await restoreToolPermissionBases(projectDir, config.agents, permissionBases, config.extensions);
@@ -216,7 +286,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
 export async function extensionListCommand(): Promise<void> {
   const projectDir = process.cwd();
 
-  const config = await loadHydratedExtensionConfig(projectDir);
+  const config = await loadHydratedExtensionConfig(projectDir, { tolerant: true });
 
   const extensions = config.extensions ?? [];
 
@@ -232,7 +302,12 @@ export async function extensionListCommand(): Promise<void> {
     console.log(chalk.dim(`    Source: ${ext.source}`));
 
     const extensionDir = path.join(getExtensionsDir(projectDir), ext.name);
-    const manifest = await loadInstalledExtensionManifest(extensionDir);
+    let manifest: Awaited<ReturnType<typeof loadInstalledExtensionManifest>> = null;
+    try {
+      manifest = await loadInstalledExtensionManifest(extensionDir);
+    } catch (error) {
+      console.log(chalk.yellow(`    ⚠ Invalid manifest: ${(error as Error).message}`));
+    }
     if (manifest) {
       if (manifest.description) {
         console.log(chalk.dim(`    ${manifest.description}`));

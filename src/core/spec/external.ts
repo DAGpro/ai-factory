@@ -72,6 +72,10 @@ export async function resolveExternalSpecFile(
   if (!stat.isFile()) {
     return { ok: false, reason: 'not-file', escaped: false };
   }
+  if (!/\.md$/i.test(canonicalFile)) {
+    logDebug('[FIX] Rejected non-markdown file in resolveExternalSpecFile', { rawRef, canonicalFile });
+    return { ok: false, reason: 'inactive-spec', escaped: false };
+  }
   const content = await readTextFile(canonicalFile);
   if (content === null) {
     return { ok: false, reason: 'unreadable', escaped: false };

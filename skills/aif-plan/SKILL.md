@@ -1086,7 +1086,7 @@ If the resolved roadmap artifact exists:
 If active files in `paths.specs` govern or constrain this plan:
 
 - Include `## Spec Context` using the canonical structure from `references/TASK-FORMAT.md` / `references/ULTRA-FORMAT.md` and `references/PLAN-SPEC-GATE.md` (`Specs:` with path, `Version:`, `Status:`, and normalized `SHA256:`; explicit `In-Scope Requirements:`, `Extension Points Reserved:`, `Deferred (Backlog):`, `Excluded (Out of Scope):`, and `Overridden Global Requirements:` when a pinned context overrides an APP requirement) without duplicating full spec prose or using `..` ID ranges.
-- Keep the `## Spec Context` heading and field keys exact (`Specs:`, `Version:`, `Status:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Deferred (Backlog):`, `Excluded (Out of Scope):`, `Overridden Global Requirements:`, `SHA256:`) so downstream drift checks parse them reliably.
+- Keep the `## Spec Context` heading and field keys exact (`Specs:`, `Version:`, `Status:`, `Norm:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Deferred (Backlog):`, `Excluded (Out of Scope):`, `Overridden Global Requirements:`, `SHA256:`) so downstream drift checks parse them reliably.
 
 If research content influenced this plan:
 

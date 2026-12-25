@@ -143,20 +143,36 @@ const BUILTIN_EXTENSION_FREE_COMMANDS = new Set([
   'completion-hook',
   'swarm',
   'spec',
+  'extension',
 ]);
+const builtinCommandNames = new Set<string>(['help']);
+for (const cmd of program.commands) {
+  builtinCommandNames.add(cmd.name());
+  for (const alias of cmd.aliases()) {
+    builtinCommandNames.add(alias);
+  }
+}
 const argv = process.argv.slice(2);
 const invokedSubcommand = argv.find(argument => !argument.startsWith('-')) ?? '';
-// Help/version output (and the bare invocation that prints help) must not execute extension
-// code just to list commands: they are pure discovery paths.
-const wantsHelpOrVersion =
+const isVersionFlag = argv.some(argument => ['-V', '--version'].includes(argument));
+const isHelpFlag = argv.some(argument => ['-h', '--help'].includes(argument));
+// Root help/version and built-in command help/execution must never execute extension code;
+// extension subcommands load even with `--help`/`-h` so `<extension-command> --help` works.
+const skipExtensionsForInvocation =
   argv.length === 0 ||
+  invokedSubcommand === '' ||
   invokedSubcommand === 'help' ||
-  argv.some(argument => ['-h', '--help', '-V', '--version'].includes(argument));
+  isVersionFlag ||
+  BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand) ||
+  (isHelpFlag && builtinCommandNames.has(invokedSubcommand));
 // Await async actions so a rejected command surfaces as one clean error line instead of an
 // unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file).
 // Extension command loading already reports its own failures as warnings inside the handler.
 try {
-  if (!wantsHelpOrVersion && !BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand)) {
+  if (!skipExtensionsForInvocation) {
+    if (isHelpFlag && process.env.LOG_LEVEL?.toLowerCase() === 'debug') {
+      console.error('[FIX] Loading extension commands for extension help request', { invokedSubcommand });
+    }
     await loadExtensionCommands();
   }
   await program.parseAsync();

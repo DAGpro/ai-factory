@@ -12,7 +12,7 @@ permissions:
 jobs:
   swarm-paths:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -49,6 +49,15 @@ jobs:
 
       - name: Specification regression tests
         run: npm run test:spec:only
+
+      - name: Extension tests
+        run: npm run test:extensions
+
+      - name: Extension tool permissions tests
+        run: npm run test:extension-tool-permissions
+
+      - name: Extension and MCP audit regression tests
+        run: node scripts/test-extension-audit-regressions.mjs
 
       - name: Lint
         run: npm run lint

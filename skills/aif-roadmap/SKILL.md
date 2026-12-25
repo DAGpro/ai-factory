@@ -55,9 +55,10 @@ Resolve reference paths beside this installed entrypoint, including flat workflo
 
 If `config.yaml` doesn't exist, use defaults: `.ai-factory/` for all artifact paths, `roadmap_mode: regular`, `spec_policy: optional`, `language.ui: en`, `language.artifacts: en`, `language.technical_terms: keep`.
 
-**Preserve machine-readable tokens across all artifact languages (`ultra` specs):**
-- `<!-- aif:spec-mode:modular -->` marker in `00-overview.md` and `<NN>-<context>.md`, plus section anchors (`<!-- aif:section:contexts-map -->`, `<!-- aif:section:scope-register -->`, `<!-- aif:section:changelog -->`, `<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`)
-- YAML frontmatter keys/enums for `ai-factory audit-artifacts`: `id`, `type: spec`, `status` (`draft`, `accepted`, `superseded`), `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`
+**Preserve machine-readable tokens across all artifact languages (`regular` & `ultra` specs):**
+- `ROADMAP.md` section and linkage tokens: `## Milestones`, `## Completed`, `(Specs: ...)`, `depends on` (when expressing dependencies cleanly alongside prose)
+- `<!-- aif:spec-mode:modular -->` marker in `00-overview.md` and `<NN>-<context>.md`, plus section anchors (`<!-- aif:section:contexts-map -->`, `<!-- aif:section:scope-register -->`, `<!-- aif:section:changelog -->`, `<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`, `<!-- aif:section:references -->`)
+- YAML frontmatter keys/enums for `ai-factory audit-artifacts`: `id`, `type: spec`, `status` (`draft`, `accepted`, `superseded`), `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`, `overrides`
 - Requirement/AC IDs (`SPEC-<CTX>-CAP-NNN`, `SPEC-<CTX>-REQ-NNN`, `SPEC-<CTX>-NFR-NNN`, `SPEC-<CTX>-INV-NNN`, `SPEC-<CTX>-EXT-NNN`, `SPEC-<CTX>-AC-NNN`, `SPEC-APP-NFR-NNN`)
 - Scope status tags: `[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`, and AC category `Extension-Contract`
 - EARS keywords (`THE SYSTEM SHALL`, `WHEN`, `IF`, `THEN`, `WHILE`, `WHERE`) and `Given` / `When` / `Then` labels (keep uppercase/canonical tokens intact; write domain clauses in `artifact_language`)

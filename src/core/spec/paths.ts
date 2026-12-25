@@ -12,6 +12,15 @@ export function stripMdExtension(fileName: string): string {
 }
 
 /**
+ * Compare two resolved project paths, treating letter case as equivalent on Windows.
+ */
+export function isSameProjectPath(a: string, b: string): boolean {
+  const left = path.resolve(a);
+  const right = path.resolve(b);
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right;
+}
+
+/**
  * Determine whether `candidate` stays inside `canonicalProjectDir` without `..` prefix false positives.
  */
 export function isInsideProject(canonicalProjectDir: string, candidate: string): boolean {

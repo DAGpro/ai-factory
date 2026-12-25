@@ -179,8 +179,7 @@ function formatTraceMermaid(report: Awaited<ReturnType<typeof traceSpecs>>): str
   // Labels are rendered as HTML inside `["..."]`: escape entities so a crafted ID or plan path
   // cannot inject markup or a mermaid entity code, and collapse line breaks.
   const safeLabel = (raw: string): string =>
-    stripControlChars(raw)
-      .replace(/\r?\n/g, ' ')
+    safeText(raw)
       .replace(/&/g, '&amp;')
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')

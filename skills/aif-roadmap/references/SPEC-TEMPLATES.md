@@ -4,7 +4,7 @@ Use these canonical templates when creating `00-overview.md` and `<NN>-<context>
 Adapt human-readable headings, table captions, and prose to `language.artifacts` and `language.technical_terms`.
 **Keep exact compatibility tokens unchanged:**
 - `<!-- aif:spec-mode:modular -->`
-- Section anchors (`<!-- aif:section:contexts-map -->`, `<!-- aif:section:scope-register -->`, `<!-- aif:section:changelog -->`, `<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`)
+- Section anchors (`<!-- aif:section:contexts-map -->`, `<!-- aif:section:scope-register -->`, `<!-- aif:section:changelog -->`, `<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`, `<!-- aif:section:references -->`)
 - YAML frontmatter keys (`id`, `type`, `status`, `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`, `overrides`)
 - Requirement/AC IDs (`SPEC-*`)
 - Status tags (`[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`)

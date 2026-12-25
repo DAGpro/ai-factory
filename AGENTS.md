@@ -110,7 +110,7 @@ Read the [CLI and installation contracts](docs/architecture.md#cli-and-installat
 ## Development Commands
 
 - `npm run build` compiles TypeScript. Run it after changing `src/` and before tests that import compiled modules from `dist/`.
-- `npm test` runs `scripts/test-skills.sh`. It checks skill validation, negative cases, repository integrity, and bundled regression suites. Run it after changing bundled skills. The root guide must fit within 32,768 bytes so Codex can load it at its default project instruction limit.
+- `npm test` runs `npm run build`, `npm run test:skills:only`, and `npm run test:spec:only`. It checks skill validation, negative cases, repository integrity, spec regression suites, and bundled test suites. Run it after changing bundled skills or spec tooling. The root guide must fit within 32,768 bytes so Codex can load it at its default project instruction limit.
 - `npm run test:review-check` also runs recorded review protocol scenarios on their own. They use recorded source/reviewer/validator responses. See [review test maintenance](skills/aif-review/tests/README.md).
 - `npm run test:quality-setup` covers offline quality setup. `npm run test:quality-setup:native -- --run` is opt-in, tests native staging/EOL with pinned tools in disposable repositories, and is outside `npm test`. It does not establish model behavior or coverage for untested platforms.
 - `npm link` is available for local CLI testing. Run install, update, or v1 upgrade smoke checks in a disposable project when touching those paths. For workflow changes, verify applicable interactive setup, fast/full/ultra plan discovery and branch/worktree behavior, implementation execution, and DESCRIPTION loading.
