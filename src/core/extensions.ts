@@ -77,7 +77,7 @@ function shouldLog(level: ExtensionLogLevel): boolean {
   return level === 'warn';
 }
 
-function logExtension(level: ExtensionLogLevel, message: string, context?: Record<string, unknown>): void {
+export function logExtension(level: ExtensionLogLevel, message: string, context?: Record<string, unknown>): void {
   if (!shouldLog(level)) {
     return;
   }
@@ -435,7 +435,7 @@ function isSafeRelativeAssetPath(filePath: string): boolean {
 
   const normalized = filePath.replaceAll('\\', '/').replace(/^\.\//, '');
 
-  return !normalized.split('/').some(segment => segment === '..' || segment.length === 0);
+  return !normalized.split('/').some(segment => segment === '.' || segment === '..' || segment.length === 0);
 }
 
 /**
@@ -612,8 +612,14 @@ function validateExtensionManifest(manifest: ExtensionManifest): void {
     if (!Array.isArray(manifest.skills)) throw new Error('skills must be an array.');
     for (const skillPath of manifest.skills) {
       if (typeof skillPath !== 'string' || !isSafeRelativeAssetPath(skillPath)) {
+        logExtension('warn', '[FIX] Rejected unsafe extension skill path', {
+          extension: manifest.name,
+          skillPath,
+        });
         throw new Error(`Extension skill path ${JSON.stringify(skillPath)} is unsafe: skills must resolve inside the extension directory.`);
       }
+      const derivedName = path.posix.basename(skillPath.replaceAll('\\', '/'));
+      validateSkillName(derivedName);
     }
   }
 

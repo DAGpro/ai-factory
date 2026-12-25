@@ -264,7 +264,6 @@ trigger: always_on
 
 - Use \`/aif-explore\` to think through ideas before planning — no implementation, just exploration
 - Use \`/aif-warmup\` to load project context at session start or before a fork
-- Use \`/aif-roadmap ultra\` to define domain-driven technical specifications and sequence milestones before planning
 - Use \`/aif-plan\` for new features — creates branch, plan, and tasks
 - Use \`/aif-fix\` for bug fixes — analyzes, fixes, suggests tests
 - Use \`/aif-implement\` to execute plans step by step
@@ -280,8 +279,112 @@ trigger: always_on
 - Always create feature branches for new work
 `;
 
+const LEGACY_2X_GUARDRAILS_CONTENT = `---
+trigger: always_on
+---
+
+# AI Factory Guardrails
+
+## Project Conventions
+
+- Follow existing code style and patterns in the project
+- Use conventional commits format for all commit messages
+- Always check for existing implementations before creating new ones
+- Prefer editing existing files over creating new ones
+- Run tests after making changes when test infrastructure exists
+
+## Language Conventions
+
+- Write implementation plans (\`PLAN.md\`), architectural specifications, and generated artifacts in the language configured by \`language.artifacts\` in \`.ai-factory/config.yaml\` (defaulting to English if unspecified). Keep code, variable names, identifiers, and technical syntax in English.
+- Follow configured project language preferences (\`language.ui\` in \`.ai-factory/config.yaml\`) for user communication and task logs.
+
+## Skill Usage
+
+- Use \`/aif-explore\` to think through ideas before planning — no implementation, just exploration
+- Use \`/aif-warmup\` to load project context at session start or before a fork
+- Use \`/aif-plan\` for new features — creates branch, plan, and tasks
+- Use \`/aif-fix\` for bug fixes — analyzes, fixes, suggests tests
+- Use \`/aif-implement\` to execute plans step by step
+- Use \`/aif-verify\` to verify implementation against plan
+- Use \`/aif-rules-check\` for a standalone project rules gate
+- Use \`/aif-review\` before merging — checks code quality
+- Use \`/aif-commit\` for commits — follows conventional commits
+
+## Safety
+
+- Never commit secrets, tokens, or credentials
+- Never force-push to main/master branches
+- Always create feature branches for new work
+`;
+
+const LEGACY_2X_CONVENTIONS_CONTENT = `---
+trigger: model_decision
+---
+
+# AI Factory Conventions
+
+## Workflow Structure
+
+AI Factory organizes tools and customizations for Antigravity 2.0:
+
+### Skills (.agents/skills/)
+Modular Agent Skills with multi-file support and metadata:
+- \`aif-explore/\` — Think through ideas, investigate problems
+- \`aif-plan/\` — Plan and develop new features
+- \`aif-fix/\` — Fix bugs with structured approach
+- \`aif-implement/\` — Execute plans step by step
+- \`aif-verify/\` — Verify implementation against plan
+- \`aif-commit/\` — Create conventional commits
+- \`aif-rules-check/\` — Run a standalone rules compliance gate
+- \`aif-warmup/\` — Load startup context for a session or fork
+- \`aif-review/\` — Code review checklist
+- \`aif-ci/\` — CI/CD pipeline setup
+- \`aif-best-practices/\` — Code quality standards
+- \`aif-architecture/\` — Architecture decision records
+- \`aif-roadmap/\` — Strategic project roadmap
+- \`aif-rules/\` — Project rules and conventions
+- \`aif-loop/\` — Iterative reflex loop
+- \`aif-qa/\` — QA test generation
+
+### Agents (.agents/agents/)
+Native autonomous agents for parallel execution and quality sidecars:
+- \`implement-coordinator.md\` — Parallel execution coordinator
+- \`implement-worker.md\` — Bounded implementation worker
+- \`plan-coordinator.md\` — Planning and polish coordinator
+- \`plan-polisher.md\` — Plan refinement worker
+- \`review-sidecar.md\` — Read-only code review auditor
+- \`security-sidecar.md\` — Read-only security auditor
+- \`best-practices-sidecar.md\` — Read-only best practices auditor
+- \`rules-sidecar.md\` — Standalone rules compliance auditor
+- \`commit-preparer.md\` — Conventional commit inspection sidecar
+- \`docs-auditor.md\` — Documentation audit sidecar
+
+### Rules (.agents/rules/)
+Project rules with YAML frontmatter triggers:
+- \`aif-guardrails.md\` (\`trigger: always_on\`) — Always-active guardrails and conventions
+- \`aif-conventions.md\` (\`trigger: model_decision\`) — Contextual conventions
+
+### MCP Servers (.agents/mcp_config.json)
+Standard Model Context Protocol configuration with workspace scope.
+`;
+
 export function matchesRuleTemplate(existing: string, template: string): boolean {
   return existing.replace(/\r\n/g, '\n').trim() === template.replace(/\r\n/g, '\n').trim();
+}
+
+export function isKnownGuardrailsTemplate(existing: string, projectDir?: string): boolean {
+  return (
+    matchesRuleTemplate(existing, getGuardrailsRuleContent(projectDir)) ||
+    matchesRuleTemplate(existing, LEGACY_2X_GUARDRAILS_CONTENT) ||
+    matchesRuleTemplate(existing, LEGACY_GUARDRAILS_CONTENT)
+  );
+}
+
+export function isKnownConventionsTemplate(existing: string): boolean {
+  return (
+    matchesRuleTemplate(existing, getConventionsRuleContent()) ||
+    matchesRuleTemplate(existing, LEGACY_2X_CONVENTIONS_CONTENT)
+  );
 }
 
 export function getGuardrailsRuleContent(_projectDir?: string): string {
@@ -399,7 +502,7 @@ export class AntigravityTransformer implements AgentTransformer {
 
     if (await fileExists(guardrailsPath)) {
       const existing = await readTextFile(guardrailsPath);
-      if (existing && !matchesRuleTemplate(existing, guardrailsContent) && !matchesRuleTemplate(existing, LEGACY_GUARDRAILS_CONTENT)) {
+      if (existing && !isKnownGuardrailsTemplate(existing, projectDir)) {
         console.log(chalk.yellow('  [antigravity] Preserved modified rule: aif-guardrails.md'));
       } else {
         await writeTextFile(guardrailsPath, guardrailsContent);
@@ -410,7 +513,7 @@ export class AntigravityTransformer implements AgentTransformer {
 
     if (await fileExists(conventionsPath)) {
       const existing = await readTextFile(conventionsPath);
-      if (existing && !matchesRuleTemplate(existing, conventionsContent)) {
+      if (existing && !isKnownConventionsTemplate(existing)) {
         console.log(chalk.yellow('  [antigravity] Preserved modified rule: aif-conventions.md'));
       } else {
         await writeTextFile(conventionsPath, conventionsContent);
@@ -432,11 +535,7 @@ export class AntigravityTransformer implements AgentTransformer {
 
     if (await fileExists(modernGuardrailsPath)) {
       const content = await readTextFile(modernGuardrailsPath);
-      if (
-        content !== null &&
-        (matchesRuleTemplate(content, getGuardrailsRuleContent(projectDir)) ||
-          matchesRuleTemplate(content, LEGACY_GUARDRAILS_CONTENT))
-      ) {
+      if (content !== null && isKnownGuardrailsTemplate(content, projectDir)) {
         await removeFile(modernGuardrailsPath);
       } else {
         console.log(chalk.yellow(`  [antigravity] Preserving modified rule: ${path.join(configDir, 'rules', 'aif-guardrails.md')}`));
@@ -445,7 +544,7 @@ export class AntigravityTransformer implements AgentTransformer {
 
     if (await fileExists(modernConventionsPath)) {
       const content = await readTextFile(modernConventionsPath);
-      if (content !== null && matchesRuleTemplate(content, getConventionsRuleContent())) {
+      if (content !== null && isKnownConventionsTemplate(content)) {
         await removeFile(modernConventionsPath);
       } else {
         console.log(chalk.yellow(`  [antigravity] Preserving modified rule: ${path.join(configDir, 'rules', 'aif-conventions.md')}`));
@@ -529,11 +628,9 @@ export class AntigravityTransformer implements AgentTransformer {
           let matches = false;
           if (content !== null) {
             if (ruleFile === 'aif-guardrails.md') {
-              matches =
-                matchesRuleTemplate(content, getGuardrailsRuleContent(projectDir)) ||
-                matchesRuleTemplate(content, LEGACY_GUARDRAILS_CONTENT);
+              matches = isKnownGuardrailsTemplate(content, projectDir);
             } else if (ruleFile === 'aif-conventions.md') {
-              matches = matchesRuleTemplate(content, getConventionsRuleContent());
+              matches = isKnownConventionsTemplate(content);
             }
           }
           if (matches) {

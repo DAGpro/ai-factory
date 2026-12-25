@@ -22,6 +22,7 @@ import {
   pruneAgentFileSources,
   pruneInstalledAgentFiles,
   pruneManagedAgentFiles,
+  resolveManifestMcpServersForRemoval,
   restoreBaseSkills,
   stripInjectionsForAllAgents,
   removeCustomSkillsForAllAgents,
@@ -180,11 +181,11 @@ async function extensionRemoveLocked(name: string): Promise<void> {
       }
     }
 
-    // Remove MCP servers
+    // Remove MCP servers (resolve file templates before deleting the extension directory)
     if (manifest?.mcpServers?.length) {
-      const mcpKeys = manifest.mcpServers.map(s => s.key);
+      const mcpServers = await resolveManifestMcpServersForRemoval(extensionDir, manifest.mcpServers);
       for (const agent of config.agents) {
-        await removeExtensionMcpServers(projectDir, agent.id, mcpKeys.map(key => ({ key })));
+        await removeExtensionMcpServers(projectDir, agent.id, mcpServers);
       }
     }
 

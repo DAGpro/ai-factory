@@ -11,9 +11,11 @@ import {
   getExtensionsDir,
   loadInstalledExtensionManifest,
   loadAllExtensions,
+  logExtension,
   type ResolvedExtension,
 } from './extensions.js';
 import {
+  AgentFileInstallError,
   installSkills,
   getAvailableSkills,
   getAvailableSubagents,
@@ -176,6 +178,37 @@ export async function installExtensionSkillsForAllAgents(
   return results;
 }
 
+export async function resolveManifestMcpServersForRemoval(
+  extensionDir: string | null | undefined,
+  servers: Array<{ key: string; template?: McpServerConfig | string }>,
+): Promise<Array<{ key: string; template?: McpServerConfig | string }>> {
+  const resolved: Array<{ key: string; template?: McpServerConfig | string }> = [];
+  for (const server of servers) {
+    if (typeof server.template === 'string') {
+      if (!extensionDir) {
+        logExtension('warn', '[FIX] Missing extension directory for MCP server template during removal; skipping to preserve user-owned configuration', {
+          key: server.key,
+          template: server.template,
+        });
+        continue;
+      }
+      const loaded = await readJsonFile<McpServerConfig>(path.join(extensionDir, server.template));
+      if (!loaded) {
+        logExtension('warn', '[FIX] MCP server template file missing or unreadable during removal; skipping to preserve user-owned configuration', {
+          key: server.key,
+          template: server.template,
+          extensionDir,
+        });
+        continue;
+      }
+      resolved.push({ key: server.key, template: loaded });
+    } else {
+      resolved.push({ key: server.key, template: server.template });
+    }
+  }
+  return resolved;
+}
+
 export async function installExtensionAgentFilesForAllAgents(
   projectDir: string,
   agents: AgentInstallation[],
@@ -194,6 +227,14 @@ export async function installExtensionAgentFilesForAllAgents(
       );
       results.set(agent.id, installed);
     } catch (error) {
+      // Roll back agent files already written for prior agents and for the failing agent
+      // before rethrowing so cleanupPartialExtensionState never leaves partial files behind.
+      if (error instanceof AgentFileInstallError && error.installedTargets.length > 0) {
+        results.set(agent.id, error.installedTargets);
+      }
+      if (results.size > 0) {
+        await removeAgentFilesForAllAgentsByTargets(projectDir, agents, results);
+      }
       throw error;
     }
   }
@@ -505,6 +546,7 @@ export async function removePreviousExtensionState(
   extensionName: string,
   oldRecord?: ExtensionRecord | null,
   oldManifest?: ExtensionManifest | null,
+  oldExtensionDir?: string | null,
 ): Promise<void> {
   if (oldManifest?.agentFiles?.length) {
     await removeExtensionAgentFilesForAllAgents(projectDir, agents, oldManifest);
@@ -513,8 +555,9 @@ export async function removePreviousExtensionState(
   await stripInjectionsForAllAgents(projectDir, agents, extensionName, oldManifest);
 
   if (oldManifest?.mcpServers?.length) {
+    const resolvedServers = await resolveManifestMcpServersForRemoval(oldExtensionDir, oldManifest.mcpServers);
     for (const agent of agents) {
-      await removeExtensionMcpServers(projectDir, agent.id, oldManifest.mcpServers);
+      await removeExtensionMcpServers(projectDir, agent.id, resolvedServers);
     }
   }
 
@@ -534,6 +577,7 @@ async function cleanupPartialExtensionState(
   extensionName: string,
   manifest: ExtensionManifest,
   partialAssetInstall?: ExtensionAssetInstallResult | null,
+  extensionDir?: string | null,
 ): Promise<void> {
   if (manifest.agentFiles?.length) {
     for (const agent of agents) {
@@ -547,8 +591,9 @@ async function cleanupPartialExtensionState(
   await stripInjectionsForAllAgents(projectDir, agents, extensionName, manifest);
 
   if (manifest.mcpServers?.length) {
+    const resolvedServers = await resolveManifestMcpServersForRemoval(extensionDir, manifest.mcpServers);
     for (const agent of agents) {
-      await removeExtensionMcpServers(projectDir, agent.id, manifest.mcpServers);
+      await removeExtensionMcpServers(projectDir, agent.id, resolvedServers);
     }
   }
 
@@ -580,6 +625,7 @@ async function rollbackFailedExtensionInstall(
     context.newManifest.name,
     context.newManifest,
     context.partialAssetInstall,
+    context.extensionDir,
   );
 
   if (context.backupDir) {
@@ -771,7 +817,8 @@ async function commitResolvedExtensionLocked(
   const prospectiveExtensions = await loadAllExtensions(projectDir, (options.config.extensions ?? [])
     .filter(extension => extension.name !== options.resolved.manifest.name).map(extension => extension.name));
   await collectSkillOwners([...prospectiveExtensions, { dir: options.resolved.sourceDir, manifest: options.resolved.manifest }]);
-  const priorManifest = await loadInstalledExtensionManifest(path.join(getExtensionsDir(projectDir), options.resolved.manifest.name));
+  const extensionDir = path.join(getExtensionsDir(projectDir), options.resolved.manifest.name);
+  const priorManifest = await loadInstalledExtensionManifest(extensionDir);
   assertNoConfiguredRuntimeOrphans(options.config,
     getManifestRuntimeIds(priorManifest).filter(id => !getManifestRuntimeIds(options.resolved.manifest).includes(id)), options.resolved.manifest.name, 'update');
   await assertNoAgentFileConflicts(projectDir, options.config, options.resolved.manifest);
@@ -783,20 +830,12 @@ async function commitResolvedExtensionLocked(
   const manifest = resolved.manifest;
   const extensions = config.extensions ?? [];
   const existIdx = extensions.findIndex(ext => ext.name === manifest.name);
-  const extensionDir = path.join(getExtensionsDir(projectDir), manifest.name);
   const backupCandidateDir = existIdx >= 0
     ? path.join(getExtensionsDir(projectDir), `.backup-${manifest.name}-${Date.now()}`)
     : null;
   const oldRecord = existIdx >= 0 ? { ...extensions[existIdx] } : null;
-  const oldManifest = existIdx >= 0
-    ? await loadInstalledExtensionManifest(extensionDir)
-    : null;
+  const oldManifest = existIdx >= 0 ? priorManifest : null;
 
-  const removedRuntimeIds = oldManifest
-    ? getManifestRuntimeIds(oldManifest).filter(id => !getManifestRuntimeIds(manifest).includes(id))
-    : [];
-  assertNoConfiguredRuntimeOrphans(config, removedRuntimeIds, manifest.name, 'update');
-  await assertNoAgentFileConflicts(projectDir, config, manifest);
   assertNoReplacementConflicts(extensions, manifest, manifest.name);
 
   let backupDir: string | null = null;
@@ -827,7 +866,7 @@ async function commitResolvedExtensionLocked(
     await commitExtensionInstall(projectDir, resolved);
 
     if (existIdx >= 0) {
-      await removePreviousExtensionState(projectDir, config.agents, manifest.name, oldRecord, oldManifest);
+      await removePreviousExtensionState(projectDir, config.agents, manifest.name, oldRecord, oldManifest, backupDir ?? extensionDir);
     }
 
     assetInstall = await installExtensionAssetsForAllAgents(projectDir, config.agents, extensionDir, manifest);

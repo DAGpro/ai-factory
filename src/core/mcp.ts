@@ -2,7 +2,13 @@ import path from 'path';
 import { isDeepStrictEqual } from 'node:util';
 import { readJsonFile, writeJsonFile, getMcpDir, ensureDir, fileExists, readTextFile, writeTextFile } from '../utils/fs.js';
 import { getAgentConfig } from './agents.js';
-import { removeCodexMcpServersToml, upsertCodexMcpServersToml } from './mcp-toml.js';
+import {
+  extractCodexMcpServerBlock,
+  isMcpFixDebugEnabled,
+  removeExtensionCodexMcpServersToml,
+  serializeCodexMcpServerBlock,
+  upsertCodexMcpServersToml,
+} from './mcp-toml.js';
 
 export interface McpServerConfig {
   command: string;
@@ -299,13 +305,23 @@ async function writeCodexTomlMcpSettings(
   }
 }
 
-async function removeCodexTomlMcpSettings(settingsPath: string, keys: string[]): Promise<void> {
+async function removeCodexTomlMcpSettings(
+  settingsPath: string,
+  servers: Array<{ key: string; template?: McpServerConfig | string }>,
+): Promise<void> {
+  const keys = servers.map(server => server.key);
   try {
+    const exists = await fileExists(settingsPath);
     const currentSettings = await readTextFile(settingsPath);
+    if (exists && currentSettings === null) {
+      throw new Error(
+        `Cannot update MCP settings: "${settingsPath}" exists but could not be read. Fix its permissions or remove the file, then retry.`,
+      );
+    }
     if (currentSettings === null) {
       return;
     }
-    const nextSettings = removeCodexMcpServersToml(currentSettings, keys);
+    const nextSettings = removeExtensionCodexMcpServersToml(currentSettings, servers);
     if (nextSettings !== currentSettings) {
       await writeTextFile(settingsPath, nextSettings);
     }
@@ -383,6 +399,23 @@ export async function configureExtensionMcpServers(
   const configured: string[] = [];
 
   if (format === 'codex-toml') {
+    const exists = await fileExists(settingsPath);
+    const currentSettings = await readTextFile(settingsPath);
+    if (exists && currentSettings === null) {
+      throw new Error(
+        `Cannot update MCP settings: "${settingsPath}" exists but could not be read. Fix its permissions or remove the file, then retry.`,
+      );
+    }
+    if (currentSettings !== null) {
+      for (const { key, template } of servers) {
+        const existing = extractCodexMcpServerBlock(currentSettings, key);
+        if (existing !== null && existing !== serializeCodexMcpServerBlock(key, template)) {
+          throw new Error(
+            `MCP server key "${key}" already exists in "${settingsPath}" with a different configuration; rename the extension server or remove the existing entry before installing.`,
+          );
+        }
+      }
+    }
     await writeCodexTomlMcpSettings(settingsPath, servers);
     return servers.map(server => server.key);
   }
@@ -392,7 +425,7 @@ export async function configureExtensionMcpServers(
   const container = readServerContainer(settings, format);
   for (const { key, template } of servers) {
     const rendered = renderServerConfig(format, template);
-    const existing = container?.[key];
+    const existing = container && Object.hasOwn(container, key) ? container[key] : undefined;
     if (existing !== undefined && !isDeepStrictEqual(existing, rendered)) {
       // Never overwrite a server the extension did not write: uninstall would delete it.
       throw new Error(
@@ -413,8 +446,11 @@ export async function configureExtensionMcpServers(
 export async function removeExtensionMcpServers(
   projectDir: string,
   agentId: string,
-  servers: Array<{ key: string; template?: McpServerConfig | string }>,
+  servers: Array<{ key: string; template?: McpServerConfig | string } | string>,
 ): Promise<void> {
+  const normalizedServers = servers.map(server =>
+    typeof server === 'string' ? { key: server } : server,
+  );
   const agent = getAgentConfig(agentId);
   if (!agent.supportsMcp || !agent.settingsFile) {
     return;
@@ -424,7 +460,7 @@ export async function removeExtensionMcpServers(
   const settingsPath = path.join(projectDir, agent.settingsFile);
 
   if (format === 'codex-toml') {
-    await removeCodexTomlMcpSettings(settingsPath, servers.map(server => server.key));
+    await removeCodexTomlMcpSettings(settingsPath, normalizedServers);
     return;
   }
 
@@ -434,8 +470,8 @@ export async function removeExtensionMcpServers(
   if (!container) return;
 
   let changed = false;
-  for (const { key, template } of servers) {
-    if (!(key in container)) continue;
+  for (const { key, template } of normalizedServers) {
+    if (!Object.hasOwn(container, key)) continue;
     // Delete only the entry the extension installed: a user-edited or user-created server
     // under the same key must survive uninstall. A string template (file reference) cannot be
     // compared here, and a key-only caller keeps the previous delete-by-key behavior.
@@ -444,6 +480,9 @@ export async function removeExtensionMcpServers(
       typeof template !== 'string' &&
       !isDeepStrictEqual(container[key], renderServerConfig(format, template))
     ) {
+      if (isMcpFixDebugEnabled()) {
+        console.log('[FIX] Preserving user-modified MCP server on uninstall', { agentId, key });
+      }
       continue;
     }
     delete container[key];

@@ -73,7 +73,7 @@ export function replaceFrontmatterName(content: string, newName: string): string
   const range = findFrontmatterRange(content);
   if (!range) return content;
   const yaml = content.slice(range.yamlStart, range.yamlEnd);
-  const replaced = yaml.replace(/^name:\s*.+$/m, `name: ${newName}`);
+  const replaced = yaml.replace(/^name:\s*.+$/m, () => `name: ${newName}`);
   return `${content.slice(0, range.yamlStart)}${replaced}${content.slice(range.yamlEnd)}`;
 }
 

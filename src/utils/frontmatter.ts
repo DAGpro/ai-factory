@@ -63,7 +63,6 @@ export function splitFrontmatter(
   // Normalize lone CR too: hashing/scanners normalize `\r\n|\r`, and a CR-only file whose
   // frontmatter is invisible here would hash deterministically yet be reported as unmarked.
   const normalized = options.normalizeLineEndings === false ? withoutBom : withoutBom.replace(/\r\n|\r/g, '\n');
-  if (!normalized.startsWith('---\n')) return null;
 
   const range = findFrontmatterRange(normalized);
   if (!range) return null;

@@ -155,6 +155,10 @@ await writeManifest({ ...base, agents: [{ id: 'x', displayName: 'X', configDir: 
 await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /invalid "configDir"/,
   'runtime directories must be confined to the project');
 
+await writeManifest({ ...base, skills: ['skills/.'] });
+await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /unsafe/,
+  'skill paths ending in "." must be rejected before basename resolves to "."');
+
 await writeManifest({ ...base, commands: [{ name: 'safe', description: '', module: './commands/safe.js' }] });
 const loaded = await loadAllExtensions(project, ['aif-ext-evil']);
 assert.equal(loaded.length, 1, 'a safe manifest must still load');
@@ -329,6 +333,122 @@ await fs.writeFile(settingsPath, JSON.stringify(editedSettings, null, 2) + '\n')
 await removeExtensionMcpServers(project, 'universal', [extServer]);
 const afterEditedRemoval = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
 assert.deepEqual(afterEditedRemoval.mcpServers['shared-server'], { command: 'ext-cmd', args: ['--user'] }, 'a user-edited entry must survive uninstall');
+
+// Object.hasOwn guards prevent prototype keys like "constructor" from triggering false collisions.
+await fs.writeFile(settingsPath, '{\n  "mcpServers": {}\n}\n');
+await configureExtensionMcpServers(project, 'universal', [{ key: 'constructor', template: { command: 'ctor-cmd', args: [] } }]);
+const afterCtor = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+assert.equal(afterCtor.mcpServers.constructor.command, 'ctor-cmd', 'constructor MCP key must install without colliding with Object.prototype');
+
+// Codex TOML MCP servers reject collisions and preserve user-edited entries on uninstall.
+const codexExtServer = { key: 'shared_toml', template: { command: 'ext-cmd', args: ['--a'] } };
+await configureExtensionMcpServers(project, 'codex-app', [codexExtServer]);
+const codexTomlPath = path.join(project, '.codex', 'config.toml');
+await fs.writeFile(codexTomlPath, '[mcp_servers.shared_toml]\ncommand = "user-cmd"\nargs = ["--user"]\n');
+await assert.rejects(
+  () => configureExtensionMcpServers(project, 'codex-app', [codexExtServer]),
+  /already exists/,
+  'an extension Codex TOML server colliding with a user entry must be rejected',
+);
+await removeExtensionMcpServers(project, 'codex-app', [codexExtServer]);
+const afterTomlRemoval = await fs.readFile(codexTomlPath, 'utf8');
+assert.ok(afterTomlRemoval.includes('user-cmd'), 'a user-edited Codex TOML entry must survive uninstall');
+
+// Quoted or spaced Codex TOML headers must still be detected as collisions and preserved.
+await fs.writeFile(codexTomlPath, '[ mcp_servers . "shared_toml" ]\ncommand = "user-quoted"\n');
+await assert.rejects(
+  () => configureExtensionMcpServers(project, 'codex-app', [codexExtServer]),
+  /already exists/,
+  'a quoted/spaced Codex TOML table header must still be detected as a collision',
+);
+await removeExtensionMcpServers(project, 'codex-app', [codexExtServer]);
+const afterQuotedTomlRemoval = await fs.readFile(codexTomlPath, 'utf8');
+assert.ok(afterQuotedTomlRemoval.includes('user-quoted'), 'a quoted/spaced Codex TOML entry must survive uninstall');
+
+// TOML [[array_of_tables]] headers after a managed [mcp_servers.<key>] block must terminate
+// extraction and removal rather than being swallowed or deleted.
+await fs.writeFile(
+  codexTomlPath,
+  '[mcp_servers.shared_toml]\ncommand = "ext-cmd"\nargs = ["--a"]\n\n[[projects]]\npath = "/repo"\n',
+);
+await configureExtensionMcpServers(project, 'codex-app', [codexExtServer]);
+const afterArrayTableReinstall = await fs.readFile(codexTomlPath, 'utf8');
+assert.ok(
+  afterArrayTableReinstall.includes('[[projects]]') && afterArrayTableReinstall.includes('path = "/repo"'),
+  '[[projects]] array-of-tables section must survive Codex TOML upsert',
+);
+await removeExtensionMcpServers(project, 'codex-app', [codexExtServer]);
+const afterArrayTableRemoval = await fs.readFile(codexTomlPath, 'utf8');
+assert.ok(
+  !afterArrayTableRemoval.includes('[mcp_servers.shared_toml]') &&
+    afterArrayTableRemoval.includes('[[projects]]') &&
+    afterArrayTableRemoval.includes('path = "/repo"'),
+  'uninstalling an unmodified Codex TOML server must remove the server and preserve trailing [[projects]] sections',
+);
+
+// Quoted array-of-tables headers with trailing comments terminate the block while nested
+// subtables of the same server stay grouped with it.
+await fs.writeFile(
+  codexTomlPath,
+  '[mcp_servers.shared_toml]\ncommand = "ext-cmd"\n\n[[mcp_servers.shared_toml.tools]]\nname = "t1"\n\n[[ projects."/my/path" ]] # keep\npath = "/my/path"\n',
+);
+await assert.rejects(
+  () => configureExtensionMcpServers(project, 'codex-app', [codexExtServer]),
+  /already exists/,
+  'a server block with an extra [[mcp_servers.<key>.*]] subtable must still detect user modification',
+);
+await removeExtensionMcpServers(project, 'codex-app', [codexExtServer]);
+const afterSubtablePreserve = await fs.readFile(codexTomlPath, 'utf8');
+assert.ok(
+  afterSubtablePreserve.includes('[[mcp_servers.shared_toml.tools]]') &&
+    afterSubtablePreserve.includes('[[ projects."/my/path" ]]'),
+  'modified subtable and trailing quoted array-of-tables must both survive uninstall',
+);
+
+// Dotted MCP server keys accepted by extension manifests must quote cleanly in Codex TOML.
+const dottedCodexServer = { key: 'org.tool', template: { command: 'org-cmd', env: { API_KEY: 'literal' } } };
+await fs.writeFile(codexTomlPath, '');
+await configureExtensionMcpServers(project, 'codex-app', [dottedCodexServer]);
+await configureExtensionMcpServers(project, 'codex-app', [dottedCodexServer]);
+const afterDottedInstall = await fs.readFile(codexTomlPath, 'utf8');
+assert.ok(afterDottedInstall.includes('[mcp_servers."org.tool"]'), 'dotted Codex server key must be TOML-quoted');
+await removeExtensionMcpServers(project, 'codex-app', [dottedCodexServer]);
+const afterDottedRemoval = await fs.readFile(codexTomlPath, 'utf8');
+assert.equal(afterDottedRemoval.trim(), '', 'unmodified dotted Codex TOML server must uninstall cleanly');
+
+// Multi-runtime dotted key lifecycle (`universal` JSON + `codex-app` TOML).
+const multiMcpJsonPath = path.join(project, '.mcp.json');
+await fs.writeFile(multiMcpJsonPath, JSON.stringify({ mcpServers: {} }, null, 2));
+await configureExtensionMcpServers(project, 'universal', [dottedCodexServer]);
+await configureExtensionMcpServers(project, 'codex-app', [dottedCodexServer]);
+const multiJsonInstalled = JSON.parse(await fs.readFile(multiMcpJsonPath, 'utf8'));
+const multiTomlInstalled = await fs.readFile(codexTomlPath, 'utf8');
+assert.deepEqual(
+  multiJsonInstalled.mcpServers['org.tool'],
+  dottedCodexServer.template,
+  'universal runtime must store dotted org.tool MCP key in JSON',
+);
+assert.ok(
+  multiTomlInstalled.includes('[mcp_servers."org.tool"]'),
+  'codex-app runtime must store dotted org.tool MCP key quoted in TOML',
+);
+await removeExtensionMcpServers(project, 'universal', [dottedCodexServer]);
+await removeExtensionMcpServers(project, 'codex-app', [dottedCodexServer]);
+const multiJsonRemoved = JSON.parse(await fs.readFile(multiMcpJsonPath, 'utf8'));
+const multiTomlRemoved = await fs.readFile(codexTomlPath, 'utf8');
+assert.equal(multiJsonRemoved.mcpServers['org.tool'], undefined, 'universal dotted org.tool must uninstall cleanly');
+assert.equal(multiTomlRemoved.trim(), '', 'codex-app dotted org.tool must uninstall cleanly');
+
+// Missing or unreadable string template during removal must skip deletion instead of wiping a user server by key.
+const { resolveManifestMcpServersForRemoval } = await import(pathToFileURL(path.join(process.env.ROOT_DIR, 'dist/core/extension-ops.js')).href);
+await fs.writeFile(settingsPath, '{\n  "mcpServers": { "user-owned": { "command": "keep-me" } }\n}\n');
+const resolvedMissing = await resolveManifestMcpServersForRemoval(
+  path.join(project, '.ai-factory', 'extensions', 'ext-missing-tpl'),
+  [{ key: 'user-owned', template: 'mcp/missing.json' }],
+);
+await removeExtensionMcpServers(project, 'universal', resolvedMissing);
+const afterMissingTemplate = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+assert.deepEqual(afterMissingTemplate.mcpServers['user-owned'], { command: 'keep-me' }, 'missing string template must not fall back to key-only deletion');
 
 await fs.rm(project, { recursive: true, force: true });
 console.log('MCP settings preservation tests passed');

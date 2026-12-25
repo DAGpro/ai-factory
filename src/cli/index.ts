@@ -137,6 +137,7 @@ async function loadExtensionCommands(): Promise<void> {
 // Commands that must never import project extension modules (discovery, spec checks,
 // completion hooks); the list has to stay in sync with command registration below.
 const BUILTIN_EXTENSION_FREE_COMMANDS = new Set([
+  'audit-artifacts',
   'commands',
   'worktree-check',
   'completion-hook',
@@ -148,7 +149,9 @@ const invokedSubcommand = argv.find(argument => !argument.startsWith('-')) ?? ''
 // Help/version output (and the bare invocation that prints help) must not execute extension
 // code just to list commands: they are pure discovery paths.
 const wantsHelpOrVersion =
-  argv.length === 0 || argv.some(argument => ['-h', '--help', '-V', '--version'].includes(argument));
+  argv.length === 0 ||
+  invokedSubcommand === 'help' ||
+  argv.some(argument => ['-h', '--help', '-V', '--version'].includes(argument));
 // Await async actions so a rejected command surfaces as one clean error line instead of an
 // unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file).
 // Extension command loading already reports its own failures as warnings inside the handler.
