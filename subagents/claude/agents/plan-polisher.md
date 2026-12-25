@@ -101,7 +101,7 @@ Before resolving plan paths or branch operations, read `.ai-factory/config.yaml`
 - `git.create_branches`
 - `git.branch_prefix`
 
-When active `paths.specs` specs exist (`<!-- aif:spec-mode:modular -->` once AND `type: spec` frontmatter; ignoring `superseded`), include `## Spec Context` in the plan entrypoint (`Specs:` with file paths, `Version:`, `Status:`, normalized `SHA256:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Deferred (Backlog):`, `Excluded (Out of Scope):`) without duplicating full spec prose; gate `draft` specs under `workflow.spec_policy: required`.
+When active `paths.specs` specs exist (`<!-- aif:spec-mode:modular -->` once AND `type: spec` frontmatter; ignoring `superseded`), include `## Spec Context` in the plan entrypoint (`Specs:` with file paths, `Version:`, `Status:`, normalized `SHA256:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Deferred (Backlog):`, `Excluded (Out of Scope):`, and `Overridden Global Requirements:` when emitted by `ai-factory spec pin`) without duplicating full spec prose; gate `draft` specs under `workflow.spec_policy: required`.
 
 If the config file is missing, use the same defaults as `/aif-plan`:
 

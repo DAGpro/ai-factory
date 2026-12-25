@@ -74,7 +74,7 @@ Use when an active context or rule is replaced instead of edited. History must r
    - Replacement: declare `supersedes: [<old artifact id>]` in frontmatter (the documented direction), bump `version`/`updated`, and add its changelog row.
    - `ai-factory spec check` also accepts the legacy inverse (the retired file names its replacement in `supersedes`); follow the direction already used in the project and never mix both in one pair.
 4. **Update the registry and sequence:** remove the retired context from active `[MVP]` coverage, move its capabilities to `[Backlog]`/`[Out of Scope]` or re-link them to the replacement IDs in the Master Scope Register and Contexts Map, set the Contexts Map status to `superseded`, and run `roadmap-sync` (or update `ROADMAP.md`) so retired capabilities leave active `- [ ]` milestones while `[x]` history is preserved.
-5. **Downstream:** report plans pinned to the retired artifact as `WARN [spec-superseded]` and instruct `/aif-improve` (or `/aif-plan`) to re-pin against the replacement.
+5. **Downstream:** report plans pinned to the retired artifact as `WARN [spec-superseded]` (`FAIL [spec-superseded]` under `workflow.spec_policy: required`, and `ai-factory spec pin --check` always fails on `superseded`) and instruct `/aif-improve` (or `/aif-plan`) to re-pin against the replacement.
 6. **Verify:** run `ai-factory spec check` and confirm no active spec depends_on or affects the retired artifact and no active plan pins it.
 
 ## 2. Read-Only Spec Audit (`check` / `spec-check` / `audit`)

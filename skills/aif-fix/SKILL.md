@@ -106,7 +106,7 @@ When creating a new FIX_PLAN.md: if there is no existing annotation and no Hando
 - **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.rules`, `paths.research`, `paths.fix_plan`, `paths.specs`, and `paths.patches`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
 - **Language:** `language.ui` for prompts and summaries, `language.artifacts` for `FIX_PLAN.md` and patch artifacts, and `language.technical_terms` for human-readable technical terminology in artifacts
 - **Rules:** `rules.base` plus any named `rules.<area>` entries
-- **Fix defaults:** `workflow.fix_mode` (`ask`, `now`, `plan`; default `ask`) and `workflow.fix_patch` (YAML boolean; default `true`). Invalid values/types emit `WARN [config]` and fall back independently to those defaults; quoted booleans are invalid. Preserve `false`, never resolve the patch policy with `value || true`.
+- **Fix defaults:** `workflow.fix_mode` (`ask`, `now`, `plan`; default `ask`), `workflow.fix_patch` (YAML boolean; default `true`), and `workflow.spec_policy` (`optional`, `recommended`, `required`; default `optional` — unknown/invalid values fail closed with a configuration error). Invalid `fix_mode`/`fix_patch` values/types emit `WARN [config]` and fall back independently to those defaults; quoted booleans are invalid. Preserve `false`, never resolve the patch policy with `value || true`.
 
 Parse standalone control flags from `$ARGUMENTS`: `--fix-now` selects `now`, `--plan-first` selects `plan`, `--patch` enables patch creation, and `--no-patch` disables it. For each setting, the last explicit flag wins over config. Remove only these control tokens from the problem description; preserve other wording, paths, quoted/code text, and flag-like substrings. Flags alone are not a problem description. Resolve mode and patch policy once for this invocation; do not persist overrides to config or the fix plan. An existing fix plan still takes priority over mode selection.
 
@@ -119,6 +119,7 @@ If config.yaml doesn't exist, use defaults:
 - RESEARCH.md: `.ai-factory/RESEARCH.md`
 - FIX_PLAN.md: `.ai-factory/FIX_PLAN.md`
 - specs/: `.ai-factory/specs/`
+- `workflow.spec_policy`: `optional`
 - patches/: `.ai-factory/patches/`
 - `ui_language`: `en`
 - `artifact_language`: `en`
@@ -135,7 +136,7 @@ All AskUserQuestion prompts, progress updates, fix summaries, test prompts, and 
 
 Generated `FIX_PLAN.md` and self-improvement patch files under `paths.patches` MUST be written in `artifact_language`.
 
-Templates and examples define structure, not fixed English output. If `artifact_language` is not `en`, translate human-readable headings, labels, analysis text, fix checklist entries, risks, prevention notes, and patch prose before saving. Preserve Handoff annotations, markdown structure, checkbox syntax, paths, commands, config keys, code identifiers, package names, API names, raw error messages, code snippets, log prefixes such as `[FIX]`, and patch tags unchanged. Keep `## Research Context`, `Source:`, `Active Summary`, `Updated:`, and `SHA256:` exact because downstream research drift checks parse them as compatibility tokens. Apply `technical_terms_policy` to other human-readable terminology.
+Templates and examples define structure, not fixed English output. If `artifact_language` is not `en`, translate human-readable headings, labels, analysis text, fix checklist entries, risks, prevention notes, and patch prose before saving. Preserve Handoff annotations, markdown structure, checkbox syntax, paths, commands, config keys, code identifiers, package names, API names, raw error messages, code snippets, log prefixes such as `[FIX]`, and patch tags unchanged. Keep `## Research Context`, `Source:`, `Active Summary`, `Updated:`, `SHA256:`, `## Spec Context`, `Specs:`, `Version:`, `Status:`, `Norm:`, `In-Scope Requirements:`, `Extension Points Reserved:`, `Deferred (Backlog):`, `Excluded (Out of Scope):`, `Overridden Global Requirements:`, and `SPEC-*` IDs exact because downstream drift checks parse them as compatibility tokens. Apply `technical_terms_policy` to other human-readable terminology.
 
 ### Step 0.1: Check for Existing Fix Plan
 
@@ -180,7 +181,7 @@ Templates and examples define structure, not fixed English output. If `artifact_
 - Project architecture
 - Coding conventions
 
-**Also read `.ai-factory/ARCHITECTURE.md`** (use path from config), the resolved RULES.md path, and the configured rules hierarchy when present to avoid fixes that violate project structure or local conventions. **Domain specifications (read-only):** when active specs exist in `paths.specs` (modular marker + `type: spec` frontmatter) or the fix plan has `## Spec Context`, read the overview and touched contexts (plus transitive `depends_on`). `accepted` `SPEC-*` rules, invariants, NFRs, and allowed/forbidden transitions are hard bounds; `[Out of Scope]` is excluded and `[Backlog]` needs `/aif-roadmap promote` first (only `EXT` seams for `[Backlog + extension point]`). Flag `WARN [spec-draft]` for provisional drafts (`superseded` is historical-only) and `WARN [spec-unpinned]`/`WARN [spec-drift]` for unverifiable or mismatched pins. Never rewrite specs: report affected IDs and route to `/aif-roadmap ultra update <target>`.
+**Also read `.ai-factory/ARCHITECTURE.md`** (use path from config), the resolved RULES.md path, and the configured rules hierarchy when present to avoid fixes that violate project structure or local conventions. **Domain specifications (read-only):** when active specs exist in `paths.specs` (modular marker + `type: spec` frontmatter) or the fix plan has `## Spec Context`, read the overview and touched contexts (plus transitive `depends_on`). `accepted` `SPEC-*` rules, invariants, NFRs, and allowed/forbidden transitions are hard bounds; `[Out of Scope]` is excluded and `[Backlog]` needs `/aif-roadmap promote` first (only `EXT` seams for `[Backlog + extension point]`). For `status: draft` (`superseded` is historical-only), block under `workflow.spec_policy: required` (`ERROR [spec-gap]`; in `HANDOFF_MODE=1`, `handoff_outcome: blocked_external` / `blocker: spec-gap`) and direct to `/aif-roadmap accept`, or emit `WARN [spec-draft]` under `optional`/`recommended` (in `HANDOFF_MODE=1`, require explicit caller/owner confirmation); emit `WARN [spec-unpinned]`/`WARN [spec-drift]` for unverifiable or mismatched pins. Never rewrite specs: report affected IDs and route to `/aif-roadmap ultra update <target>`.
 
 **Read `.ai-factory/skill-context/aif-fix/SKILL.md`** — MANDATORY if the file exists.
 
