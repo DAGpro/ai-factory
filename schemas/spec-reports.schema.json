@@ -40,12 +40,17 @@
         "spec-dependency-cycle",
         "spec-section-missing",
         "spec-broken-link",
+        "spec-superseded-link",
         "spec-mvp-missing-links",
+        "spec-ac-missing-links",
         "spec-roadmap-mismatch",
         "spec-ext-missing-links",
         "spec-ext-missing-ac",
+        "spec-ext-missing-contract",
         "spec-unknown-cap",
         "spec-cap-status-mismatch",
+        "spec-cap-definition-mismatch",
+        "spec-milestone-dependency-order",
         "spec-duplicate-cap-owner",
         "spec-context-missing",
         "spec-ref-missing",
@@ -121,9 +126,10 @@
     "SpecHashReport": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "files"],
+      "required": ["status", "normalization", "files"],
       "properties": {
         "status": { "enum": ["ok"] },
+        "normalization": { "type": "string", "minLength": 1 },
         "files": {
           "type": "array",
           "items": { "$ref": "#/$defs/SpecHashEntry" }

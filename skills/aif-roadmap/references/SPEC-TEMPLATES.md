@@ -73,8 +73,8 @@ affects: []
 <!-- `[MVP]` marks items scheduled in the active delivery wave (initial release or promoted wave); distinguish waves via `Target Milestone`. -->
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract (if `[Backlog + extension point]`) | Target Milestone |
 |---|---|---|---|---|---|---|
-| `SPEC-<CTX>-CAP-001` | `CTX` | [Capability] | `[MVP]` | `SPEC-<CTX>-REQ-001, SPEC-<CTX>-AC-001` | `—` | [Milestone or TBD] |
-| `SPEC-<CTX>-CAP-002` | `CTX` | [Deferred hook] | `[Backlog + extension point]` | `SPEC-<CTX>-EXT-001, SPEC-<CTX>-AC-004` | [Interface / Event / Column] | `Backlog` |
+| `SPEC-<CTX>-CAP-001` | `CTX` | [Capability] | `[MVP]` | `SPEC-<CTX>-REQ-001, SPEC-<CTX>-INV-001, SPEC-<CTX>-AC-001` | `—` | [Milestone or TBD] |
+| `SPEC-<CTX>-CAP-002` | `CTX` | [Deferred hook] | `[Backlog + extension point]` | `SPEC-<CTX>-EXT-001, SPEC-<CTX>-AC-004` | `AuthPort` | `Backlog` |
 | `SPEC-<CTX>-CAP-003` | `CTX` | [Deferred item] | `[Backlog]` | `—` | `—` | `Backlog` |
 | `SPEC-<CTX>-CAP-004` | `CTX` | [Excluded item] | `[Out of Scope]` | `—` | `—` | `Excluded` |
 
@@ -135,7 +135,7 @@ affects: []
 | Cap ID | Capability | Status | Linked Reqs | Extension Point Contract (if applicable) | Rationale |
 |---|---|---|---|---|---|
 | `SPEC-<CTX>-CAP-001` | [Feature] | `[MVP]` | `SPEC-<CTX>-REQ-001, SPEC-<CTX>-INV-001, SPEC-<CTX>-AC-001` | `—` | [Why MVP] |
-| `SPEC-<CTX>-CAP-002` | [Feature] | `[Backlog + extension point]` | `SPEC-<CTX>-EXT-001, SPEC-<CTX>-AC-004` | [Exact port / event / DB column in MVP] | [Why seam reserved] |
+| `SPEC-<CTX>-CAP-002` | [Feature] | `[Backlog + extension point]` | `SPEC-<CTX>-EXT-001, SPEC-<CTX>-AC-004` | `AuthPort` | [Why seam reserved] |
 | `SPEC-<CTX>-CAP-003` | [Feature] | `[Backlog]` | `—` | `—` | [Deferred without seam] |
 | `SPEC-<CTX>-CAP-004` | [Feature] | `[Out of Scope]` | `—` | `—` | [Explicitly excluded] |
 
@@ -154,7 +154,7 @@ affects: []
 - `SPEC-<CTX>-REQ-001` [MVP]: WHEN [trigger], THE SYSTEM SHALL [response].
 - `SPEC-<CTX>-INV-001` [MVP]: THE SYSTEM SHALL [invariant].
 - `SPEC-<CTX>-NFR-001` [MVP]: [Context-specific pagination/limits/security rule].
-- `SPEC-<CTX>-EXT-001` [Backlog + extension point]: THE SYSTEM SHALL expose `[Port/Event/Field]` without active implementation in MVP.
+- `SPEC-<CTX>-EXT-001` [Backlog + extension point]: THE SYSTEM SHALL expose `AuthPort` without active implementation in MVP.
 
 ## 7. Acceptance Criteria (`Given / When / Then`)
 <!-- aif:section:acceptance-criteria -->
@@ -180,26 +180,9 @@ affects: []
 
 ## 3. Template: `paths.roadmap` (`ROADMAP.md` in Ultra Mode)
 
-```markdown
-# Project Roadmap
-
-> [Concise project vision aligned with 00-overview.md]
-
-## Milestones
-
-- [ ] **[Milestone Name]** — [Deliverable summary] (Specs: `SPEC-<CTX>-CAP-001`, `SPEC-<CTX>-EXT-001`)
-- [ ] **[Next Milestone]** — [Deliverable summary; depends on Milestone 1] (Specs: `SPEC-<OTHER>-CAP-001`)
-- [x] **[Completed Milestone]** — [Already built / verified]
-
-## Completed
-
-| Milestone | Date |
-|---|---|
-| [Completed Milestone] | YYYY-MM-DD |
-```
-
-Rules for ultra `ROADMAP.md`:
-- Read existing `paths.roadmap` before updating; preserve all `[x]` checkboxes and `## Completed` rows.
+Use the canonical template and authoring/preservation rules in [ROADMAP-FORMAT.md](ROADMAP-FORMAT.md). Ultra mode specifics:
+- Append `(Specs: `SPEC-<CTX>-CAP-001`, `SPEC-<CTX>-EXT-001`)` to every milestone.
 - Order `- [ ]` milestones from `[MVP]` capabilities, cross-context domino dependencies, `[Backlog + extension point]` seams, and early `/aif-security-checklist` notes.
+- Read existing `paths.roadmap` first; preserve all `[x]` checkboxes and `## Completed` rows.
 - Never place `[Out of Scope]` or unpromoted `[Backlog]` items into active `- [ ]` milestones.
 

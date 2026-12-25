@@ -1,6 +1,6 @@
 // Split from scripts/test-aif-spec.mjs: original lines 70-1043.
 export async function runPart1(ctx) {
-  const { Command, ROADMAP_REFS, ROOT_DIR, TEMP_DIR, WORKFLOW_SKILLS, assert, checkSpecs, computeRefSpecHash, computeSpecHash, createSpecCliRunner, execFileSync, exitCodeFromError, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills, isActiveSpecContent, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseSpecFrontmatter, path, read, registerSpecCommands, spawnSync } = ctx;
+  const { Command, ROADMAP_REFS, ROOT_DIR, TEMP_DIR, WORKFLOW_SKILLS, assert, checkSpecs, computeRefSpecHash, computeSpecHash, createSpecCliRunner, execFileSync, exitCodeFromError, fs, getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills, isActiveSpecContent, isInsideProject, normalizeRefSpecForHash, normalizeSpecForHash, os, parseSpecFrontmatter, path, read, REF_NORMALIZATION_VERSION, registerSpecCommands, spawnSync, ensurePlansDir, ensureSpecProject, ensureSpecsDir, writeConfig, writePlanFile, writeRoadmap, writeSpecFile, assertSkillAuthorizesSpecTooling } = ctx;
   if (ctx.Command === undefined) throw new Error('spec split: missing context value Command');
   if (ctx.ROADMAP_REFS === undefined) throw new Error('spec split: missing context value ROADMAP_REFS');
   if (ctx.ROOT_DIR === undefined) throw new Error('spec split: missing context value ROOT_DIR');
@@ -87,8 +87,8 @@ export async function runPart1(ctx) {
     'aif-roadmap ultra must disambiguate broad prompts before benchmarking');
   assert.ok(roadmapEntrypoint.includes('paths.roadmap') && roadmapEntrypoint.includes('Mode U1') && roadmapEntrypoint.includes('Mode U2') && roadmapEntrypoint.includes('Mode U6'),
     'aif-roadmap ultra must build/sync ROADMAP.md delivery order and support interactive backlog promotion (Mode U6)');
-  assert.ok(roadmapEntrypoint.includes('Fast-Track Discovery') && roadmapEntrypoint.includes('spec-check') && roadmapEntrypoint.includes('promote'),
-    'aif-roadmap must support adaptive fast-track discovery, spec-check alias, promote subcommand, and smart spec subcommand routing');
+  assert.ok(roadmapEntrypoint.includes('Fast-Track Discovery') && roadmapEntrypoint.includes('spec-check') && roadmapEntrypoint.includes('audit') && roadmapEntrypoint.includes('promote') && roadmapEntrypoint.includes('accept') && roadmapEntrypoint.includes('roadmap-sync') && roadmapEntrypoint.includes('.drafts') && roadmapEntrypoint.includes('--dry-run'),
+    'aif-roadmap must support adaptive fast-track discovery, spec-check/audit aliases, promote/accept/roadmap-sync subcommands, resumable .drafts checkpoints, --dry-run, and smart spec subcommand routing');
   assert.ok(roadmapEntrypoint.includes('Bash(ai-factory audit-artifacts *)')
     && roadmapEntrypoint.includes('Bash(ai-factory spec *)')
     && roadmapEntrypoint.includes('Bash(node *spec-hash.mjs*)'),
@@ -123,6 +123,10 @@ export async function runPart1(ctx) {
   }
   assert.ok(specTemplates.includes('Template: `paths.roadmap` (`ROADMAP.md` in Ultra Mode)'),
     'SPEC-TEMPLATES.md must include canonical ROADMAP.md ultra template');
+  const roadmapRegular = read('skills/aif-roadmap/references/ROADMAP-REGULAR.md');
+  const roadmapFormat = read('skills/aif-roadmap/references/ROADMAP-FORMAT.md');
+  assert.ok(roadmapRegular.includes('ROADMAP-FORMAT.md') && specTemplates.includes('ROADMAP-FORMAT.md') && roadmapFormat.includes('## Completed'),
+    'regular and ultra roadmap references must share the canonical ROADMAP-FORMAT.md instead of duplicating the template');
   const specUpdate = read('skills/aif-roadmap/references/SPEC-UPDATE-AND-AUDIT.md');
   assert.ok(specUpdate.includes('Interactive Backlog Promotion (`promote`)')
     && specUpdate.includes('Dependency-closure check:')
@@ -210,8 +214,7 @@ export async function runPart1(ctx) {
     'Plan templates must include Deferred (Backlog) in ## Spec Context');
 
   const improveSkill = read('skills/aif-improve/SKILL.md');
-  assert.ok(improveSkill.includes('Bash(ai-factory spec *)') && improveSkill.includes('Bash(node *spec-hash.mjs*)'),
-    'aif-improve must authorize ai-factory spec and spec-hash.mjs');
+  assertSkillAuthorizesSpecTooling('aif-improve', improveSkill);
   assert.ok(improveSkill.includes('## Spec Context') && improveSkill.includes('Deferred (Backlog):'),
     'aif-improve must preserve ## Spec Context including Deferred (Backlog)');
   assert.ok(improveSkill.includes('WARN [spec-drift]') && improveSkill.includes('WARN [spec-draft]'),
@@ -230,8 +233,11 @@ export async function runPart1(ctx) {
     'aif-implement must route spec gaps in manual mode to /aif-roadmap ultra update');
 
   const verifySkill = read('skills/aif-verify/SKILL.md');
-  assert.ok(verifySkill.includes('Bash(ai-factory spec *)') && verifySkill.includes('Bash(node *spec-hash.mjs*)'),
-    'aif-verify must authorize ai-factory spec and spec-hash.mjs');
+  assertSkillAuthorizesSpecTooling('aif-verify', verifySkill);
+  assert.ok(
+    verifySkill.includes('Bash(ai-factory spec pin --check *)') && !verifySkill.includes('Bash(ai-factory spec *)'),
+    'aif-verify must authorize read-only spec commands only (pin --check, never pin writes)',
+  );
   const verifyOwnership = read('skills/aif-verify/references/CONTEXT-GATES-AND-OWNERSHIP.md');
   const verifyConsistency = read('skills/aif-verify/references/VERIFY-CONSISTENCY.md');
   assert.ok(!verifyOwnership.includes('| `aif-spec`'), 'aif-verify ownership table must not list removed aif-spec');
@@ -323,9 +329,8 @@ export async function runPart1(ctx) {
 
   // 6. audit-artifacts compatibility on spec -> plan fixture
   const auditDir = path.join(TEMP_DIR, 'audit-fixture');
-  fs.mkdirSync(path.join(auditDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(auditDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(auditDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(auditDir);
+  writeSpecFile(auditDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -335,7 +340,7 @@ affects: [plan-feature-auth]
 <!-- aif:spec-mode:modular -->
 # Product Specification Overview
 `);
-  fs.writeFileSync(path.join(auditDir, '.ai-factory/specs/01-auth.md'), `---
+  writeSpecFile(auditDir, '01-auth.md', `---
 id: spec-ctx-auth
 type: spec
 status: accepted
@@ -346,7 +351,7 @@ affects: [plan-feature-auth]
 <!-- aif:spec-mode:modular -->
 # Context: Auth
 `);
-  fs.writeFileSync(path.join(auditDir, '.ai-factory/plans/feature-auth.md'), `---
+  writePlanFile(auditDir, 'feature-auth.md', `---
 id: plan-feature-auth
 type: plan
 status: active
@@ -418,8 +423,7 @@ affects: [spec-auth]
     'Normative requirement changes must change the spec hash');
 
   const cliSpecDir = path.join(TEMP_DIR, 'spec-cli-fixture');
-  fs.mkdirSync(path.join(cliSpecDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(cliSpecDir, '.ai-factory/plans'), { recursive: true });
+  ensureSpecProject(cliSpecDir);
   const authContext = `---
 id: spec-auth
 type: spec
@@ -447,15 +451,17 @@ affects: []
 ## 8. Open Questions / Blockers
 - None
 `;
-  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/00-overview.md'), baseOverview);
-  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/01-auth.md'), authContext);
-  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/ROADMAP.md'), '# Project Roadmap\n\n## Milestones\n\n- [ ] **Auth Foundation** — Core login\n');
+  writeSpecFile(cliSpecDir, '00-overview.md', baseOverview);
+  writeSpecFile(cliSpecDir, '01-auth.md', authContext);
+  writeRoadmap(cliSpecDir, '# Project Roadmap\n\n## Milestones\n\n- [ ] **Auth Foundation** — Core login\n');
 
   const hashJson = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'hash', '--json'], {
     cwd: cliSpecDir,
     encoding: 'utf8',
   }));
   assert.equal(hashJson.status, 'ok');
+  assert.equal(hashJson.normalization, REF_NORMALIZATION_VERSION,
+    'spec hash --json must expose the normalization contract version shared with spec-hash.mjs');
   assert.equal(hashJson.files.length, 2);
   const overviewFileEntry = hashJson.files.find(f => f.file.endsWith('00-overview.md'));
   const authFileEntry = hashJson.files.find(f => f.file.endsWith('01-auth.md'));
@@ -465,7 +471,7 @@ affects: []
   const authHash = authFileEntry.sha256;
 
   // Standard AI Factory plan WITHOUT YAML frontmatter, using ## Spec Context
-  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/plans/feature-auth.md'), `# Implementation Plan: Auth
+  writePlanFile(cliSpecDir, 'feature-auth.md', `# Implementation Plan: Auth
 
 ## Spec Context
 Specs:
@@ -486,9 +492,9 @@ Excluded (Out of Scope): —
 
   // Documentation examples of ## Spec Context must not count as real spec references.
   const docsExampleDir = path.join(TEMP_DIR, 'audit-docs-example');
-  fs.mkdirSync(path.join(docsExampleDir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(docsExampleDir);
   fs.mkdirSync(path.join(docsExampleDir, 'docs'), { recursive: true });
-  fs.writeFileSync(path.join(docsExampleDir, '.ai-factory/specs/00-overview.md'), `---
+  writeSpecFile(docsExampleDir, '00-overview.md', `---
 id: spec-docs-overview
 type: spec
 status: accepted
@@ -519,7 +525,7 @@ Specs:
   assert.equal(checkPass.status, 'pass', `spec check --strict must pass on clean fixture: ${JSON.stringify(checkPass)}`);
 
   // Updating Spec Changelog & version only must NOT cause plan drift
-  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/00-overview.md'), overviewWithChangelogEdit);
+  writeSpecFile(cliSpecDir, '00-overview.md', overviewWithChangelogEdit);
   const checkAfterChangelog = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'check', '--strict', '--json'], {
     cwd: cliSpecDir,
     encoding: 'utf8',
@@ -528,7 +534,7 @@ Specs:
     `Changelog-only edit must not trigger spec-drift: ${JSON.stringify(checkAfterChangelog)}`);
 
   // Normative edit MUST trigger WARN [spec-drift]
-  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/00-overview.md'), overviewNormativeChange);
+  writeSpecFile(cliSpecDir, '00-overview.md', overviewNormativeChange);
   const checkAfterNormative = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'check', '--json'], {
     cwd: cliSpecDir,
     encoding: 'utf8',
@@ -538,7 +544,7 @@ Specs:
     'Normative edit must emit spec-drift finding');
 
   // Accepted context with open questions must FAIL spec check
-  fs.writeFileSync(path.join(cliSpecDir, '.ai-factory/specs/01-auth.md'),
+  writeSpecFile(cliSpecDir, '01-auth.md',
     authContext.replace('- None', '- Unresolved session TTL decision'));
   let checkFailedCode = 0;
   let checkFailOut = '';
@@ -590,9 +596,9 @@ depends_on:
 
   const parsedScalarFm = parseSpecFrontmatter(edgeSpec);
   assert.equal(parsedScalarFm?.id, '123', 'Numeric YAML id must coerce to string');
-  assert.equal(parsedScalarFm?.version, '1', 'Numeric YAML version (1.0) must coerce to string instead of being dropped');
+  assert.equal(parsedScalarFm?.version, '1.0', 'Numeric YAML version (1.0) must keep its trailing zero as a string');
   assert.equal(parseSpecFrontmatter(edgeSpec.replace('version: 1.0', 'version: 1.2'))?.version, '1.2',
-    'Decimal YAML version (1.2) must coerce to string');
+    'Decimal YAML version (1.2) must stay as written');
   assert.ok(parseSpecFrontmatter(eofFrontmatter), 'Frontmatter terminated at EOF must parse');
   assert.equal(isActiveSpecContent(edgeSpec), true, 'Marker inside fenced code block must not count as duplicate');
   assert.equal(isActiveSpecContent(`---\nid: docs\ntype: spec\n---\n\`\`\`md\n<!-- aif:spec-mode:modular -->\n\`\`\`\n`), false,
@@ -620,6 +626,22 @@ depends_on:
     const once = normalizeSpecForHash(sample);
     const twice = normalizeSpecForHash(once);
     assert.equal(twice, once, 'normalizeSpecForHash must be idempotent');
+  }
+
+  // Localized heading aliases are duplicated by contract in spec-hash.mjs; keep both lists identical.
+  const extractStringArray = (source, name) => {
+    const match = source.match(new RegExp(`const ${name} = \\[([\\s\\S]*?)\\];`));
+    assert.ok(match, `Missing ${name} declaration`);
+    return [...match[1].matchAll(/'([^']*)'/g)].map(m => m[1]);
+  };
+  const coreHashSource = fs.readFileSync(path.join(ROOT_DIR, 'src/core/spec/hashing.ts'), 'utf8');
+  const refHashSource = fs.readFileSync(path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs'), 'utf8');
+  for (const aliasName of ['CHANGELOG_HEADING_ALIASES', 'CONTEXTS_MAP_HEADING_ALIASES']) {
+    const coreAliases = extractStringArray(coreHashSource, aliasName);
+    const refAliases = extractStringArray(refHashSource, aliasName);
+    assert.ok(coreAliases.length > 0, `${aliasName} must not be empty`);
+    assert.deepEqual(refAliases, coreAliases,
+      `${aliasName} must stay identical between src/core/spec/hashing.ts and spec-hash.mjs`);
   }
 
   // Deterministic differential fuzz: bundled spec-hash.mjs must stay a faithful mirror of shared.ts.
@@ -679,7 +701,7 @@ depends_on:
     .replace('- [None, or explicit unresolved items blocking `status: accepted`]', '- None');
 
   const goldenDir = path.join(TEMP_DIR, 'golden-template-fixture');
-  fs.mkdirSync(path.join(goldenDir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(goldenDir);
   // Only the overview links to the context; a context affecting itself is invalid.
   fs.writeFileSync(
     path.join(goldenDir, '.ai-factory/specs/00-overview.md'),
@@ -702,8 +724,8 @@ depends_on:
 
   // 10. Legacy paths.specs directory (no 00-overview.md, no active specs) must WARN (exit 0), not FAIL
   const legacyDir = path.join(TEMP_DIR, 'legacy-specs-dir');
-  fs.mkdirSync(path.join(legacyDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(legacyDir, '.ai-factory/specs/2025-old-plan.md'), '# Archived Plan\nOld notes.\n');
+  ensureSpecsDir(legacyDir);
+  writeSpecFile(legacyDir, '2025-old-plan.md', '# Archived Plan\nOld notes.\n');
   const legacyCheck = JSON.parse(execFileSync(process.execPath, [cliPath, 'spec', 'check', '--json'], {
     cwd: legacyDir,
     encoding: 'utf8',
@@ -714,8 +736,8 @@ depends_on:
 
   // 10b. A context file carrying the modular marker with broken frontmatter is a broken spec, not a legacy file.
   const brokenHeaderDir = path.join(TEMP_DIR, 'broken-header-spec');
-  fs.mkdirSync(path.join(brokenHeaderDir, '.ai-factory/specs'), { recursive: true });
-  fs.writeFileSync(path.join(brokenHeaderDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecsDir(brokenHeaderDir);
+  writeSpecFile(brokenHeaderDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted
@@ -724,7 +746,7 @@ version: 1.0.0
 <!-- aif:spec-mode:modular -->
 # Overview
 `);
-  fs.writeFileSync(path.join(brokenHeaderDir, '.ai-factory/specs/01-broken.md'), `---
+  writeSpecFile(brokenHeaderDir, '01-broken.md', `---
 id: spec-broken
 type: spec
 status: "accepted
@@ -746,8 +768,7 @@ owners: [alice
 
   // 11. Localized Russian specs with section anchors, table column counting, and checkbox/HR open-question filtering
   const ruDir = path.join(TEMP_DIR, 'ru-spec-fixture');
-  fs.mkdirSync(path.join(ruDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(ruDir, '.ai-factory/plans'), { recursive: true });
+  ensureSpecProject(ruDir);
   const ruOverview = `---
 id: spec-overview
 type: spec
@@ -813,16 +834,16 @@ depends_on: [spec-overview]
 - [x] Решённый вопрос о формате токена
 ---
 `;
-  fs.writeFileSync(path.join(ruDir, '.ai-factory/specs/00-overview.md'), ruOverview);
-  fs.writeFileSync(path.join(ruDir, '.ai-factory/specs/01-auth.md'), ruAuth);
-  fs.writeFileSync(path.join(ruDir, '.ai-factory/ROADMAP.md'), '- [ ] **Этап 1** — Вход\n');
+  writeSpecFile(ruDir, '00-overview.md', ruOverview);
+  writeSpecFile(ruDir, '01-auth.md', ruAuth);
+  writeRoadmap(ruDir, '- [ ] **Этап 1** — Вход\n');
   const ruHashes = JSON.parse(execFileSync(process.execPath, [
     path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs'),
     '--json',
     '.ai-factory/specs/00-overview.md',
     '.ai-factory/specs/01-auth.md',
   ], { cwd: ruDir, encoding: 'utf8' }));
-  fs.writeFileSync(path.join(ruDir, '.ai-factory/plans/auth.md'), `# План
+  writePlanFile(ruDir, 'auth.md', `# План
 ## Spec Context
 Specs:
 - \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: ${ruHashes.files[0].sha256})
@@ -838,16 +859,15 @@ Specs:
   assert.equal(ruCheck.contexts[0].openQuestionsCount, 0, 'Resolved [x] items and --- must not count as open questions');
 
   // Numbered open question on accepted Russian spec MUST fail
-  fs.writeFileSync(path.join(ruDir, '.ai-factory/specs/01-auth.md'), `${ruAuth}\n1. Нерешённый вопрос по 2FA\n`);
+  writeSpecFile(ruDir, '01-auth.md', `${ruAuth}\n1. Нерешённый вопрос по 2FA\n`);
   const ruFailReport = await checkSpecs(ruDir);
   assert.equal(ruFailReport.status, 'fail');
   assert.ok(ruFailReport.findings.some(f => f.code === 'spec-accepted-open-questions'));
 
   // 12. Negative lifecycle, graph, traceability, unpinned plan, and boundary checks
   const negDir = path.join(TEMP_DIR, 'neg-spec-fixture');
-  fs.mkdirSync(path.join(negDir, '.ai-factory/specs'), { recursive: true });
-  fs.mkdirSync(path.join(negDir, '.ai-factory/plans'), { recursive: true });
-  fs.writeFileSync(path.join(negDir, '.ai-factory/specs/00-overview.md'), `---
+  ensureSpecProject(negDir);
+  writeSpecFile(negDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: approved
@@ -860,14 +880,14 @@ version: 1.0.0
 |---|---|---|---|---|---|---|
 | \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-999, SPEC-AUTH-AC-999\` | — | M1 |
 `);
-  fs.writeFileSync(path.join(negDir, '.ai-factory/specs/01-a.md'), `---
+  writeSpecFile(negDir, '01-a.md', `---
 id: spec-a
 type: spec
 depends_on: [spec-b]
 ---
 <!-- aif:spec-mode:modular -->
 `);
-  fs.writeFileSync(path.join(negDir, '.ai-factory/specs/02-b.md'), `---
+  writeSpecFile(negDir, '02-b.md', `---
 id: spec-b
 type: spec
 status: superseded
@@ -875,7 +895,7 @@ depends_on: [spec-a]
 ---
 <!-- aif:spec-mode:modular -->
 `);
-  fs.writeFileSync(path.join(negDir, '.ai-factory/specs/03-draft.md'), `---
+  writeSpecFile(negDir, '03-draft.md', `---
 id: spec-draft-ctx
 type: spec
 status: draft
@@ -885,7 +905,7 @@ version: 0.1.0
 Body v1
 `);
   const draftHashBefore = computeSpecHash(fs.readFileSync(path.join(negDir, '.ai-factory/specs/03-draft.md'), 'utf8'));
-  fs.writeFileSync(path.join(negDir, '.ai-factory/specs/03-draft.md'), `---
+  writeSpecFile(negDir, '03-draft.md', `---
 id: spec-draft-ctx
 type: spec
 status: draft
@@ -894,7 +914,7 @@ version: 0.1.0
 <!-- aif:spec-mode:modular -->
 Body v2
 `);
-  fs.writeFileSync(path.join(negDir, '.ai-factory/plans/p1.md'), `# Plan
+  writePlanFile(negDir, 'p1.md', `# Plan
 ## Spec Context
 - \`.ai-factory/specs/00-overview.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)
 - \`.ai-factory/specs/03-draft.md\` (Version: 0.1.0, Status: draft, SHA256: ${draftHashBefore})
@@ -930,7 +950,7 @@ Body v2
   try {
     fs.writeFileSync(path.join(outsideDir, 'secret.md'), '# Outside\n');
     const symlinkDir = path.join(TEMP_DIR, 'symlink-project');
-    fs.mkdirSync(path.join(symlinkDir, '.ai-factory/specs'), { recursive: true });
+    ensureSpecsDir(symlinkDir);
     let symlinkCreated = false;
     try {
       fs.symlinkSync(path.join(outsideDir, 'secret.md'), path.join(symlinkDir, '.ai-factory/specs/01-escape.md'));
@@ -950,7 +970,7 @@ Body v2
 
   // Broken symlink inside specs must warn (not be reported as path escape)
   const brokenLinkDir = path.join(TEMP_DIR, 'broken-symlink-project');
-  fs.mkdirSync(path.join(brokenLinkDir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(brokenLinkDir);
   const brokenTarget = path.join(brokenLinkDir, 'missing-target.md');
   fs.writeFileSync(brokenTarget, '# Temporary target\n');
   let brokenLinkCreated = false;
@@ -971,11 +991,11 @@ Body v2
 
   // 13. spec pin, spec trace, workflow.spec_policy: required, and --format github
   const tracePinDir = path.join(TEMP_DIR, 'trace-pin-fixture');
-  fs.mkdirSync(path.join(tracePinDir, '.ai-factory/specs'), { recursive: true });
+  ensureSpecsDir(tracePinDir);
   fs.mkdirSync(path.join(tracePinDir, '.ai-factory/plans/ultra-auth'), { recursive: true });
-  fs.writeFileSync(path.join(tracePinDir, '.ai-factory/config.yaml'), `workflow:\n  spec_policy: required\n`);
-  fs.writeFileSync(path.join(tracePinDir, '.ai-factory/ROADMAP.md'), '- [ ] **M1** — Core\n');
-  fs.writeFileSync(path.join(tracePinDir, '.ai-factory/specs/00-overview.md'), `---
+  writeConfig(tracePinDir, `workflow:\n  spec_policy: required\n`);
+  writeRoadmap(tracePinDir, '- [ ] **M1** — Core\n');
+  writeSpecFile(tracePinDir, '00-overview.md', `---
 id: spec-overview
 type: spec
 status: accepted

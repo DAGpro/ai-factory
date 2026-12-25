@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Zero-dependency deterministic SHA-256 helper for modular Domain-Driven Specifications.
-// Kept byte-for-byte identical in normalization semantics to `src/core/spec/shared.ts` (re-exported via `src/core/spec.ts`).
+// Kept in lockstep with src/core/spec/hashing.ts and src/core/spec/markdown.ts; scripts/spec-tests asserts parity.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -12,7 +12,7 @@ const INLINE_SECTION_MARKER_RE = /<!--\s*aif:section:([a-z0-9-]+)\s*-->/gi;
 
 // Section anchors are the language-independent contract; these heading aliases are a best-effort
 // fallback for specs whose human-readable headings were translated and whose anchor was lost.
-// Mirrored byte-for-byte from src/core/spec/shared.ts (see hash parity tests).
+// Mirrored from src/core/spec/hashing.ts; scripts/spec-tests asserts both alias lists stay identical.
 const CHANGELOG_HEADING_ALIASES = [
   'spec changelog',
   'changelog',
@@ -590,6 +590,8 @@ function stripHtmlCommentsOutsideInlineCode(text) {
   return out;
 }
 
+export const NORMALIZATION_VERSION = 'v1';
+
 export function normalizeSpecForHash(content) {
   const normalizedLf = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const split = extractFrontmatterSplit(normalizedLf);
@@ -651,7 +653,7 @@ if (isMain) {
   }
 
   if (jsonMode) {
-    console.log(JSON.stringify({ status: 'ok', files: results }, null, 2));
+    console.log(JSON.stringify({ status: 'ok', normalization: NORMALIZATION_VERSION, files: results }, null, 2));
   } else {
     for (const r of results) {
       console.log(`${r.sha256}  ${r.file}`);

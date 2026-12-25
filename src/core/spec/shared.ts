@@ -2,6 +2,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import { parse as parseYaml } from 'yaml';
 import { readTextFile } from '../../utils/fs.js';
+import { parseFrontmatterObject } from '../../utils/frontmatter.js';
 import type {
   MarkdownSection,
   SpecFrontmatter,
@@ -9,7 +10,7 @@ import type {
   SpecPaths,
   SpecPolicy,
 } from './types.js';
-import { computeSpecHash, extractFrontmatterSplit, isContextsMapHeading, toScalarString, toStringArray } from './hashing.js';
+import { computeSpecHash, isContextsMapHeading, SPEC_HASH_NORMALIZATION_VERSION, toScalarString, toStringArray } from './hashing.js';
 import { SPEC_ID_BODY_PATTERN } from './ids.js';
 import { logDebug } from './log.js';
 import {
@@ -17,7 +18,6 @@ import {
   countMarkerOccurrences,
   findSection,
   parseMarkdownTables,
-  stripBomAndNormalizeLf,
   stripFencedCodeBlocks,
 } from './markdown.js';
 import { assertBoundedPath, isInsideProject, normalizeRelPath, resolveNearestCanonicalPath } from './paths.js';
@@ -121,28 +121,20 @@ export function detectDependencyCycles(adjacency: Map<string, string[]>): string
 }
 
 export function parseSpecFrontmatter(content: string): SpecFrontmatter | null {
-  const normalized = stripBomAndNormalizeLf(content);
-  const split = extractFrontmatterSplit(normalized);
-  if (!split) return null;
+  const parsed = parseFrontmatterObject(content);
+  if (!parsed) return null;
 
-  try {
-    const parsed = parseYaml(split.rawYaml) as Record<string, unknown> | null;
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-
-    return {
-      id: toScalarString(parsed.id),
-      type: toScalarString(parsed.type),
-      status: toScalarString(parsed.status),
-      version: toScalarString(parsed.version),
-      updated: toScalarString(parsed.updated),
-      owners: toStringArray(parsed.owners ?? parsed.owner),
-      depends_on: toStringArray(parsed.depends_on),
-      affects: toStringArray(parsed.affects),
-      supersedes: toStringArray(parsed.supersedes),
-    };
-  } catch {
-    return null;
-  }
+  return {
+    id: toScalarString(parsed.id),
+    type: toScalarString(parsed.type),
+    status: toScalarString(parsed.status),
+    version: toScalarString(parsed.version),
+    updated: toScalarString(parsed.updated),
+    owners: toStringArray(parsed.owners ?? parsed.owner),
+    depends_on: toStringArray(parsed.depends_on),
+    affects: toStringArray(parsed.affects),
+    supersedes: toStringArray(parsed.supersedes),
+  };
 }
 
 /**
@@ -437,7 +429,7 @@ export async function hashSpecFiles(
   projectDir: string,
   requestedFiles: string[] = [],
   specsDirOverride?: string,
-): Promise<{ files: SpecHashEntry[] }> {
+): Promise<{ normalization: string; files: SpecHashEntry[] }> {
   const canonicalRoot = await fs.realpath(projectDir);
   const paths = await resolveSpecPaths(canonicalRoot, specsDirOverride);
   const targets: string[] = [];
@@ -491,7 +483,7 @@ export async function hashSpecFiles(
     files.push(entry);
   }
 
-  return { files };
+  return { normalization: SPEC_HASH_NORMALIZATION_VERSION, files };
 }
 
 export function countOpenQuestions(sections: MarkdownSection[]): number {

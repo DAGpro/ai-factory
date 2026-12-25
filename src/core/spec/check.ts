@@ -8,6 +8,7 @@ import type {
   SpecContextSummary,
   SpecFinding,
   SpecFrontmatter,
+  SpecPaths,
   SpecPlanDriftEntry,
   SpecStatusReport,
 } from './types.js';
@@ -52,6 +53,7 @@ import {
   SPEC_MODULAR_MARKER,
   stripBomAndNormalizeLf,
   stripYamlInlineComment,
+  TRACE_REQ_LIKE_SPEC_ID_RE,
   tryResolveExternalSpec,
   VALID_SPEC_STATUSES,
 } from './shared.js';
@@ -74,6 +76,44 @@ const VALID_VERIFICATION_METHODS = new Set([
   'security-audit',
   'static',
 ]);
+
+const PLACEHOLDER_EXTENSION_CONTRACT_RE = /^(?:\[.*\]|[—–-]+|tbd|todo|n\/?a|none|null|unknown|\.{2,}|…|\?+)$/i;
+
+/** Per-spec-file state assembled while walking discovered specs. */
+interface SpecCheckFileState {
+  sha256: string;
+  status?: string;
+  id?: string;
+  version?: string;
+  content: string;
+}
+
+/** Parsed acceptance-criteria row used by scope/coverage checks. */
+interface AcRow {
+  file: string;
+  acId: string;
+  linkedReqIds: string[];
+  category: string;
+}
+
+/** Capability definition mirrored from the 00-overview.md Master Scope Register. */
+interface OverviewCapEntry {
+  statusTag: ScopeRow['statusTag'];
+  contextName: string;
+  linkedReqs: string;
+  extensionContract: string;
+  file: string;
+}
+
+function normalizeExtensionContract(value: string): string {
+  return value.replace(/`/g, '').trim();
+}
+
+/** A reserved seam is only real when it names an interface/port, event, column, enum, or hook. */
+function isPlaceholderExtensionContract(value: string): boolean {
+  const clean = normalizeExtensionContract(value);
+  return clean === '' || PLACEHOLDER_EXTENSION_CONTRACT_RE.test(clean);
+}
 
 /**
  * Run deterministic read-only specification consistency, coverage, and plan-drift checks.
@@ -315,7 +355,7 @@ async function checkSpecsWithContext(
   }
 
   const allSpecPaths = [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths];
-  const fileHashes = new Map<string, { sha256: string; status?: string; id?: string; version?: string; content: string }>();
+  const fileHashes = new Map<string, SpecCheckFileState>();
   // Contexts Map links resolve to canonical paths while `fileHashes` is keyed by discovered
   // (possibly symlinked) paths; keep a canonical -> discovered key map so status checks still run.
   const fileHashRelByCanonical = new Map<string, string>();
@@ -323,9 +363,9 @@ async function checkSpecsWithContext(
   const idOwners = new Map<string, string[]>();
   const specIdOwners = new Map<string, string[]>();
   const frontmatterGraph = new Map<string, SpecFrontmatter>();
-  const overviewCaps = new Map<string, { statusTag: ScopeRow['statusTag']; file: string }>();
+  const overviewCaps = new Map<string, OverviewCapEntry>();
   const referencedExtIds = new Set<string>();
-  const allAcRows: Array<{ file: string; acId: string; linkedReqIds: string[]; category: string }> = [];
+  const allAcRows: AcRow[] = [];
 
   let overviewStatus: string | undefined;
   let overviewVersion: string | undefined;
@@ -589,7 +629,7 @@ async function checkSpecsWithContext(
         }
         for (const malformedAc of findMalformedAcceptanceCriteriaRows(sections)) {
           findings.push({
-            level: 'warn',
+            level: 'fail',
             file: rel,
             ...optionalLineProp(malformedAc.acId ? findLineNumber(content, malformedAc.acId) : undefined),
             id: fm?.id,
@@ -597,9 +637,11 @@ async function checkSpecsWithContext(
             message:
               malformedAc.reason === 'missing-header'
                 ? 'Acceptance Criteria table is missing the AC ID or Linked Req(s) column; its rows are ignored by traceability checks.'
-                : malformedAc.reason === 'invalid-id'
-                  ? `Acceptance Criteria row has invalid AC ID "${malformedAc.acId}" (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.`
-                  : `Acceptance Criteria row ${malformedAc.acId} is missing its Linked Req(s) column; the row is ignored by traceability checks.`,
+                : malformedAc.reason === 'missing-id'
+                  ? 'Acceptance Criteria row has no AC ID (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.'
+                  : malformedAc.reason === 'invalid-id'
+                    ? `Acceptance Criteria row has invalid AC ID "${malformedAc.acId}" (expected SPEC-<CTX>-AC-NNN); the row is ignored by traceability checks.`
+                    : `Acceptance Criteria row ${malformedAc.acId} is missing its Linked Req(s) column; the row is ignored by traceability checks.`,
           });
         }
       } else {
@@ -834,6 +876,17 @@ async function checkSpecsWithContext(
   }
 
   const declaredIds = new Set(specIdOwners.keys());
+  // Active CAP/AC links may only resolve to non-superseded declarations; keep historical IDs
+  // separate so a reference into a superseded context is diagnosed instead of silently accepted.
+  const activeDeclaredIds = new Set<string>();
+  const historicalDeclaredIds = new Set<string>();
+  for (const [specId, owners] of specIdOwners) {
+    if (owners.some(ownerRel => fileHashes.get(ownerRel)?.status?.toLowerCase() !== 'superseded')) {
+      activeDeclaredIds.add(specId);
+    } else {
+      historicalDeclaredIds.add(specId);
+    }
+  }
 
   let overviewScopeRows: ScopeRow[] = [];
 
@@ -905,7 +958,13 @@ async function checkSpecsWithContext(
               });
             }
           } else {
-            overviewCaps.set(row.capId, { statusTag: row.statusTag, file: overviewRel });
+            overviewCaps.set(row.capId, {
+              statusTag: row.statusTag,
+              contextName: row.contextName,
+              linkedReqs: row.linkedReqs,
+              extensionContract: row.extensionContract,
+              file: overviewRel,
+            });
           }
         }
         if (row.malformed) {
@@ -938,24 +997,36 @@ async function checkSpecsWithContext(
         for (const tok of linkedTokens) {
           if (/^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(tok)) referencedExtIds.add(tok);
         }
-        const missingLinks = linkedTokens.filter(token => !declaredIds.has(token));
-        if (missingLinks.length > 0) {
+        const missingLinks = linkedTokens.filter(token => !activeDeclaredIds.has(token));
+        const supersededLinks = missingLinks.filter(token => historicalDeclaredIds.has(token));
+        const unknownLinks = missingLinks.filter(token => !historicalDeclaredIds.has(token));
+        if (unknownLinks.length > 0) {
           findings.push({
             level: 'fail',
             file: overviewRel,
             ...optionalLineProp(row.capId ? findLineNumber(overviewContent, row.capId) : undefined),
             id: row.capId,
             code: 'spec-broken-link',
-            message: `Capability ${row.capId ?? '(unknown)'} references undeclared SPEC ID(s): ${missingLinks.join(', ')}.`,
+            message: `Capability ${row.capId ?? '(unknown)'} references undeclared SPEC ID(s): ${unknownLinks.join(', ')}.`,
+          });
+        }
+        if (supersededLinks.length > 0) {
+          findings.push({
+            level: 'fail',
+            file: overviewRel,
+            ...optionalLineProp(row.capId ? findLineNumber(overviewContent, row.capId) : undefined),
+            id: row.capId,
+            code: 'spec-superseded-link',
+            message: `Capability ${row.capId ?? '(unknown)'} references superseded SPEC ID(s): ${supersededLinks.join(', ')}. Link an active requirement instead.`,
           });
         }
 
         if (row.statusTag === 'mvp') {
           const hasDeclaredReq = linkedTokens.some(
-            token => declaredIds.has(token) && REQ_LIKE_SPEC_ID_RE.test(token),
+            token => activeDeclaredIds.has(token) && REQ_LIKE_SPEC_ID_RE.test(token),
           );
           const hasDeclaredAc = linkedTokens.some(
-            token => declaredIds.has(token) && /^SPEC-[A-Z0-9-]+-AC-\d+$/.test(token),
+            token => activeDeclaredIds.has(token) && /^SPEC-[A-Z0-9-]+-AC-\d+$/.test(token),
           );
           if (!hasDeclaredReq || !hasDeclaredAc) {
             findings.push({
@@ -991,8 +1062,19 @@ async function checkSpecsWithContext(
             }
           }
         } else if (row.statusTag === 'ext') {
+          if (isPlaceholderExtensionContract(row.extensionContract)) {
+            const contract = normalizeExtensionContract(row.extensionContract);
+            findings.push({
+              level: 'fail',
+              file: overviewRel,
+              ...optionalLineProp(row.capId ? findLineNumber(overviewContent, row.capId) : undefined),
+              id: row.capId,
+              code: 'spec-ext-missing-contract',
+              message: `[Backlog + extension point] capability ${row.capId ?? '(unknown)'} must name a concrete Extension Contract (interface/port, event, DB column, enum value, or config hook); found ${contract ? `"${contract}"` : 'an empty value'}.`,
+            });
+          }
           const extTokens = linkedTokens.filter(
-            token => declaredIds.has(token) && /^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(token),
+            token => activeDeclaredIds.has(token) && /^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(token),
           );
           if (extTokens.length === 0) {
             findings.push({
@@ -1023,12 +1105,245 @@ async function checkSpecsWithContext(
         }
       }
     }
+    if (roadmapText) {
+      checkRoadmapAlignment(canonicalRoot, paths.roadmapPath, roadmapText, overviewScopeRows, findings);
+    }
   }
 
   // Validate context Layer 3 CAP references against 00-overview.md Master Scope Register.
+  const contextCapOwners = checkContextLayerExtensions({
+    canonicalRoot,
+    contextPaths: discovered.contextPaths,
+    fileHashes,
+    parsedSectionsByRel,
+    overviewCaps,
+    referencedExtIds,
+    findings,
+  });
+  for (const [capId, owners] of contextCapOwners) {
+    if (owners.length > 1) {
+      findings.push({
+        level: 'fail',
+        file: owners[0],
+        ...optionalLineProp(findLineNumber(fileHashes.get(owners[0])?.content ?? '', capId)),
+        id: capId,
+        code: 'spec-duplicate-cap-owner',
+        message: `Capability "${capId}" is claimed in Layer 3 of multiple active contexts: ${owners.join(', ')}.`,
+      });
+    }
+  }
+
+  checkAcceptanceCriteriaCoverage({
+    overviewScopeRows,
+    allAcRows,
+    specIdOwners,
+    fileHashes,
+    referencedExtIds,
+    activeDeclaredIds,
+    historicalDeclaredIds,
+    findings,
+  });
+  // Check active plans for missing Spec Context (under required), missing refs, unpinned/invalid metadata, drift, superseded, and draft status.
+  const plans = await checkPlanSpecIntegrity({
+    canonicalRoot,
+    paths,
+    specsDirRel,
+    requiredPolicy,
+    findings,
+    fileHashes,
+    overviewStatus,
+    overviewPath: discovered.overviewPath,
+    overviewScopeRows,
+    allAcRows,
+    declaredIds,
+  });
+  findings.sort(
+    (a, b) =>
+      compareCodePoints(a.file ?? '', b.file ?? '') ||
+      (a.line ?? 0) - (b.line ?? 0) ||
+      compareCodePoints(a.code, b.code) ||
+      compareCodePoints(a.message, b.message),
+  );
+
+  const hasFail = findings.some(f => f.level === 'fail');
+  const hasWarn = findings.some(f => f.level === 'warn');
+
+  return {
+    status: hasFail ? 'fail' : hasWarn ? 'warn' : 'pass',
+    specsDir: specsDirRel,
+    overviewStatus,
+    overviewVersion,
+    contexts,
+    findings,
+    plans,
+  };
+}
+
+/**
+ * Validate ROADMAP.md milestone ordering and capability placement against the
+ * 00-overview.md Master Scope Register. Findings are appended to `findings`.
+ */
+function checkRoadmapAlignment(
+  canonicalRoot: string,
+  roadmapPath: string,
+  roadmapText: string,
+  overviewScopeRows: ScopeRow[],
+  findings: SpecFinding[],
+): void {
+  type MilestoneEntry = { name: string; order: number; done: boolean; line: number };
+  const roadmapLines = roadmapText.split(/\r?\n/);
+  const milestoneEntries: MilestoneEntry[] = [];
+  let inMilestonesSection = false;
+  for (let i = 0; i < roadmapLines.length; i += 1) {
+    const trimmed = roadmapLines[i].trim();
+    if (/^##\s+Milestones\b/i.test(trimmed)) {
+      inMilestonesSection = true;
+      continue;
+    }
+    if (/^##\s+/.test(trimmed)) {
+      inMilestonesSection = false;
+      continue;
+    }
+    if (!inMilestonesSection) continue;
+    const match = roadmapLines[i].match(/^\s*-\s*\[([ xX])\]\s*\*\*(.+?)\*\*\s*(?:[-–—:]\s*)?(.*)$/);
+    if (!match) continue;
+    milestoneEntries.push({
+      name: match[2].trim(),
+      order: milestoneEntries.length,
+      done: match[1].toLowerCase() === 'x',
+      line: i + 1,
+    });
+  }
+
+  if (milestoneEntries.length === 0) {
+    logDebug('No milestone entries found for dependency-order check', { roadmap: roadmapPath });
+    return;
+  }
+
+  const roadmapRel = normalizeRelPath(canonicalRoot, roadmapPath);
+  const findMilestone = (text: string): MilestoneEntry | undefined => {
+    // Exact match only: a prefix match would resolve `depends on Auth Service` to a
+    // shorter `Auth` milestone and hide a genuinely unknown dependency.
+    const normalized = text.trim().replace(/[;.,:]+$/, '').toLowerCase();
+    return milestoneEntries.find(entry => entry.name.toLowerCase() === normalized);
+  };
+
+  // An explicit `depends on <Milestone>` note must not point at a later active milestone.
+  for (const entry of milestoneEntries) {
+    if (entry.done) continue;
+    const depMatch = roadmapLines[entry.line - 1].match(/\bdepends on\s+(.+)$/i);
+    if (!depMatch) continue;
+    const dependency = findMilestone(depMatch[1]);
+    if (!dependency) {
+      findings.push({
+        level: 'warn',
+        file: roadmapRel,
+        line: entry.line,
+        code: 'spec-roadmap-mismatch',
+        message: `Milestone "${entry.name}" depends on an unknown milestone "${depMatch[1].trim().replace(/[;.]+$/, '')}".`,
+      });
+      continue;
+    }
+    if (!dependency.done && dependency.order > entry.order) {
+      findings.push({
+        level: 'warn',
+        file: roadmapRel,
+        line: entry.line,
+        code: 'spec-milestone-dependency-order',
+        message: `Milestone "${entry.name}" depends on "${dependency.name}", but "${dependency.name}" is listed later in ROADMAP.md. Reorder them, or confirm the dependency is intentionally delivered in parallel.`,
+      });
+    }
+  }
+
+  // When milestones carry `(Specs: ...)`, a capability must sit under the milestone its Target Milestone names,
+  // and an unpromoted [Backlog]/[Out of Scope] capability must not enter an active milestone.
+  const scopeRowByCap = new Map<string, ScopeRow>();
+  for (const row of overviewScopeRows) {
+    if (row.capId) scopeRowByCap.set(row.capId, row);
+  }
+  const milestoneForCap = new Map<string, string>();
+  for (const entry of milestoneEntries) {
+    const specsMatch = roadmapLines[entry.line - 1].match(/\(Specs:([^)]*)\)/i);
+    if (!specsMatch) continue;
+    for (const token of extractSpecTokens(specsMatch[1])) {
+      const previousMilestone = milestoneForCap.get(token);
+      if (previousMilestone && previousMilestone !== entry.name) {
+        findings.push({
+          level: 'warn',
+          file: roadmapRel,
+          line: entry.line,
+          id: token,
+          code: 'spec-roadmap-mismatch',
+          message: `Capability "${token}" is listed under multiple milestones ("${previousMilestone}" and "${entry.name}"). Keep a single owning milestone.`,
+        });
+      }
+      milestoneForCap.set(token, entry.name);
+
+      const scopeRow = scopeRowByCap.get(token);
+      if (
+        !entry.done &&
+        scopeRow &&
+        (scopeRow.statusTag === 'backlog' || scopeRow.statusTag === 'out_of_scope')
+      ) {
+        const tag = scopeRow.statusTag === 'backlog' ? '[Backlog]' : '[Out of Scope]';
+        findings.push({
+          level: 'warn',
+          file: roadmapRel,
+          line: entry.line,
+          id: token,
+          code: 'spec-roadmap-mismatch',
+          message: `Capability "${token}" is ${tag} in the Master Scope Register but is listed under active milestone "${entry.name}". Move it to a Backlog/Deferred milestone or promote it in the specification first.`,
+        });
+      }
+    }
+  }
+  if (milestoneForCap.size > 0) {
+    for (const row of overviewScopeRows) {
+      if (!row.capId) continue;
+      const listedMilestone = milestoneForCap.get(row.capId);
+      const targetMilestone = row.targetMilestone.replace(/`/g, '').trim();
+      if (!listedMilestone || !targetMilestone || /^(TBD|Backlog|Excluded|\[.*\])$/i.test(targetMilestone)) continue;
+      if (listedMilestone.toLowerCase() !== targetMilestone.toLowerCase()) {
+        findings.push({
+          level: 'warn',
+          file: roadmapRel,
+          ...optionalLineProp(findLineNumber(roadmapText, row.capId)),
+          id: row.capId,
+          code: 'spec-roadmap-mismatch',
+          message: `Capability "${row.capId}" is listed under milestone "${listedMilestone}" in ROADMAP.md but its Target Milestone is "${targetMilestone}".`,
+        });
+      }
+    }
+  }
+}
+
+interface ContextLayerExtensionsContext {
+  canonicalRoot: string;
+  contextPaths: string[];
+  fileHashes: Map<string, SpecCheckFileState>;
+  parsedSectionsByRel: Map<string, MarkdownSection[]>;
+  overviewCaps: Map<string, OverviewCapEntry>;
+  referencedExtIds: Set<string>;
+  findings: SpecFinding[];
+}
+
+/**
+ * Validate context Layer 3 CAP references against the 00-overview.md Master Scope Register.
+ * Returns capability ownership across active context files.
+ */
+function checkContextLayerExtensions(context: ContextLayerExtensionsContext): Map<string, string[]> {
+  const {
+    canonicalRoot,
+    contextPaths,
+    fileHashes,
+    parsedSectionsByRel,
+    overviewCaps,
+    referencedExtIds,
+    findings,
+  } = context;
   const contextCapOwners = new Map<string, string[]>();
   const contextCapRowSeen = new Map<string, number>();
-  for (const absPath of discovered.contextPaths) {
+  for (const absPath of contextPaths) {
     const rel = normalizeRelPath(canonicalRoot, absPath);
     const meta = fileHashes.get(rel);
     if (!meta || meta.status?.toLowerCase() === 'superseded') continue;
@@ -1039,6 +1354,17 @@ async function checkSpecsWithContext(
     for (const row of parsedCtxScope.rows) {
       for (const tok of extractSpecTokens(row.linkedReqs)) {
         if (/^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(tok)) referencedExtIds.add(tok);
+      }
+      if (row.statusTag === 'ext' && isPlaceholderExtensionContract(row.extensionContract)) {
+        const contract = normalizeExtensionContract(row.extensionContract);
+        findings.push({
+          level: 'fail',
+          file: rel,
+          ...optionalLineProp(row.capId ? findLineNumber(content, row.capId) : undefined),
+          id: row.capId,
+          code: 'spec-ext-missing-contract',
+          message: `Layer 3 [Backlog + extension point] row ${row.capId ?? '(unknown)'} must name a concrete Extension Contract (interface/port, event, DB column, enum value, or config hook); found ${contract ? `"${contract}"` : 'an empty value'}.`,
+        });
       }
       if (!row.capId || !CAP_ID_RE.test(row.capId)) continue;
       const owners = contextCapOwners.get(row.capId) ?? [];
@@ -1078,20 +1404,88 @@ async function checkSpecsWithContext(
           message: `Capability "${row.capId}" status disagrees with 00-overview.md Master Scope Register.`,
         });
       }
+      // 00-overview.md is the single source of truth; Layer 3 must mirror its definition.
+      if (overviewCap && rowSeenCount === 1) {
+        const rowLineProp = optionalLineProp(findLineNumber(content, row.capId));
+        const overviewLinked = new Set(extractSpecTokens(overviewCap.linkedReqs));
+        const contextLinked = new Set(extractSpecTokens(row.linkedReqs));
+        const onlyOverview = [...overviewLinked].filter(tok => !contextLinked.has(tok)).sort(compareCodePoints);
+        const onlyContext = [...contextLinked].filter(tok => !overviewLinked.has(tok)).sort(compareCodePoints);
+        if (onlyOverview.length > 0 || onlyContext.length > 0) {
+          const details = [
+            onlyOverview.length > 0 ? `missing in Layer 3: ${onlyOverview.join(', ')}` : '',
+            onlyContext.length > 0 ? `extra in Layer 3: ${onlyContext.join(', ')}` : '',
+          ].filter(Boolean).join('; ');
+          findings.push({
+            level: 'fail',
+            file: rel,
+            ...rowLineProp,
+            id: row.capId,
+            code: 'spec-cap-definition-mismatch',
+            message: `Capability "${row.capId}" Linked Reqs disagree with 00-overview.md Master Scope Register (${details}).`,
+          });
+        }
+        if (overviewCap.statusTag === 'ext' || row.statusTag === 'ext') {
+          const overviewContract = normalizeExtensionContract(overviewCap.extensionContract);
+          const contextContract = normalizeExtensionContract(row.extensionContract);
+          if (overviewContract !== contextContract) {
+            findings.push({
+              level: 'fail',
+              file: rel,
+              ...rowLineProp,
+              id: row.capId,
+              code: 'spec-cap-definition-mismatch',
+              message: `Capability "${row.capId}" Extension Contract "${contextContract || '—'}" disagrees with Master Scope Register "${overviewContract || '—'}".`,
+            });
+          }
+        }
+        if (overviewCap.contextName) {
+          const expectedContextNames = new Set<string>();
+          if (meta.id) expectedContextNames.add(meta.id.replace(/^SPEC-/i, '').toLowerCase());
+          expectedContextNames.add(path.basename(rel, '.md').replace(/^\d+-/, '').toLowerCase());
+          if (!expectedContextNames.has(overviewCap.contextName.toLowerCase())) {
+            findings.push({
+              level: 'fail',
+              file: rel,
+              ...rowLineProp,
+              id: row.capId,
+              code: 'spec-cap-definition-mismatch',
+              message: `Capability "${row.capId}" is attributed to context "${overviewCap.contextName}" in 00-overview.md but defined in "${rel}" (expected ${[...expectedContextNames].join(' or ')}).`,
+            });
+          }
+        }
+      }
     }
   }
-  for (const [capId, owners] of contextCapOwners) {
-    if (owners.length > 1) {
-      findings.push({
-        level: 'fail',
-        file: owners[0],
-        ...optionalLineProp(findLineNumber(fileHashes.get(owners[0])?.content ?? '', capId)),
-        id: capId,
-        code: 'spec-duplicate-cap-owner',
-        message: `Capability "${capId}" is claimed in Layer 3 of multiple active contexts: ${owners.join(', ')}.`,
-      });
-    }
-  }
+  return contextCapOwners;
+}
+
+interface AcceptanceCriteriaCoverageContext {
+  overviewScopeRows: ScopeRow[];
+  allAcRows: AcRow[];
+  specIdOwners: Map<string, string[]>;
+  fileHashes: Map<string, SpecCheckFileState>;
+  referencedExtIds: Set<string>;
+  activeDeclaredIds: Set<string>;
+  historicalDeclaredIds: Set<string>;
+  findings: SpecFinding[];
+}
+
+/**
+ * Require an AC per active requirement, a capability per extension contract, and
+ * resolvable requirement links on every AC.
+ */
+function checkAcceptanceCriteriaCoverage(context: AcceptanceCriteriaCoverageContext): void {
+  const {
+    overviewScopeRows,
+    allAcRows,
+    specIdOwners,
+    fileHashes,
+    referencedExtIds,
+    activeDeclaredIds,
+    historicalDeclaredIds,
+    findings,
+  } = context;
 
   // Every active requirement should be covered by at least one acceptance criterion.
   const scopeBuckets = collectScopeTokenBuckets(overviewScopeRows, allAcRows);
@@ -1133,23 +1527,71 @@ async function checkSpecsWithContext(
     });
   }
 
-  // Validate that every AC links existing REQ/INV/NFR/EXT IDs.
+  // Validate that every AC links at least one active REQ/INV/NFR/EXT ID and that all links resolve.
   for (const ac of allAcRows) {
-    const missingTargets = ac.linkedReqIds.filter(reqId => !declaredIds.has(reqId));
-    if (missingTargets.length > 0) {
-      const acLine = findLineNumber(fileHashes.get(ac.file)?.content ?? '', ac.acId);
+    const acLine = findLineNumber(fileHashes.get(ac.file)?.content ?? '', ac.acId);
+    const lineProp = acLine !== undefined ? { line: acLine } : {};
+    const requirementLinks = ac.linkedReqIds.filter(reqId => TRACE_REQ_LIKE_SPEC_ID_RE.test(reqId));
+    if (requirementLinks.length === 0) {
       findings.push({
         level: 'fail',
         file: ac.file,
-        ...(acLine !== undefined ? { line: acLine } : {}),
+        ...lineProp,
         id: ac.acId,
-        code: 'spec-broken-link',
-        message: `Acceptance criterion ${ac.acId} references undeclared requirement(s): ${missingTargets.join(', ')}.`,
+        code: 'spec-ac-missing-links',
+        message: `Acceptance criterion ${ac.acId} does not link any requirement (REQ/INV/NFR/EXT); every AC must verify at least one requirement.`,
+      });
+    }
+    for (const reqId of ac.linkedReqIds.filter(id => !activeDeclaredIds.has(id))) {
+      const superseded = historicalDeclaredIds.has(reqId);
+      findings.push({
+        level: 'fail',
+        file: ac.file,
+        ...lineProp,
+        id: ac.acId,
+        code: superseded ? 'spec-superseded-link' : 'spec-broken-link',
+        message: superseded
+          ? `Acceptance criterion ${ac.acId} references superseded requirement "${reqId}"; link an active requirement instead.`
+          : `Acceptance criterion ${ac.acId} references undeclared requirement(s): ${reqId}.`,
       });
     }
   }
+}
 
-  // Check active plans for missing Spec Context (under required), missing refs, unpinned/invalid metadata, drift, superseded, and draft status.
+interface PlanSpecIntegrityContext {
+  canonicalRoot: string;
+  paths: SpecPaths;
+  specsDirRel: string;
+  requiredPolicy: boolean;
+  findings: SpecFinding[];
+  fileHashes: Map<string, SpecCheckFileState>;
+  overviewStatus?: string;
+  overviewPath?: string;
+  overviewScopeRows: ScopeRow[];
+  allAcRows: AcRow[];
+  declaredIds: Set<string>;
+}
+
+/**
+ * Check active plans for missing Spec Context (under required), missing refs,
+ * unpinned/invalid metadata, drift, superseded and draft status.
+ */
+async function checkPlanSpecIntegrity(
+  context: PlanSpecIntegrityContext,
+): Promise<SpecPlanDriftEntry[]> {
+  const {
+    canonicalRoot,
+    paths,
+    specsDirRel,
+    requiredPolicy,
+    findings,
+    fileHashes,
+    overviewStatus,
+    overviewPath,
+    overviewScopeRows,
+    allAcRows,
+    declaredIds,
+  } = context;
   const plans: SpecPlanDriftEntry[] = [];
   const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
   const policyGateLevel: 'fail' | 'warn' = requiredPolicy ? 'fail' : 'warn';
@@ -1157,7 +1599,7 @@ async function checkSpecsWithContext(
     v => v.status?.toLowerCase() !== 'superseded',
   );
   const overviewIsSuperseded = overviewStatus?.toLowerCase() === 'superseded';
-  const hasActiveSpecSuite = Boolean(discovered.overviewPath) && !overviewIsSuperseded && hasActiveNonSupersededSpecs;
+  const hasActiveSpecSuite = Boolean(overviewPath) && !overviewIsSuperseded && hasActiveNonSupersededSpecs;
   if (overviewIsSuperseded) {
     const activeContextCount = [...fileHashes.entries()].filter(
       ([rel, v]) =>
@@ -1388,27 +1830,7 @@ async function checkSpecsWithContext(
       });
     }
   }
-
-  findings.sort(
-    (a, b) =>
-      compareCodePoints(a.file ?? '', b.file ?? '') ||
-      (a.line ?? 0) - (b.line ?? 0) ||
-      compareCodePoints(a.code, b.code) ||
-      compareCodePoints(a.message, b.message),
-  );
-
-  const hasFail = findings.some(f => f.level === 'fail');
-  const hasWarn = findings.some(f => f.level === 'warn');
-
-  return {
-    status: hasFail ? 'fail' : hasWarn ? 'warn' : 'pass',
-    specsDir: specsDirRel,
-    overviewStatus,
-    overviewVersion,
-    contexts,
-    findings,
-    plans,
-  };
+  return plans;
 }
 
 async function loadSpecCheckContext(

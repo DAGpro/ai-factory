@@ -10,7 +10,6 @@ import {
   SECTION_MARKER_RE,
   splitFencedSegments,
   stripBomAndNormalizeLf,
-  stripFencedCodeBlocks,
   stripHtmlCommentsFromLine,
 } from './markdown.js';
 import { SHA256_HEX_RE, extractSpecTokens } from './ids.js';
@@ -147,6 +146,21 @@ interface PositivePlanLineMatch {
   source: 'in-scope' | 'ext-reserved' | 'deferred' | 'excluded' | 'task';
   taskState: 'done' | 'pending' | null;
   tokens: string[];
+}
+
+/** Visual indentation width, expanding tabs to 4-column stops like CommonMark. */
+function measureIndent(line: string): number {
+  let columns = 0;
+  for (const ch of line) {
+    if (ch === ' ') {
+      columns += 1;
+    } else if (ch === '\t') {
+      columns += 4 - (columns % 4);
+    } else {
+      break;
+    }
+  }
+  return columns;
 }
 
 interface PlanScanState {
@@ -312,12 +326,19 @@ function scanPositivePlanContent(
   const segments = splitFencedSegments(stripBomAndNormalizeLf(content));
   const state = createInitialPlanScanState();
   let lineNo = 0;
+  // CommonMark indented code blocks are examples, not plan content. `listContentIndent`
+  // tracks the active list item's content column so only 4 spaces beyond it start a block.
+  let listContentIndent = 0;
+  let inIndentedCode = false;
+  let previousLineBlank = true;
 
   for (const seg of segments) {
     if (seg.inFence) {
       lineNo += seg.lines.length;
       state.pendingTaskTag = false;
       state.inHtmlComment = false;
+      inIndentedCode = false;
+      previousLineBlank = true;
       if (state.seenH2 && !state.inSpecContext) {
         state.currentH2HasBodyContent = true;
       }
@@ -326,6 +347,31 @@ function scanPositivePlanContent(
     for (const line of seg.lines) {
       lineNo += 1;
       const trimmed = line.trim();
+      const indent = measureIndent(line);
+
+      if (trimmed === '') {
+        previousLineBlank = true;
+        continue;
+      }
+      if (inIndentedCode) {
+        if (indent >= listContentIndent + 4) {
+          previousLineBlank = false;
+          continue;
+        }
+        inIndentedCode = false;
+      } else if (previousLineBlank && indent >= listContentIndent + 4) {
+        inIndentedCode = true;
+        previousLineBlank = false;
+        continue;
+      }
+      previousLineBlank = false;
+      const listMarker = line.match(/^\s*(?:[-*+]|\d+[.)])\s+/);
+      if (listMarker) {
+        listContentIndent = measureIndent(listMarker[0]);
+      } else if (indent === 0) {
+        listContentIndent = 0;
+      }
+
       const markerMatch = !state.inHtmlComment ? line.match(SECTION_MARKER_RE) : null;
 
       if (!state.inHtmlComment && /^##\s+/.test(trimmed)) {
@@ -399,7 +445,6 @@ export async function readPlanAndPhaseTokens(
   phaseFiles: Array<{ fileRel: string; content: string }>;
 }> {
   const content = planContentOverride ?? (await readTextFile(planFileAbs)) ?? '';
-  const stripped = stripFencedCodeBlocks(content);
   const planRel = normalizeRelPath(canonicalRoot, planFileAbs);
   const inScopeTokens = new Set<string>();
   const reservedExtTokens = new Set<string>();
@@ -457,8 +502,17 @@ export async function readPlanAndPhaseTokens(
   if (path.basename(planFileAbs) === 'index.md') {
     const bundleDir = path.dirname(planFileAbs);
     const canonicalBundleDir = await fs.realpath(bundleDir);
-    const phaseIndexMatch = stripped.match(/^##\s+(?:\d+\.\s*)?Phase Index[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
-    const linkSource = phaseIndexMatch ? phaseIndexMatch[1] : stripped;
+    // Only the Phase Index registry is authoritative: HTML-commented entries must not pull a
+    // phase back into coverage, and links elsewhere in index.md are prose, not a phase list.
+    const indexText = scanPlanLines(content)
+      .filter(entry => !entry.inFence)
+      .map(entry => entry.outside)
+      .join('\n');
+    const phaseIndexMatch = indexText.match(/^##\s+(?:\d+\.\s*)?Phase Index[^\n]*\n([\s\S]*?)(?=^##\s|(?![\s\S]))/m);
+    const linkSource = phaseIndexMatch?.[1] ?? '';
+    if (!phaseIndexMatch) {
+      logDebug('Ultra plan index has no Phase Index section; skipping phase files', { planRel });
+    }
     const linkMatches = [...linkSource.matchAll(/\]\(([^)#]+\.md)(?:#[^)]*)?\)/g)];
     const seen = new Set<string>();
     for (const m of linkMatches) {

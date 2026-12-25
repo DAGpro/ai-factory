@@ -1,0 +1,47 @@
+import { parse as parseYaml } from 'yaml';
+
+export interface FrontmatterSplit {
+  rawYaml: string;
+  body: string;
+}
+
+/**
+ * Split a leading YAML frontmatter block from a markdown document.
+ * The closing delimiter is a whole `---` line, not the first `\n---\n` substring:
+ * a block scalar may legitimately contain an indented `---` line.
+ *
+ * `skills/aif-roadmap/references/spec-hash.mjs` keeps a dependency-free mirror for standalone
+ * use outside the CLI; normalization parity is covered by `scripts/spec-tests`.
+ */
+export function splitFrontmatter(content: string): FrontmatterSplit | null {
+  const normalized = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+  if (!normalized.startsWith('---\n')) return null;
+
+  const lines = normalized.split('\n');
+  for (let i = 1; i < lines.length; i += 1) {
+    if (/^---\s*$/.test(lines[i])) {
+      return {
+        rawYaml: lines.slice(1, i).join('\n'),
+        body: lines.slice(i + 1).join('\n'),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse frontmatter into a mapping with the YAML `failsafe` schema, which keeps every
+ * scalar as written (`on` stays "on", `1.10` stays "1.10" instead of becoming 1.1).
+ * Returns null when the document has no frontmatter or it is not a mapping.
+ */
+export function parseFrontmatterObject(content: string): Record<string, unknown> | null {
+  const split = splitFrontmatter(content);
+  if (!split) return null;
+  try {
+    const parsed = parseYaml(split.rawYaml, { schema: 'failsafe' });
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed as Record<string, unknown>;
+  } catch {
+    return null;
+  }
+}

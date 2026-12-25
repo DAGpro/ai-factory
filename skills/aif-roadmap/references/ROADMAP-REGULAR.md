@@ -45,33 +45,7 @@ Scan the project to understand what's already built:
 
 **1.3: Generate ROADMAP.md**
 
-Create the resolved roadmap artifact (default: `.ai-factory/ROADMAP.md`) with this format:
-
-```markdown
-# Project Roadmap
-
-> <project vision — one-liner from DESCRIPTION.md or user input>
-
-## Milestones
-
-- [ ] **Milestone Name** — short description of what this achieves
-- [ ] **Milestone Name** — short description of what this achieves
-- [x] **Milestone Name** — short description (already done based on codebase analysis)
-
-## Completed
-
-| Milestone | Date |
-|-----------|------|
-| Milestone Name | YYYY-MM-DD |
-```
-
-**Rules for milestones:**
-- Each milestone is a **high-level goal**, not a granular task (that's `/aif-plan`)
-- 5-15 milestones is the sweet spot — fewer means too vague, more means too granular
-- Order by logical sequence (dependencies first)
-- When active `paths.specs` specs exist, align milestones with `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context domino dependencies, `[Out of Scope]` exclusions, and early `/aif-security-checklist` notes for user input/UI/upload/auth contexts
-- Mark already-completed milestones as `[x]` and add them to the Completed table
-- Use today's date for milestones detected as already done
+Read [ROADMAP format and update rules](ROADMAP-FORMAT.md) in full, then create the resolved roadmap artifact (default: `.ai-factory/ROADMAP.md`) following that canonical template and its authoring rules (including read-only alignment with active `paths.specs` when present).
 
 **1.4: Confirm with user**
 
