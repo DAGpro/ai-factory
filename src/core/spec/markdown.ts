@@ -2,7 +2,6 @@ import type { MarkdownSection, MarkdownTable } from './types.js';
 import { logDebug } from './log.js';
 
 export const SECTION_MARKER_RE = /^\s*<!--\s*aif:section:([a-z0-9-]+)\s*-->\s*$/i;
-const INLINE_SECTION_MARKER_RE = /<!--\s*aif:section:([a-z0-9-]+)\s*-->/gi;
 
 interface FencedSegment {
   inFence: boolean;
@@ -470,10 +469,46 @@ export function stripHtmlCommentsOutsideInlineCode(text: string): string {
   return out;
 }
 
-export function extractInlineHeadingSectionTags(headingLine: string): string[] {
-  return [...stripInlineCodeSpans(headingLine).matchAll(INLINE_SECTION_MARKER_RE)].map(m =>
-    m[1].toLowerCase(),
-  );
+export function extractInlineHeadingSectionTags(
+  headingLine: string,
+  initiallyInHtmlComment = false,
+): string[] {
+  const text = stripInlineCodeSpans(headingLine);
+  const tags: string[] = [];
+  let inComment = initiallyInHtmlComment;
+  let i = 0;
+
+  while (i < text.length) {
+    if (inComment) {
+      const end = text.indexOf('-->', i);
+      if (end < 0) break;
+      i = end + 3;
+      inComment = false;
+      continue;
+    }
+    if (text.startsWith('<!-->', i)) {
+      i += 5;
+      continue;
+    }
+    if (text.startsWith('<!--->', i)) {
+      i += 6;
+      continue;
+    }
+    if (text.startsWith('<!--', i)) {
+      const end = text.indexOf('-->', i + 4);
+      if (end < 0) break;
+      const comment = text.slice(i, end + 3);
+      const match = comment.match(/^<!--\s*aif:section:([a-z0-9-]+)\s*-->$/i);
+      if (match) {
+        tags.push(match[1].toLowerCase());
+      }
+      i = end + 3;
+      continue;
+    }
+    i += 1;
+  }
+
+  return tags;
 }
 
 export function extractSectionsOutsideFences(content: string): MarkdownSection[] {
@@ -513,6 +548,7 @@ export function extractSectionsOutsideFences(content: string): MarkdownSection[]
       };
       currentHasBodyContent = false;
       pendingTag = undefined;
+      inHtmlComment = stripHtmlCommentsFromLine(line, inHtmlComment, literalOpenersFrom).inHtmlComment;
       continue;
     }
 

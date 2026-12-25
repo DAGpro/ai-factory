@@ -1439,6 +1439,12 @@ depends_on: [spec-overview]
 |---|---|---|---|---|
 | \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-003\` | \`Positive\` | **Given** fast input **When** submitted **Then** ok | \`unit\` |
 
+## 8. Coverage
+- \`SPEC-CORE-REQ-003\`: verified by \`SPEC-CORE-AC-001\`
+
+## 10. Notes
+- See \`SPEC-CORE-REQ-003\` for auth flow details.
+
 ## 9. Spec Changelog
 <!-- aif:section:changelog -->
 | Version | Date | Author / Session | Summary |

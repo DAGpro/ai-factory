@@ -1,6 +1,8 @@
 function isDebugEnabled(): boolean {
-  const level = process.env.LOG_LEVEL?.toLowerCase();
-  return level === 'debug' || Boolean(process.env.DEBUG);
+  const level = process.env.LOG_LEVEL?.trim().toLowerCase();
+  const rawDebug = process.env.DEBUG?.trim().toLowerCase();
+  const debugEnv = Boolean(rawDebug) && rawDebug !== '0' && rawDebug !== 'false';
+  return level === 'debug' || debugEnv;
 }
 
 export function logDebug(message: string, data?: Record<string, unknown>): void {

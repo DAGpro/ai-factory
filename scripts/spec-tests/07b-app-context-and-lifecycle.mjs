@@ -28,7 +28,7 @@ export async function runPart7b(ctx) {
   } = ctx;
   const { writeOverview, writeContext } = createSpecFixtures(ctx);
   const { evaluatePlanSpecPinRef } = await import('../../dist/core/spec/plan-scan.js');
-  const { isActiveSpecContent, parseSpecFrontmatter } = await import('../../dist/core/spec.js');
+  const { checkPlanSpecPins, isActiveSpecContent, parseSpecFrontmatter } = await import('../../dist/core/spec.js');
 
   // 60. Trailing spaces/tabs are stripped linearly: /[ \t]+$/ restarted at every position of a
   // long run (100k spaces took seconds). Budget is generous for slow CI.
@@ -218,6 +218,161 @@ depends_on: [spec-overview]
   assert.ok(
     !upperOverviewReport.findings.some(f => f.code === 'spec-overview-missing' || f.code === 'spec-invalid-overview'),
     `A case variant of 00-overview.md must be recognized: ${JSON.stringify(upperOverviewReport.findings)}`,
+  );
+  writePlanFile(upperOverviewDir, 'upper-pin.md', '# Upper\n\n## Tasks\n- [ ] `SPEC-AUTH-REQ-001`\n');
+  await pinPlanSpecContext(upperOverviewDir, '.ai-factory/plans/upper-pin.md');
+  const upperRepin = await pinPlanSpecContext(upperOverviewDir, '.ai-factory/plans/upper-pin.md');
+  assert.equal(upperRepin.updated, false, `Re-pinning uppercase .MD spec must be idempotent: ${JSON.stringify(upperRepin)}`);
+  assert.equal(upperRepin.warnings?.length ?? 0, 0, `Re-pinning uppercase .MD spec must not warn: ${JSON.stringify(upperRepin.warnings)}`);
+  const upperPinCheck = await checkPlanSpecPins(upperOverviewDir, '.ai-factory/plans/upper-pin.md');
+  assert.equal(upperPinCheck.status, 'pass', `Uppercase .MD pin check must pass: ${JSON.stringify(upperPinCheck)}`);
+
+  // 68b. External spec pins in active plans must still report drift/superseded/draft and
+  // populate report.plans when paths.specs does not exist yet.
+  const externalOnlyDir = path.join(TEMP_DIR, 'external-only-plan-drift');
+  ensureSpecProject(externalOnlyDir);
+  fs.rmSync(path.join(externalOnlyDir, '.ai-factory/specs'), { recursive: true, force: true });
+  fs.mkdirSync(path.join(externalOnlyDir, 'docs'), { recursive: true });
+  const extSpecPath = path.join(externalOnlyDir, 'docs/ext-spec.md');
+  fs.writeFileSync(extSpecPath, `---
+id: spec-ext
+type: spec
+status: accepted
+version: 1.0.0
+owners: [core]
+---
+<!-- aif:spec-mode:modular -->
+- \`SPEC-EXT-REQ-001\` [MVP]: THE SYSTEM SHALL support v1.
+`);
+  writePlanFile(externalOnlyDir, 'ext-plan.md', '# Ext\n\n## Tasks\n- [ ] `SPEC-EXT-REQ-001`\n');
+  await pinPlanSpecContext(externalOnlyDir, '.ai-factory/plans/ext-plan.md', { specs: ['docs/ext-spec.md'] });
+  fs.writeFileSync(extSpecPath, `---
+id: spec-ext
+type: spec
+status: accepted
+version: 1.0.1
+owners: [core]
+---
+<!-- aif:spec-mode:modular -->
+- \`SPEC-EXT-REQ-001\` [MVP]: THE SYSTEM SHALL support v2.
+`);
+  const extDriftReport = await checkSpecs(externalOnlyDir);
+  assert.ok(
+    extDriftReport.findings.some(f => f.code === 'spec-drift' && f.file?.endsWith('ext-plan.md')),
+    `External spec pin drift must be reported even when paths.specs is absent: ${JSON.stringify(extDriftReport.findings)}`,
+  );
+  assert.equal(extDriftReport.plans[0]?.state, 'drift');
+
+  // External draft / superseded status must also be diagnosed without paths.specs.
+  fs.writeFileSync(extSpecPath, `---
+id: spec-ext
+type: spec
+status: draft
+version: 1.0.1
+owners: [core]
+---
+<!-- aif:spec-mode:modular -->
+- \`SPEC-EXT-REQ-001\` [MVP]: THE SYSTEM SHALL support v2.
+`);
+  await pinPlanSpecContext(externalOnlyDir, '.ai-factory/plans/ext-plan.md', { specs: ['docs/ext-spec.md'] });
+  fs.writeFileSync(path.join(externalOnlyDir, '.ai-factory/config.yaml'), 'workflow:\n  spec_policy: required\n');
+  const extDraftReport = await checkSpecs(externalOnlyDir);
+  assert.ok(
+    extDraftReport.findings.some(f => f.code === 'spec-draft' && f.level === 'fail' && f.file?.endsWith('ext-plan.md')),
+    `External draft pin under required must fail even without paths.specs: ${JSON.stringify(extDraftReport.findings)}`,
+  );
+  assert.equal(extDraftReport.plans[0]?.state, 'draft');
+
+  fs.writeFileSync(extSpecPath, `---
+id: spec-ext
+type: spec
+status: superseded
+version: 1.0.1
+owners: [core]
+---
+<!-- aif:spec-mode:modular -->
+- \`SPEC-EXT-REQ-001\` [MVP]: THE SYSTEM SHALL support v2.
+`);
+  const extSupersededReport = await checkSpecs(externalOnlyDir);
+  assert.ok(
+    extSupersededReport.findings.some(f => f.code === 'spec-superseded' && f.file?.endsWith('ext-plan.md')),
+    `External superseded pin must be reported even without paths.specs: ${JSON.stringify(extSupersededReport.findings)}`,
+  );
+  assert.equal(extSupersededReport.plans[0]?.state, 'superseded');
+
+  // 68c. Duplicate frontmatter ID alongside a superseded context must still resolve milestone
+  // ordering against the active context rather than the superseded file.
+  const dupMilestoneDir = path.join(TEMP_DIR, 'superseded-dup-milestone-order');
+  ensureSpecProject(dupMilestoneDir);
+  writeRoadmap(dupMilestoneDir, '- [ ] **M1 Foundation** — Core\n- [ ] **M2 Core** — Auth\n');
+  writeSpecFile(dupMilestoneDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [core]
+---
+<!-- aif:spec-mode:modular -->
+## 3. Bounded Contexts Map <!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [02-auth.md](02-auth.md) | Auth | Standard | \`accepted\` |
+| 02 | \`BILLING\` | [03-billing.md](03-billing.md) | Billing | Standard | \`accepted\` |
+
+## 5. Master Scope Register <!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | M2 Core |
+| \`SPEC-BILLING-CAP-001\` | \`BILLING\` | Bill | \`[MVP]\` | \`SPEC-BILLING-REQ-001, SPEC-BILLING-AC-001\` | — | M1 Foundation |
+`);
+  writeSpecFile(dupMilestoneDir, '01-auth-old.md', `---
+id: spec-auth
+type: spec
+status: superseded
+version: 1.0.0
+owners: [core]
+supersedes: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## Acceptance Criteria <!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+`);
+  writeSpecFile(dupMilestoneDir, '02-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 2.0.0
+owners: [core]
+---
+<!-- aif:spec-mode:modular -->
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL work.
+## Acceptance Criteria <!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`);
+  writeSpecFile(dupMilestoneDir, '03-billing.md', `---
+id: spec-billing
+type: spec
+status: accepted
+version: 1.0.0
+owners: [core]
+depends_on: [spec-auth]
+---
+<!-- aif:spec-mode:modular -->
+- \`SPEC-BILLING-REQ-001\` [MVP]: THE SYSTEM SHALL bill.
+## Acceptance Criteria <!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-BILLING-AC-001\` | \`SPEC-BILLING-REQ-001\` | \`Positive\` | **Given** a **When** b **Then** c | \`unit\` |
+`);
+  const dupMilestoneReport = await checkSpecs(dupMilestoneDir);
+  assert.ok(
+    dupMilestoneReport.findings.some(
+      f => f.code === 'spec-milestone-dependency-order' && f.file?.endsWith('03-billing.md'),
+    ),
+    `Milestone order check must use active context id even when a superseded file shares the same id: ${JSON.stringify(dupMilestoneReport.findings)}`,
   );
 
   // 69. A present but unparseable ## Spec Context is reported under every policy, including

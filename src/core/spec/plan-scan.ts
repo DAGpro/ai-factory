@@ -367,6 +367,7 @@ function applyPlanH2Heading(
   lineNo: number,
   onMatch: (match: PositivePlanLineMatch) => boolean | void,
   taskStateByNumber?: Map<number, 'done' | 'pending'>,
+  inlineHeadingTags: string[] = extractInlineHeadingSectionTags(trimmed),
 ): boolean {
   state.seenH2 = true;
   state.negativeBulletIndent = null;
@@ -380,7 +381,6 @@ function applyPlanH2Heading(
   state.specContextSource = null;
   state.inSpecContext = /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i.test(trimmed);
   state.inSkippedH2 = !state.inSpecContext && isSkippedChecklistH2(trimmed);
-  const inlineHeadingTags = extractInlineHeadingSectionTags(trimmed);
   const inlineTasksTag = inlineHeadingTags.includes('tasks');
   state.currentH2HasTag = Boolean(state.pendingTaskTag || inlineHeadingTags.length > 0);
   state.currentH2HasBodyContent = false;
@@ -574,30 +574,6 @@ function scanPositivePlanContent(
 
       const markerMatch = !state.inHtmlComment ? stripInlineCodeSpans(line).match(SECTION_MARKER_RE) : null;
 
-      if (!state.inHtmlComment && /^ {0,3}#\s+/.test(trimmed)) {
-        // An H1 (e.g. `# Appendix`) closes any preceding `##` section such as `## Spec Context`.
-        state.seenH2 = false;
-        state.inSpecContext = false;
-        state.inTaskSection = false;
-        state.inSkippedH2 = false;
-        state.currentH2HasTag = false;
-        state.currentH2HasBodyContent = false;
-        state.inNegativeSubheading = false;
-        state.negativeBulletIndent = null;
-        state.phaseTaskState = null;
-        state.currentTaskState = null;
-        state.outOfSectionCheckboxIndent = null;
-        state.pendingTaskTag = false;
-        continue;
-      }
-
-      if (!state.inHtmlComment && /^ {0,3}##\s+/.test(trimmed)) {
-        if (applyPlanH2Heading(state, line, trimmed, lineNo, onMatch, taskStateByNumber)) {
-          return;
-        }
-        continue;
-      }
-
       if (markerMatch) {
         const tag = markerMatch[1].toLowerCase();
         if (
@@ -618,6 +594,7 @@ function scanPositivePlanContent(
         continue;
       }
 
+      const wasInHtmlComment = state.inHtmlComment;
       const commentStripped = stripHtmlCommentsFromLine(
         line,
         state.inHtmlComment,
@@ -632,6 +609,31 @@ function scanPositivePlanContent(
       state.inHtmlComment = commentStripped.inHtmlComment;
       const activeLine = commentStripped.outside;
       const activeTrimmed = activeLine.trim();
+
+      if (!wasInHtmlComment && /^ {0,3}#\s+/.test(activeTrimmed)) {
+        // An H1 (e.g. `# Appendix`) closes any preceding `##` section such as `## Spec Context`.
+        state.seenH2 = false;
+        state.inSpecContext = false;
+        state.inTaskSection = false;
+        state.inSkippedH2 = false;
+        state.currentH2HasTag = false;
+        state.currentH2HasBodyContent = false;
+        state.inNegativeSubheading = false;
+        state.negativeBulletIndent = null;
+        state.phaseTaskState = null;
+        state.currentTaskState = null;
+        state.outOfSectionCheckboxIndent = null;
+        state.pendingTaskTag = false;
+        continue;
+      }
+
+      if (!wasInHtmlComment && /^ {0,3}##\s+/.test(activeTrimmed)) {
+        const inlineHeadingTags = extractInlineHeadingSectionTags(trimmed);
+        if (applyPlanH2Heading(state, activeLine, activeTrimmed, lineNo, onMatch, taskStateByNumber, inlineHeadingTags)) {
+          return;
+        }
+        continue;
+      }
 
       if (trimmed !== '') {
         state.pendingTaskTag = false;
@@ -796,7 +798,7 @@ export async function readPlanAndPhaseTokens(
     const seen = new Set<string>();
     for (const m of linkMatches) {
       const targetAbs = path.resolve(bundleDir, m[1]);
-      if (path.dirname(targetAbs) !== bundleDir || path.basename(targetAbs) === 'index.md') {
+      if (path.dirname(targetAbs) !== bundleDir || path.basename(targetAbs).toLowerCase() === 'index.md') {
         continue;
       }
       if (!await fs.pathExists(targetAbs)) continue;

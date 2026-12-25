@@ -19,7 +19,14 @@ import {
   isInsideProject,
   normalizeRelPath,
 } from './paths.js';
-import { compareCodePoints, countMarkerOccurrences, extractSectionsOutsideFences, findSection, scanMarkdownLines } from './markdown.js';
+import {
+  compareCodePoints,
+  countMarkerOccurrences,
+  extractSectionsOutsideFences,
+  findSection,
+  scanMarkdownLines,
+  stripBomAndNormalizeLf,
+} from './markdown.js';
 import { computeSpecHash } from './hashing.js';
 import { detectDependencyCycles, isOverviewSpecFile, parseSpecFrontmatter, VALID_SPEC_STATUSES } from './frontmatter.js';
 import { discoverSpecFiles } from './discovery.js';
@@ -335,8 +342,8 @@ function buildPinnedSpecEntries(
  */
 function isPinLikeSpecContextLine(line: string): boolean {
   return (
-    /^\s*[-*+]\s+`[^`]+\.md`/.test(line) ||
-    /^\s*[-*+]\s+[^\s`]+\.md\s*(?:\([^)]*\))?\s*$/.test(line)
+    /^\s*[-*+]\s+`[^`]+\.md`/i.test(line) ||
+    /^\s*[-*+]\s+[^\s`]+\.md\s*(?:\([^)]*\))?\s*$/i.test(line)
   );
 }
 
@@ -753,10 +760,11 @@ export async function pinPlanSpecContext(
     });
   }
 
+  const hadBom = planContent.startsWith('\uFEFF');
   const crlfCount = planContent.split('\r\n').length - 1;
   const lfCount = planContent.split('\n').length - 1 - crlfCount;
   const lineEnding = crlfCount > lfCount ? '\r\n' : '\n';
-  const lfPlan = planContent.replace(/\r\n/g, '\n');
+  const lfPlan = stripBomAndNormalizeLf(planContent);
   const lines = lfPlan.split('\n');
   const scannedLines = scanMarkdownLines(lfPlan);
 
@@ -850,8 +858,32 @@ export async function pinPlanSpecContext(
         const canonicalRendering = canonicalPin
           ? `- \`${canonicalPin.file}\` (Version: ${sanitizeInline(canonicalPin.version)}, Status: ${sanitizeInline(canonicalPin.status)}, SHA256: ${canonicalPin.sha256}, Norm: ${SPEC_HASH_NORMALIZATION_VERSION})`
           : undefined;
-        if (line.trim() !== canonicalRendering) normalizedPinLines += 1;
+        if (line.trim() !== canonicalRendering) {
+          normalizedPinLines += 1;
+        } else if (canonicalPin) {
+          logDebug('[FIX] Preserved idempotent canonical pin line during refresh', { file: canonicalPin.file });
+        }
         continue;
+      }
+      if (!inSubsection && isPinLikeSpecContextLine(line) && inRefRegion && !allCandidatesParsed) {
+        // If the bullet begins with a parsed pin and ends with non-pin prose (e.g. `- see notes.md`),
+        // drop only the pinned prefix so the trailing note survives without duplicating the pin.
+        const leadingPin = line.match(/^(\s*[-*+]\s+`([^`]+\.md)`(?:\s*\([^)]*\))?)(.*)$/i);
+        if (
+          leadingPin &&
+          parsedRefFiles.has(leadingPin[2].replaceAll('\\', '/')) &&
+          !/^\s*(?:,|;|and|\+)\s*(?:and\s+)?`[^`]+\.md`/i.test(leadingPin[3])
+        ) {
+          const trailingNote = leadingPin[3].replace(/^[\s\-–—:]+/, '').trim();
+          if (trailingNote) {
+            preservedSpecContextLines.push(`- ${trailingNote}`);
+          }
+          logDebug('[FIX] Stripped already-pinned prefix while preserving trailing note', {
+            file: leadingPin[2],
+          });
+          normalizedPinLines += 1;
+          continue;
+        }
       }
       if (!inSubsection && isPinLikeSpecContextLine(line)) {
         logDebug('[FIX] Preserving pin-like Spec Context line that was not parsed as a reference', {
@@ -947,8 +979,7 @@ export async function pinPlanSpecContext(
     }
   }
 
-  const hadBom = planContent.startsWith('\uFEFF');
-  const nextLfWithBom = hadBom && !nextLf.startsWith('\uFEFF') ? `\uFEFF${nextLf}` : nextLf;
+  const nextLfWithBom = hadBom ? `\uFEFF${nextLf}` : nextLf;
   const nextContent = lineEnding === '\r\n' ? nextLfWithBom.replace(/\n/g, '\r\n') : nextLfWithBom;
   const updated = nextContent !== planContent;
   if (updated && !options.dryRun) {
@@ -1161,10 +1192,11 @@ export async function checkPlanSpecPins(
       continue;
     }
 
+    const planSpecs = new Map(currentSpecs);
     const { references, resolvedPinnedRels } = await evaluatePlanRefs(canonicalRoot, planContent, refs, {
-      lookupCurrent: rel => currentSpecs.get(rel),
+      lookupCurrent: rel => planSpecs.get(rel),
       storeCurrent: (rel, current) => {
-        currentSpecs.set(rel, current);
+        planSpecs.set(rel, current);
       },
       strictVersion: Boolean(options.strict),
       includeDraft: paths.specPolicy === 'required',
@@ -1189,7 +1221,7 @@ export async function checkPlanSpecPins(
       }
     }
 
-    for (const dep of findUnpinnedTransitiveDependencies(resolvedPinnedRels, currentSpecs)) {
+    for (const dep of findUnpinnedTransitiveDependencies(resolvedPinnedRels, planSpecs)) {
       issues.push({
         planFile: planRel,
         specFile: dep.dependencyFile,
@@ -1201,10 +1233,10 @@ export async function checkPlanSpecPins(
     // A `depends_on` entry that resolves to no spec cannot be pinned or verified: the pin
     // closure would silently stay incomplete while this gate reports pass.
     const knownSpecIds = new Set(
-      [...currentSpecs.values()].map(info => info.id).filter((id): id is string => Boolean(id)),
+      [...planSpecs.values()].map(info => info.id).filter((id): id is string => Boolean(id)),
     );
     for (const rel of resolvedPinnedRels) {
-      for (const depId of currentSpecs.get(rel)?.dependsOn ?? []) {
+      for (const depId of planSpecs.get(rel)?.dependsOn ?? []) {
         if (knownSpecIds.has(depId)) continue;
         issues.push({
           planFile: planRel,

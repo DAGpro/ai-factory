@@ -4,10 +4,14 @@ import { collectPlanPinProblems, type EvaluatedPlanSpecPin, type PlanPinProblemS
 import { tryResolveExternalSpec } from './external.js';
 import type { ParsedPlanSpecRef, SpecFindingCode } from './types.js';
 
+/** Minimal spec-file state a plan reference is verified against. */
 export interface PlanPinTarget {
   sha256: string;
   status?: string;
   version?: string;
+  id?: string;
+  dependsOn?: string[];
+  content?: string;
 }
 
 export interface PlanPinProblem {
@@ -90,16 +94,6 @@ export function findPlanRefLine(planContent: string, ref: ParsedPlanSpecRef): nu
     findLineNumber(planContent, ref.specFile, { isFilename: true }) ??
     findLineNumber(planContent, /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i)
   );
-}
-
-/** Minimal spec-file state a plan reference is verified against. */
-export interface PlanPinTarget {
-  sha256: string;
-  status?: string;
-  version?: string;
-  id?: string;
-  dependsOn?: string[];
-  content?: string;
 }
 
 export interface ResolvedPlanRef<T extends PlanPinTarget = PlanPinTarget> {

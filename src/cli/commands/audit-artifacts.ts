@@ -1,6 +1,7 @@
 import chalk from 'chalk';
 import type { ArtifactAuditFinding, ArtifactRecord } from '../../core/artifact-audit.js';
 import { auditArtifacts } from '../../core/artifact-audit.js';
+import { sanitizeTerminalLine } from '../../utils/text.js';
 
 interface AuditOptions {
   json?: boolean;
@@ -30,8 +31,13 @@ function printHumanReport(
 
   for (const finding of findings) {
     const label = finding.level === 'fail' ? chalk.red('FAIL') : chalk.yellow('WARN');
-    const location = [finding.file, finding.id].filter(Boolean).join(' ');
-    console.log(`${label} ${location ? `${location}: ` : ''}${finding.message}`);
+    const location = [
+      finding.file ? sanitizeTerminalLine(finding.file) : undefined,
+      finding.id ? sanitizeTerminalLine(finding.id) : undefined,
+    ]
+      .filter(Boolean)
+      .join(' ');
+    console.log(`${label} ${location ? `${location}: ` : ''}${sanitizeTerminalLine(finding.message)}`);
   }
 
   console.log('');

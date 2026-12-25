@@ -1,5 +1,6 @@
 import { createHash } from 'crypto';
 import { splitFrontmatter } from '../../utils/frontmatter.js';
+import { stripControlChars } from '../../utils/text.js';
 import {
   compareCodePoints,
   extractInlineHeadingSectionTags,
@@ -374,10 +375,7 @@ export function toScalarString(value: unknown): string | undefined {
   if (typeof value === 'string') {
     // Metadata is echoed into CLI output and plan markdown: strip ANSI sequences and control
     // characters at the boundary so every consumer inherits clean values.
-    const trimmed = value
-      .replace(/\u001B\[[0-9;?]*[ -/]*[@-~]/g, '')
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
-      .trim();
+    const trimmed = stripControlChars(value).trim();
     return trimmed || undefined;
   }
   if (typeof value === 'number' || typeof value === 'boolean') {

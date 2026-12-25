@@ -14,7 +14,9 @@ export async function runPart7(ctx) {
     countOpenQuestions,
     ensureSpecProject,
     ensureSpecsDir,
+    evaluateSpecCheckGate,
     expectFinding,
+    extractDeclaredSpecIds,
     extractSectionsOutsideFences,
     extractSpecTokens,
     fs,
@@ -3015,6 +3017,76 @@ version: 1.0.0
     `${emptySpecsResult.stdout}${emptySpecsResult.stderr}`.includes('empty list'),
     'The CLI must explain the empty --specs selection',
   );
+
+  // 67. checkSpecs catches bare unpinned refs and keeps per-plan external spec resolution isolated.
+  const isolatedExtDir = path.join(TEMP_DIR, 'isolated-ext-plans');
+  ensureSpecProject(isolatedExtDir);
+  writeOverview(isolatedExtDir, `---\nid: spec-ov\ntype: spec\nstatus: accepted\nversion: 1.0.0\n---\n<!-- aif:spec-mode:modular -->\n# Overview\n## Bounded Contexts Map\n<!-- aif:section:contexts-map -->\n| Context | Spec File | Status |\n|---|---|---|\n| auth | 01-auth.md | accepted |\n`);
+  writeContext(isolatedExtDir, '01-auth.md', 'spec-auth');
+  fs.mkdirSync(path.join(isolatedExtDir, 'docs'), { recursive: true });
+  fs.writeFileSync(path.join(isolatedExtDir, 'docs', 'ext.md'), `---\nid: spec-ext\ntype: spec\nstatus: accepted\nversion: 1.0.0\ndepends_on: [missing-dep]\n---\n<!-- aif:spec-mode:modular -->\n# Ext\n`);
+  writePlanFile(isolatedExtDir, 'bare-ref.md', `# Bare Ref\n\n## Spec Context\n- \`.ai-factory/specs/01-auth.md\`\n`);
+  writePlanFile(isolatedExtDir, 'ext-a.md', `# Ext A\n\n## Spec Context\nSpecs:\n- \`docs/ext.md\` (Version: 1.0.0, Status: accepted, SHA256: ${'0'.repeat(64)}, Norm: v1)\n`);
+  writePlanFile(isolatedExtDir, 'ext-b.md', `# Ext B\n\n## Spec Context\nSpecs:\n- \`docs/ext.md\` (Version: 1.0.0, Status: accepted, SHA256: ${'0'.repeat(64)}, Norm: v1)\n`);
+  const isolatedCheck = await checkSpecs(isolatedExtDir);
+  assert.ok(
+    isolatedCheck.findings.some(f => f.file === '.ai-factory/plans/bare-ref.md' && f.code === 'spec-unpinned'),
+    `checkSpecs must flag bare unpinned spec ref like pin --check: ${JSON.stringify(isolatedCheck.findings)}`,
+  );
+  assert.equal(
+    isolatedCheck.findings.filter(f => f.file === '.ai-factory/plans/ext-a.md' && f.message.includes('depends_on')).length,
+    1,
+    'First plan pinning external spec must report unresolved depends_on',
+  );
+  assert.equal(
+    isolatedCheck.findings.filter(f => f.file === '.ai-factory/plans/ext-b.md' && f.message.includes('depends_on')).length,
+    1,
+    'Second plan pinning the same external spec must not skip unresolved depends_on via shared cache',
+  );
+  const isolatedGate = evaluateSpecCheckGate(isolatedCheck, { strict: false, failOn: [] });
+  assert.equal(isolatedGate.exitCode, 0, 'Warn-only check report passes non-strict gate');
+  assert.equal(
+    evaluateSpecCheckGate(isolatedCheck, { strict: true, failOn: [] }).exitCode,
+    1,
+    'Strict gate fails when warnings are present',
+  );
+
+  // 68. Heading-line HTML comments update comment state and never leak tokens.
+  const headingCommentPlanAbs = path.join(isolatedExtDir, '.ai-factory', 'plans', 'heading-comment.md');
+  fs.writeFileSync(
+    headingCommentPlanAbs,
+    `# Plan\n\n## Tasks <!-- SPEC-BACKLOG-CAP-001 -->\n## Notes <!-- TODO:\n- [ ] SPEC-BACKLOG-CAP-002\n-->\n`,
+  );
+  const headingCommentTokens = await readPlanAndPhaseTokens(isolatedExtDir, headingCommentPlanAbs);
+  assert.equal(headingCommentTokens.taskAndPhaseTokens.has('SPEC-BACKLOG-CAP-001'), false);
+  assert.equal(headingCommentTokens.taskAndPhaseTokens.has('SPEC-BACKLOG-CAP-002'), false);
+  assert.equal(extractSectionsOutsideFences(`## A <!--\n## B\n-->\n`).length, 1);
+
+  // 69. countOpenQuestions ignores fenced code and extractDeclaredSpecIds ignores backticked/commented section markers.
+  const fencedOqSecs = extractSectionsOutsideFences(`## Open Questions\n\`\`\`md\n- [ ] example\n\`\`\`\n`);
+  assert.equal(countOpenQuestions(fencedOqSecs), 0, 'Fenced example in Open Questions must not count');
+  assert.deepEqual(
+    extractDeclaredSpecIds(`## Requirements\nNote \`<!-- aif:section:references -->\`.\n- \`SPEC-AUTH-REQ-001\`: THE SYSTEM SHALL work.\n`, false),
+    ['SPEC-AUTH-REQ-001'],
+  );
+  assert.deepEqual(
+    extractDeclaredSpecIds(`## Requirements\n<!-- <!-- aif:section:references --> -->\n- \`SPEC-AUTH-REQ-001\`: THE SYSTEM SHALL work.\n`, false),
+    ['SPEC-AUTH-REQ-001'],
+    'Nested commented section marker must not silence declarations',
+  );
+  assert.deepEqual(
+    extractDeclaredSpecIds(`## Requirements\n<!--\n<!-- aif:section:references -->\n-->\n- \`SPEC-AUTH-REQ-002\`: THE SYSTEM SHALL verify.\n`, false),
+    ['SPEC-AUTH-REQ-002'],
+    'Multi-line commented section marker must not silence declarations',
+  );
+
+  // 70. pinPlanSpecContext preserves BOM once and avoids duplicating a pin with a trailing .md note.
+  const bomNotePlanAbs = writePlanFile(isolatedExtDir, 'bom-note.md', `\uFEFF## Spec Context\nSpecs:\n- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0) - see notes.md\n\n## Tasks\n- [ ] Task 1\n`);
+  await pinPlanSpecContext(isolatedExtDir, bomNotePlanAbs);
+  const bomNoteOut = fs.readFileSync(bomNotePlanAbs, 'utf8');
+  assert.equal(bomNoteOut.indexOf('\uFEFF', 1), -1, 'BOM must not be duplicated mid-file');
+  assert.equal((bomNoteOut.match(/01-auth\.md/g) ?? []).length, 1, 'Pinned spec with trailing .md note must not be duplicated');
+  assert.ok(bomNoteOut.includes('see notes.md'), 'Trailing non-pin note must be preserved');
 
   await runPart7b(ctx);
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec hash/check, and audit-artifacts regressions passed.');

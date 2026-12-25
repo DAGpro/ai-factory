@@ -1,6 +1,7 @@
 import path from 'path';
 import fs from 'fs-extra';
 import { readTextFile } from '../../utils/fs.js';
+import { SPEC_FINDING_CODES } from './types.js';
 import type {
   DiscoveredSpecFiles,
   MarkdownSection,
@@ -48,6 +49,7 @@ import {
 } from './hashing.js';
 import {
   countOpenQuestions,
+  extractDeclaredSpecBullets,
   extractDeclaredSpecIds,
   findUnpinnedTransitiveDependencies,
   parseContextFileToIdMap,
@@ -79,9 +81,14 @@ import {
 } from './plan-scan.js';
 import { isInsideProject, normalizeRelPath } from './paths.js';
 import { logDebug } from './log.js';
-import { tryResolveExternalSpec } from './external.js';
 import { loadSpecProject, loadSpecProjectDiscovery } from './project.js';
-import { describeMissingPlanRef, evaluatePlanRefs, findPlanRefLine, PLAN_PIN_FINDING_CODES } from './plan-pin.js';
+import {
+  describeMissingPlanRef,
+  evaluatePlanRefs,
+  PLAN_PIN_FINDING_CODES,
+  type PlanPinTarget,
+  type ResolvedPlanRef,
+} from './plan-pin.js';
 import {
   extractRoadmapMilestoneDependencies,
   parseRoadmapMilestones,
@@ -138,13 +145,12 @@ const DECLARED_REQ_LINE_RE = /\bSPEC-(?:APP|[A-Z][A-Z0-9]*)-(REQ|INV|NFR|EXT)-(\
 function validateRequirementQuality(context: {
   content: string;
   rel: string;
+  isOverview: boolean;
   findings: SpecFinding[];
 }): void {
-  const { content, rel, findings } = context;
-  for (const entry of scanMarkdownLines(content)) {
-    if (entry.inFence) continue;
-    const line = entry.outside.trim();
-    if (!line || line.startsWith('|') || line.startsWith('#')) continue;
+  const { content, rel, isOverview, findings } = context;
+  for (const bullet of extractDeclaredSpecBullets(content, isOverview)) {
+    const line = bullet.line.trim();
     const match = line.match(DECLARED_REQ_LINE_RE);
     if (!match || match.index === undefined) continue;
     const kind = match[1];
@@ -162,17 +168,22 @@ function validateRequirementQuality(context: {
       findings.push({
         level: 'warn',
         file: rel,
-        line: entry.lineNo,
+        line: bullet.lineNo,
         id: specId,
         code: 'spec-vague-wording',
         message: `Requirement ${specId} uses unmeasurable wording (${vague.map(term => `"${term.label}"`).join(', ')}); replace it with an exact observable (status/error code, bound, state transition, event, or persisted field).`,
       });
     }
     if ((kind === 'REQ' || kind === 'INV') && !/\bSHALL\b/.test(remainder)) {
+      logDebug('[FIX] Flagged declared requirement missing EARS SHALL keyword', {
+        file: rel,
+        line: bullet.lineNo,
+        id: specId,
+      });
       findings.push({
         level: 'warn',
         file: rel,
-        line: entry.lineNo,
+        line: bullet.lineNo,
         id: specId,
         code: 'spec-invalid-ears',
         message: `Requirement ${specId} has no EARS obligation keyword (THE SYSTEM SHALL); use one of the five EARS patterns.`,
@@ -342,7 +353,7 @@ function findMisplacedChangelogMarkerLines(content: string): number[] {
 
 function findFrontmatterFieldLine(content: string, fieldName: string, value?: string): number | undefined {
   const lines = content.replace(/^\uFEFF/, '').replace(/\r\n|\r/g, '\n').split('\n');
-  if (lines[0] !== '---') return undefined;
+  if (!/^---[ \t]*$/.test(lines[0])) return undefined;
   let endIdx = -1;
   for (let i = 1; i < lines.length; i += 1) {
     if (/^---\s*$/.test(lines[i])) {
@@ -379,10 +390,76 @@ function findFrontmatterFieldLine(content: string, fieldName: string, value?: st
   return fieldLine;
 }
 
+function recordEvaluatedPlanRefs<T extends PlanPinTarget>(
+  planRel: string,
+  references: Array<ResolvedPlanRef<T>>,
+  policyGateLevel: 'fail' | 'warn',
+  findings: SpecFinding[],
+  plans: SpecPlanDriftEntry[],
+): void {
+  for (const { ref, normalizedRef, line, current, missing, evaluated, problems } of references) {
+    const refLineProp = optionalLineProp(line);
+    if (missing || !current || !evaluated) {
+      plans.push({
+        planFile: planRel,
+        specFile: normalizedRef,
+        pinnedVersion: ref.pinnedVersion,
+        pinnedStatus: ref.pinnedStatus,
+        pinnedSha256: ref.pinnedSha256,
+        state: 'missing',
+      });
+      findings.push({
+        level: missing?.escaped ? 'fail' : policyGateLevel,
+        file: planRel,
+        ...refLineProp,
+        code: missing?.escaped ? 'spec-path-escape' : 'spec-ref-missing',
+        message: describeMissingPlanRef(normalizedRef, missing?.escaped ?? false),
+      });
+      continue;
+    }
+
+    const currentStatus = current.status?.toLowerCase();
+    if (!current.version) {
+      findings.push({
+        level: 'warn',
+        file: planRel,
+        ...refLineProp,
+        code: 'spec-pin-missing-version',
+        message: `Pinned spec "${normalizedRef}" has no frontmatter version; the pin cannot detect version-only changes.`,
+      });
+    }
+
+    for (const { state, message } of problems) {
+      // Version-only changes are advisory and reported in the plans entry, not as findings.
+      if (state === 'version-stale') continue;
+      findings.push({
+        level: state === 'drift' ? 'warn' : policyGateLevel,
+        file: planRel,
+        ...refLineProp,
+        code: PLAN_PIN_FINDING_CODES[state],
+        message,
+      });
+    }
+
+    plans.push({
+      planFile: planRel,
+      specFile: normalizedRef,
+      pinnedVersion: ref.pinnedVersion,
+      currentVersion: current.version,
+      ...(evaluated.isVersionStale ? { versionStale: true } : {}),
+      pinnedStatus: ref.pinnedStatus,
+      currentStatus,
+      pinnedSha256: ref.pinnedSha256,
+      currentSha256: current.sha256,
+      state: evaluated.state,
+    });
+  }
+}
+
 /**
  * Lightweight plan `## Spec Context` reference scan used when no active spec suite can be
- * assembled (missing or inactive `paths.specs`): references that cannot be resolved to an
- * active spec are still reported instead of being silently skipped.
+ * assembled (missing or inactive `paths.specs`): references are still resolved and verified
+ * against their target spec files (including drift/superseded/draft) instead of being skipped.
  */
 async function collectPlanSpecRefFindings(
   canonicalRoot: string,
@@ -393,31 +470,26 @@ async function collectPlanSpecRefFindings(
   const plans: SpecPlanDriftEntry[] = [];
   const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
   const planContents = await readTextFilesMap(planFiles);
+  const externalCache = new Map<string, PlanPinTarget>();
   for (const planFileAbs of planFiles) {
     const planRel = normalizeRelPath(canonicalRoot, planFileAbs);
     const planContent = planContents.get(planFileAbs);
     if (planContent === undefined) continue;
-    for (const ref of parsePlanSpecContext(planContent)) {
-      const normalizedRef = ref.specFile.replace(/^\.\//, '');
-      const resolved = await tryResolveExternalSpec(canonicalRoot, normalizedRef);
-      if (resolved.ok) continue;
-      const refLine = findPlanRefLine(planContent, ref);
-      plans.push({
-        planFile: planRel,
-        specFile: normalizedRef,
-        pinnedVersion: ref.pinnedVersion,
-        pinnedStatus: ref.pinnedStatus,
-        pinnedSha256: ref.pinnedSha256,
-        state: 'missing',
-      });
-      findings.push({
-        level: resolved.escaped ? 'fail' : policyGateLevel,
-        file: planRel,
-        ...optionalLineProp(refLine),
-        code: resolved.escaped ? 'spec-path-escape' : 'spec-ref-missing',
-        message: describeMissingPlanRef(normalizedRef, resolved.escaped),
-      });
-    }
+    const refs = parsePlanSpecContext(planContent);
+    if (refs.length === 0) continue;
+    const { references } = await evaluatePlanRefs(canonicalRoot, planContent, refs, {
+      lookupCurrent: rel => externalCache.get(rel),
+      storeCurrent: (rel, current) => {
+        externalCache.set(rel, current);
+        logDebug('[FIX] Evaluated external spec pin without active paths.specs suite', {
+          planRel,
+          specFile: rel,
+        });
+      },
+      strictVersion: false,
+      includeDraft: true,
+    });
+    recordEvaluatedPlanRefs(planRel, references, policyGateLevel, findings, plans);
   }
   return { findings, plans };
 }
@@ -1128,7 +1200,7 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
     });
     validateHashInvisibleInstructions({ content, rel, id: fm?.id, changelogSections, findings });
     if (normalizedStatus !== 'superseded') {
-      validateRequirementQuality({ content, rel, findings });
+      validateRequirementQuality({ content, rel, isOverview, findings });
     }
 
     if (isOverview) {
@@ -2097,6 +2169,10 @@ function checkContextMilestoneOrder(context: ContextMilestoneOrderContext): void
   const contextIdToRel = new Map<string, string>();
   for (const [rel, fm] of frontmatterByRel) {
     if (!fm?.id || isOverviewSpecFile(rel)) continue;
+    if (fm.status?.toLowerCase() === 'superseded') {
+      logDebug('[FIX] Skipping superseded context in checkContextMilestoneOrder index', { file: rel, id: fm.id });
+      continue;
+    }
     const aliases = new Set<string>([
       fm.id.replace(/^spec-/i, '').toLowerCase(),
       path.basename(rel, '.md').replace(/^\d+-/, '').toLowerCase(),
@@ -2448,6 +2524,7 @@ async function checkPlanSpecIntegrity(
   const hasDeferredScopeRows = overviewScopeRows.some(
     row => row.statusTag === 'backlog' || row.statusTag === 'out_of_scope',
   );
+  const baseKnownSpecFiles = [...fileHashes.keys()];
   const phaseContentCache = new Map<string, string>();
   for (const planFileAbs of planFiles) {
     const planRel = normalizeRelPath(canonicalRoot, planFileAbs);
@@ -2461,7 +2538,7 @@ async function checkPlanSpecIntegrity(
       });
       continue;
     }
-    const refs = parsePlanSpecContext(planContent);
+    const refs = parsePlanSpecContext(planContent, { knownSpecFiles: baseKnownSpecFiles });
     const isStandaloneFastOrFix = planFileAbs === paths.planPath || planFileAbs === paths.fixPlanPath;
 
     const specContextSectionLines = findSpecContextSectionLines(planContent);
@@ -2543,83 +2620,28 @@ async function checkPlanSpecIntegrity(
       continue;
     }
 
+    const planFileHashes = new Map(fileHashes);
     const externalPinnedRels = new Set<string>();
     const { references, resolvedPinnedRels } = await evaluatePlanRefs(canonicalRoot, planContent, refs, {
-      lookupCurrent: rel => fileHashes.get(rel),
+      lookupCurrent: rel => planFileHashes.get(rel),
       storeCurrent: (rel, current) => {
-        fileHashes.set(rel, current);
+        planFileHashes.set(rel, current);
         externalPinnedRels.add(rel);
         logDebug('Resolved external active spec reference in checkSpecs', { planRel, specFile: rel });
       },
       strictVersion: false,
       includeDraft: true,
     });
-    for (const { ref, normalizedRef, line, current, missing, evaluated, problems } of references) {
-      const refLineProp = optionalLineProp(line);
-      if (missing || !current || !evaluated) {
-        plans.push({
-          planFile: planRel,
-          specFile: normalizedRef,
-          pinnedVersion: ref.pinnedVersion,
-          pinnedStatus: ref.pinnedStatus,
-          pinnedSha256: ref.pinnedSha256,
-          state: 'missing',
-        });
-        findings.push({
-          level: missing?.escaped ? 'fail' : policyGateLevel,
-          file: planRel,
-          ...refLineProp,
-          code: missing?.escaped ? 'spec-path-escape' : 'spec-ref-missing',
-          message: describeMissingPlanRef(normalizedRef, missing?.escaped ?? false),
-        });
-        continue;
-      }
-
-      const currentStatus = current.status?.toLowerCase();
-      if (!current.version) {
-        findings.push({
-          level: 'warn',
-          file: planRel,
-          ...refLineProp,
-          code: 'spec-pin-missing-version',
-          message: `Pinned spec "${normalizedRef}" has no frontmatter version; the pin cannot detect version-only changes.`,
-        });
-      }
-
-      for (const { state, message } of problems) {
-        // Version-only changes are advisory and reported in the plans entry, not as findings.
-        if (state === 'version-stale') continue;
-        findings.push({
-          level: state === 'drift' ? 'warn' : policyGateLevel,
-          file: planRel,
-          ...refLineProp,
-          code: PLAN_PIN_FINDING_CODES[state],
-          message,
-        });
-      }
-
-      plans.push({
-        planFile: planRel,
-        specFile: normalizedRef,
-        pinnedVersion: ref.pinnedVersion,
-        currentVersion: current.version,
-        ...(evaluated.isVersionStale ? { versionStale: true } : {}),
-        pinnedStatus: ref.pinnedStatus,
-        currentStatus,
-        pinnedSha256: ref.pinnedSha256,
-        currentSha256: current.sha256,
-        state: evaluated.state,
-      });
-    }
+    recordEvaluatedPlanRefs(planRel, references, policyGateLevel, findings, plans);
 
     // An unresolved depends_on id cannot be pinned or verified. `pin --check` already fails
     // it; the audit used to stay silent for externally resolved pinned specs because they are
     // not part of the discovered frontmatter graph.
     const knownSpecIds = new Set(
-      [...fileHashes.values()].map(info => info.id).filter((id): id is string => Boolean(id)),
+      [...planFileHashes.values()].map(info => info.id).filter((id): id is string => Boolean(id)),
     );
     for (const rel of externalPinnedRels) {
-      for (const depId of fileHashes.get(rel)?.dependsOn ?? []) {
+      for (const depId of planFileHashes.get(rel)?.dependsOn ?? []) {
         if (knownSpecIds.has(depId)) continue;
         findings.push({
           level: policyGateLevel,
@@ -2630,7 +2652,7 @@ async function checkPlanSpecIntegrity(
       }
     }
 
-    for (const dep of findUnpinnedTransitiveDependencies(resolvedPinnedRels, fileHashes)) {
+    for (const dep of findUnpinnedTransitiveDependencies(resolvedPinnedRels, planFileHashes)) {
       findings.push({
         level: policyGateLevel,
         file: planRel,
@@ -2650,6 +2672,47 @@ async function checkPlanSpecIntegrity(
 /**
  * Run deterministic read-only specification consistency, coverage, and plan-drift checks.
  */
+export interface SpecCheckGateResult {
+  strict: boolean;
+  failOn: string[];
+  exitCode: 0 | 1;
+  failCount: number;
+  warnCount: number;
+  failOnCodes: Set<string>;
+}
+
+/**
+ * Evaluate `--strict` and `--fail-on` promotion rules for a `SpecCheckReport` in core
+ * so CLI and programmatic callers share identical validation and exit-code behavior.
+ */
+export function evaluateSpecCheckGate(
+  report: Pick<SpecCheckReport, 'findings'>,
+  options: { strict?: boolean; failOn?: string[] } = {},
+): SpecCheckGateResult {
+  const failOnCodes = new Set((options.failOn ?? []).map(code => code.trim().toLowerCase()).filter(Boolean));
+  const knownFindingCodes = new Set<string>(SPEC_FINDING_CODES);
+  for (const code of failOnCodes) {
+    if (!knownFindingCodes.has(code)) {
+      throw new Error(
+        `Unknown --fail-on finding code "${code}" (see the Finding Codes section of docs/specs.md for the full list).`,
+      );
+    }
+  }
+  const failCount = report.findings.filter(f => f.level === 'fail').length;
+  const warnCount = report.findings.filter(f => f.level === 'warn').length;
+  const failOnHit = report.findings.some(f => failOnCodes.has(f.code.toLowerCase()));
+  const strict = Boolean(options.strict);
+  const shouldFail = strict ? failCount + warnCount > 0 : failCount > 0 || failOnHit;
+  return {
+    strict,
+    failOn: [...failOnCodes].sort(),
+    exitCode: shouldFail ? 1 : 0,
+    failCount,
+    warnCount,
+    failOnCodes,
+  };
+}
+
 export async function checkSpecs(projectDir: string, specsDirOverride?: string): Promise<SpecCheckReport> {
   // Check consumes only the discovery inventory: skip building the parsed project indexes.
   const { canonicalRoot, paths, specsDirExists, discovered } = await loadSpecProjectDiscovery(

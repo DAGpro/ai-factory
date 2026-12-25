@@ -1,6 +1,7 @@
 import path from 'path';
 import fs from 'fs-extra';
 import { readTextFile, isPathInside, normalizeRelPath } from '../utils/fs.js';
+import { sanitizeTerminalLine } from '../utils/text.js';
 import { inspectFrontmatterObject } from '../utils/frontmatter.js';
 import { compareCodePoints } from './spec/markdown.js';
 import { detectDependencyCycles } from './spec/frontmatter.js';
@@ -82,11 +83,7 @@ function emptyRelations(): Record<RelationField, string[]> {
 // output line and `\e]52;…` would emit real terminal control sequences (OSC-52 clipboard).
 // Strip ANSI/control characters and collapse line breaks at the boundary.
 function sanitizeFieldText(value: string): string {
-  return value
-    .replace(/\u001B\[[0-9;?]*[ -/]*[@-~]/g, '')
-    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
-    .replace(/[\r\n\u2028\u2029]+/g, ' ')
-    .trim();
+  return sanitizeTerminalLine(value).trim();
 }
 
 function toFieldValues(value: unknown): string[] {
@@ -112,7 +109,7 @@ function inspectFrontmatter(content: string): { kind: 'none' | 'invalid' } | { k
     return { kind: inspected.kind };
   }
 
-  const fields: Record<string, string[]> = {};
+  const fields: Record<string, string[]> = Object.create(null);
   for (const [key, value] of Object.entries(inspected.fields)) {
     fields[key] = toFieldValues(value);
   }
@@ -193,7 +190,7 @@ async function collectMarkdownFiles(
     const targetStats = stats.isSymbolicLink() ? await fs.stat(canonicalPath) : stats;
 
     if (targetStats.isFile()) {
-      if (canonicalPath.endsWith('.md')) {
+      if (/\.md$/i.test(canonicalPath)) {
         // Always record the canonical path: a cwd reached through a symlink must not
         // leak into artifact.file and break relation matching.
         files.add(canonicalPath);
@@ -210,7 +207,7 @@ async function collectMarkdownFiles(
     }
     visitedDirectories.add(canonicalPath);
 
-    const directoryName = path.basename(currentPath);
+    const directoryName = path.basename(canonicalPath);
     if (!isRootTarget && DEFAULT_SKIP_DIRS.has(directoryName)) {
       return;
     }

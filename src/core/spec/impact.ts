@@ -16,6 +16,7 @@ async function collectAffectedPlans(
   impactTokens: Set<string>,
   matchedPlanSpecFiles: Set<string>,
   target: string,
+  knownSpecFiles: string[],
 ): Promise<Set<string>> {
   const affectedPlans = new Set<string>();
   const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
@@ -28,7 +29,7 @@ async function collectAffectedPlans(
       logDebug('Skipping unreadable plan file in analyzeSpecImpact', { planRel });
       continue;
     }
-    const refs = parsePlanSpecContext(planContent);
+    const refs = parsePlanSpecContext(planContent, { knownSpecFiles });
     if (refs.some(r => matchedPlanSpecFiles.has(r.specFile.replace(/^\.\//, '')))) {
       logDebug('[FIX] Matched plan by pinned Spec Context file in analyzeSpecImpact', {
         planRel,
@@ -271,6 +272,7 @@ export async function analyzeSpecImpact(
     impactTokens,
     matchedPlanSpecFiles,
     cleanTarget,
+    model.files.map(file => file.rel),
   );
 
   const found =

@@ -2,7 +2,9 @@ import path from 'path';
 import type { MarkdownSection } from './types.js';
 import { isContextsMapHeading } from './hashing.js';
 import { isAppRequirementId, isCapId, isValidSpecId } from './ids.js';
+import { logDebug } from './log.js';
 import {
+  extractInlineHeadingSectionTags,
   findSection,
   findUnclosedHtmlCommentOpener,
   isMarkdownSeparatorRow,
@@ -20,25 +22,8 @@ export function countOpenQuestions(sections: MarkdownSection[]): number {
   const section = findSection(sections, 'open-questions', /^##\s+(?:\d+\.\s*)?Open Questions\b/i);
   if (!section) return 0;
 
-  // Commented-out questions are not open: strip HTML comments before counting.
-  const bodyText = section.bodyLines.join('\n');
-  const unclosedOpener = findUnclosedHtmlCommentOpener(bodyText);
-  let inHtmlComment = false;
-  const visibleLines: string[] = [];
-  for (let i = 0; i < section.bodyLines.length; i += 1) {
-    const raw = section.bodyLines[i];
-    const literalOpenersFrom =
-      unclosedOpener === null
-        ? undefined
-        : i < unclosedOpener.lineIndex
-          ? undefined
-          : i === unclosedOpener.lineIndex
-            ? unclosedOpener.column
-            : 0;
-    const stripped = stripHtmlCommentsFromLine(raw, inHtmlComment, literalOpenersFrom);
-    inHtmlComment = stripped.inHtmlComment;
-    visibleLines.push(stripped.outside);
-  }
+  // Commented-out questions and fenced examples are not open: keep only visible section lines.
+  const visibleLines = visibleSectionLines(section.bodyLines);
 
   let count = 0;
   for (const raw of visibleLines) {
@@ -120,17 +105,23 @@ export function findUnpinnedTransitiveDependencies(
   return missing;
 }
 
-/**
- * Extract SPEC IDs from declaration sites only: requirement bullets (contexts; NFR/CAP bullets
- * in the overview) and the first cell of AC/Cap ID tables. References such as overview
- * cross-context mentions or coverage appendices are not declarations and must not create
- * duplicate-ID failures.
- */
-export function extractDeclaredSpecIds(content: string, isOverview: boolean): string[] {
+export interface DeclaredSpecBullet {
+  id: string;
+  line: string;
+  lineNo: number;
+}
+
+function scanSpecDeclarations(
+  content: string,
+  isOverview: boolean,
+): { ids: string[]; bullets: DeclaredSpecBullet[] } {
   const scanned = scanMarkdownLines(content);
+  const unclosedOpener = findUnclosedHtmlCommentOpener(content);
   const ids: string[] = [];
+  const bullets: DeclaredSpecBullet[] = [];
   let tableHeader: string[] | null = null;
   let inTable = false;
+  let inHtmlComment = false;
   // Heading stack: a reference-only ancestor (e.g. `## Coverage` -> `### Notes`) keeps its
   // descendants reference-only instead of letting an H3 re-enable declarations.
   const headingStack: string[] = [];
@@ -153,6 +144,9 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
     if (entry.inFence) {
       inTable = false;
       tableHeader = null;
+      if (inHtmlComment) {
+        inHtmlComment = stripHtmlCommentsFromLine(entry.line, true).inHtmlComment;
+      }
       continue;
     }
     const line = entry.outside;
@@ -168,18 +162,29 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
       headingHasContent[level - 1] = false;
       headingHasContent.length = level;
     }
-    // Section markers are HTML comments, which `outside` strips: inspect the raw line so an
-    // explicit `<!-- aif:section:references -->` tags the deepest open section (inline on the
-    // heading or on its own line) regardless of heading language.
+    // Section markers are HTML comments, which `outside` strips: inspect the raw line only
+    // outside enclosing comments so a commented-out marker cannot silence real declarations.
     if (headingStack.length > 0) {
       const deepest = headingStack.length - 1;
-      const markerTags = [...entry.line.matchAll(/<!--\s*aif:section:([a-z0-9-]+)\s*-->/gi)]
-        .map(m => m[1].toLowerCase());
+      const markerTags = extractInlineHeadingSectionTags(entry.line, inHtmlComment);
       if (markerTags.length > 0 && (headingMatch || !headingHasContent[deepest])) {
         headingStack[deepest] =
           `${headingStack[deepest]} ${markerTags.map(t => `aif:section:${t}`).join(' ')}`;
+      } else if (inHtmlComment && /<!--\s*aif:section:[a-z0-9-]+\s*-->/i.test(entry.line)) {
+        logDebug('[FIX] Ignored section marker inside HTML comment during ID declaration scan', {
+          lineNo: entry.lineNo,
+        });
       }
     }
+    const literalOpenersFrom =
+      unclosedOpener === null
+        ? undefined
+        : i < unclosedOpener.lineIndex
+          ? undefined
+          : i === unclosedOpener.lineIndex
+            ? unclosedOpener.column
+            : 0;
+    inHtmlComment = stripHtmlCommentsFromLine(entry.line, inHtmlComment, literalOpenersFrom).inHtmlComment;
     if (headingMatch) continue;
     if (trimmed !== '' && headingStack.length > 0) {
       headingHasContent[headingStack.length - 1] = true;
@@ -220,8 +225,27 @@ export function extractDeclaredSpecIds(content: string, isOverview: boolean): st
     // branch below), not from prose bullets. Other kinds there are references.
     if (isOverview && !isCapId(id) && !isAppRequirementId(id)) continue;
     ids.push(id);
+    bullets.push({ id, line, lineNo: entry.lineNo });
   }
-  return ids;
+  return { ids, bullets };
+}
+
+/**
+ * Extract SPEC IDs from declaration sites only: requirement bullets (contexts; NFR/CAP bullets
+ * in the overview) and the first cell of AC/Cap ID tables. References such as overview
+ * cross-context mentions or coverage appendices are not declarations and must not create
+ * duplicate-ID failures.
+ */
+export function extractDeclaredSpecIds(content: string, isOverview: boolean): string[] {
+  return scanSpecDeclarations(content, isOverview).ids;
+}
+
+/**
+ * Extract declaration-site bullets (`- \`SPEC-...\`: ...`) outside reference-only sections
+ * so EARS quality checks inspect only actual requirement declarations.
+ */
+export function extractDeclaredSpecBullets(content: string, isOverview: boolean): DeclaredSpecBullet[] {
+  return scanSpecDeclarations(content, isOverview).bullets;
 }
 
 export function parseContextFileToIdMap(overviewSections: MarkdownSection[]): Map<string, string> {

@@ -294,6 +294,14 @@ else
 fi
 assert_json "$EXPLICIT_ROOT_QA_OUTPUT" 'result.status === "fail" && result.artifacts === 1 && result.findings.some(f => f.file === "qa/branch/case.md" && f.message.includes("spec-missing"))' "explicit qa target is scanned"
 
+# Human output strips ANSI/control escape sequences from artifact paths/ids/messages.
+ANSI_HUMAN_OUTPUT=$(cd "$VALID_PROJECT" && NO_COLOR=1 node "$ROOT_DIR/dist/cli/index.js" audit-artifacts $'bad\x1b[31m-path.md' 2>&1) || true
+if echo "$ANSI_HUMAN_OUTPUT" | grep -q $'\x1b'; then
+    fail "human audit-artifacts output must strip raw ANSI escape characters"
+else
+    pass "human audit-artifacts output strips terminal control characters"
+fi
+
 echo -e "\n${BOLD}Total:${NC} $((PASSED + FAILED)), ${GREEN}Passed:${NC} $PASSED, ${RED}Failed:${NC} $FAILED"
 
 if [[ "$FAILED" -gt 0 ]]; then

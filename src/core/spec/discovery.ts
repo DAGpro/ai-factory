@@ -73,6 +73,29 @@ export async function resolveSpecInputPath(
 }
 
 /**
+ * Expand comma-separated spec path arguments unless the whole argument names an existing
+ * file relative to `cwd` (preserving legal filenames containing commas).
+ */
+export async function expandCommaSeparatedSpecPaths(cwd: string, rawValues: string[]): Promise<string[]> {
+  const expanded: string[] = [];
+  for (const value of rawValues) {
+    if (!value.includes(',')) {
+      expanded.push(value);
+      continue;
+    }
+    if (await fs.pathExists(path.resolve(cwd, value))) {
+      expanded.push(value);
+      continue;
+    }
+    for (const part of value.split(',')) {
+      const trimmed = part.trim();
+      if (trimmed) expanded.push(trimmed);
+    }
+  }
+  return expanded;
+}
+
+/**
  * Resolve specification and related AI Factory artifact paths from `.ai-factory/config.yaml`.
  */
 export async function resolveSpecPaths(projectDir: string, specsDirOverride?: string): Promise<SpecPaths> {
@@ -258,6 +281,8 @@ export async function discoverSpecFiles(
         const targetStat = await fs.stat(entryAbs).catch(() => null);
         if (targetStat?.isDirectory()) {
           await walkNestedDir(entryAbs);
+        } else if (targetStat === null && /\.md$/i.test(dirEntry.name)) {
+          brokenSymlinks.push(entryAbs);
         } else if (targetStat?.isFile() && /\.md$/i.test(dirEntry.name)) {
           // A nested markdown symlink must get the same containment verdict as a top-level one,
           // or an escaping link silently degrades from FAIL to WARN with directory depth.
@@ -380,10 +405,15 @@ export async function hashSpecFiles(
   let cachedContents: Map<string, string> | undefined;
 
   if (requestedFiles.length > 0) {
+    const seenCanonical = new Set<string>();
     for (const req of requestedFiles) {
       const abs = path.resolve(canonicalRoot, req);
       if (!isInsideProject(canonicalRoot, abs)) {
         throw new Error(`Spec path "${req}" is outside project directory.`);
+      }
+      const nearestCanonical = await resolveNearestCanonicalPath(abs);
+      if (!isInsideProject(canonicalRoot, nearestCanonical)) {
+        throw new Error(`Spec path "${req}" resolves via symlink outside project directory.`);
       }
       if (!await fs.pathExists(abs)) {
         throw new Error(`Spec file not found: ${req}`);
@@ -392,7 +422,8 @@ export async function hashSpecFiles(
       if (!isInsideProject(canonicalRoot, canonicalFile)) {
         throw new Error(`Spec path "${req}" resolves via symlink outside project directory.`);
       }
-      if (!targets.includes(canonicalFile)) {
+      if (!seenCanonical.has(canonicalFile)) {
+        seenCanonical.add(canonicalFile);
         targets.push(canonicalFile);
       }
     }

@@ -51,6 +51,7 @@ const {
 } = await import('../dist/core/spec.js');
 const { findLineNumber, extractDeclaredSpecIds, extractSectionsOutsideFences, extractSpecTokens, findSection, findMalformedAcceptanceCriteriaRows, parseAcceptanceCriteriaRows, countOpenQuestions, readPlanAndPhaseTokens, SPEC_ID_EXACT_RE, isAcId, isCapId, isExtId } = await import('../dist/core/spec/shared.js');
 const { parseRoadmapMilestones, resolveRoadmapMilestone } = await import('../dist/core/spec/roadmap.js');
+const { evaluateSpecCheckGate } = await import('../dist/core/spec/check.js');
 
 const TEMP_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'aif-spec-test-'));
 
@@ -93,7 +94,7 @@ try {
     getAgentConfig, getConventionsRuleContent, getGuardrailsRuleContent, getSkillHint, installSkills,
     // Core spec API
     SPEC_FINDING_CODES, SPEC_ID_EXACT_RE, SPEC_PIN_WARNING_CODES, SPEC_TRACE_WARNING_CODES,
-    analyzeSpecImpact, checkPlanSpecPins, checkSpecs, computeSpecHash, countOpenQuestions,
+    analyzeSpecImpact, checkPlanSpecPins, checkSpecs, computeSpecHash, countOpenQuestions, evaluateSpecCheckGate,
     extractDeclaredSpecIds, extractSectionsOutsideFences, extractSpecTokens, findLineNumber, findSection,
     findMalformedAcceptanceCriteriaRows, getSpecStatus, isActiveSpecContent, isAcId, isCapId, isExtId,
     isInsideProject, normalizeSpecForHash, parseAcceptanceCriteriaRows, parsePlanSpecContext,

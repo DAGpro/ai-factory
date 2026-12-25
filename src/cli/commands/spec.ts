@@ -1,7 +1,5 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
-import path from 'path';
-import fs from 'fs-extra';
 import {
   analyzeSpecImpact,
   checkPlanSpecPins,
@@ -11,9 +9,11 @@ import {
   pinPlanSpecContext,
   resolveSpecInputPath,
   resolveSpecProjectRoot,
-  SPEC_FINDING_CODES,
   traceSpecs,
 } from '../../core/spec.js';
+import { evaluateSpecCheckGate } from '../../core/spec/check.js';
+import { expandCommaSeparatedSpecPaths } from '../../core/spec/discovery.js';
+import { sanitizeTerminalLine as safeText, stripControlChars } from '../../utils/text.js';
 
 interface SpecCommandOptions {
   json?: boolean;
@@ -33,16 +33,8 @@ interface SpecCommandOptions {
 
 type SpecOutputFormat = 'text' | 'json' | 'github';
 
-// Findings echo spec/plan-controlled paths and IDs: strip terminal escape sequences before
-// they reach a TTY or a GitHub annotation, while leaving chalk's own styling intact.
-function stripControlChars(value: string): string {
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '');
-}
-
-function safeText(value: string | undefined): string {
-  return value === undefined ? '' : stripControlChars(value).replace(/[\r\n]+/g, ' ');
-}
-
+// Findings echo spec/plan-controlled paths and IDs: terminal escape sanitization lives in
+// utils/text.ts while chalk styling added here stays intact.
 function formatFileLocation(file?: string, line?: number): string | undefined {
   const clean = file ? safeText(file) : undefined;
   return clean && line !== undefined ? `${clean}:${line}` : clean;
@@ -281,19 +273,16 @@ export function registerSpecCommands(program: Command): void {
         }
 
         const { projectRoot, specsDirOverride } = await resolveSpecCliContext(options, specsDir);
-        const failOnCodes = new Set(normalizeMultiOption(options.failOn, '--fail-on')?.map(c => c.toLowerCase()) ?? []);
-        const knownFindingCodes = new Set<string>(SPEC_FINDING_CODES);
-        for (const code of failOnCodes) {
-          if (!knownFindingCodes.has(code)) {
-            // A typo in a CI gate must not silently keep the gate green.
-            throw new Error(`Unknown --fail-on finding code "${code}" (see the Finding Codes section of docs/specs.md for the full list).`);
-          }
-        }
+        const failOnList = normalizeMultiOption(options.failOn, '--fail-on') ?? [];
+        // Validate --fail-on codes upfront so a typo fails fast before scanning.
+        evaluateSpecCheckGate({ findings: [] }, { strict: options.strict, failOn: failOnList });
         const report = await checkSpecs(projectRoot, specsDirOverride);
-        const failCount = report.findings.filter(f => f.level === 'fail').length;
-        const warnCount = report.findings.filter(f => f.level === 'warn').length;
-        const failOnHit = report.findings.some(f => failOnCodes.has(f.code.toLowerCase()));
-        const shouldFail = options.strict ? failCount + warnCount > 0 : failCount > 0 || failOnHit;
+        const gate = evaluateSpecCheckGate(report, {
+          strict: options.strict,
+          failOn: failOnList,
+        });
+        const { failCount, warnCount, failOnCodes, exitCode } = gate;
+        const shouldFail = exitCode === 1;
 
         if (format === 'json') {
           // `status` stays the core audit verdict; strict/--fail-on promotion is exposed separately
@@ -301,9 +290,9 @@ export function registerSpecCommands(program: Command): void {
           console.log(JSON.stringify({
             ...report,
             gate: {
-              strict: Boolean(options.strict),
-              failOn: [...failOnCodes].sort(),
-              exitCode: shouldFail ? 1 : 0,
+              strict: gate.strict,
+              failOn: gate.failOn,
+              exitCode: gate.exitCode,
             },
           }, null, 2));
         } else if (format === 'github') {
@@ -542,14 +531,7 @@ export function registerSpecCommands(program: Command): void {
           throw new Error('Missing required argument <planPath> (or pass --check --all-plans).');
         }
         const rawSpecs = normalizeMultiOption(options.specs, '--specs', { splitCommas: false });
-        // Paths contain separators, so the generic "no slash means comma list" heuristic never
-        // split documented `--specs a/x.md,b/y.md` lists. A comma is a separator unless the whole
-        // value is an existing path: `dir/a,b.md` is a legal file name and stays one path.
-        const expandedSpecs = rawSpecs?.flatMap(value => {
-          if (!value.includes(',')) return [value];
-          if (fs.existsSync(path.resolve(cwd, value))) return [value];
-          return value.split(',').map(part => part.trim()).filter(Boolean);
-        });
+        const expandedSpecs = rawSpecs ? await expandCommaSeparatedSpecPaths(cwd, rawSpecs) : undefined;
         if (expandedSpecs !== undefined && expandedSpecs.length === 0) {
           // `--specs ,` would otherwise degrade to "no selector" and pin the default set.
           throw new Error('--specs resolved to an empty list; pass at least one spec path.');
