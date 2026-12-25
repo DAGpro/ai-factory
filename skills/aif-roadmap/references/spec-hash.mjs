@@ -8,6 +8,72 @@ import { fileURLToPath } from 'node:url';
 
 const VOLATILE_FRONTMATTER_KEYS = new Set(['version', 'updated', 'affects', 'owners', 'owner']);
 const SECTION_MARKER_RE = /^\s*<!--\s*aif:section:([a-z0-9-]+)\s*-->\s*$/i;
+const INLINE_SECTION_MARKER_RE = /<!--\s*aif:section:([a-z0-9-]+)\s*-->/gi;
+
+// Section anchors are the language-independent contract; these heading aliases are a best-effort
+// fallback for specs whose human-readable headings were translated and whose anchor was lost.
+// Mirrored byte-for-byte from src/core/spec/shared.ts (see hash parity tests).
+const CHANGELOG_HEADING_ALIASES = [
+  'spec changelog',
+  'changelog',
+  'change log',
+  'журнал изменений',
+  'история изменений',
+  'änderungsprotokoll',
+  'änderungshistorie',
+  'journal des modifications',
+  'historique des modifications',
+  'registro de cambios',
+  'historial de cambios',
+  '变更日志',
+  '更新日志',
+  '变更记录',
+  '変更履歴',
+  '更新履歴',
+  '변경 이력',
+  '변경 내역',
+  'registro de alterações',
+  'histórico de alterações',
+  'registro delle modifiche',
+  'cronologia delle modifiche',
+];
+const CONTEXTS_MAP_HEADING_ALIASES = [
+  'bounded contexts map',
+  'contexts map',
+  'карта контекстов',
+  'карта ограниченных контекстов',
+  'kontextkarte',
+  'karte der bounded contexts',
+  'carte des contextes',
+  'mapa de contextos',
+  '上下文映射',
+  '上下文地图',
+  'コンテキストマップ',
+  '컨텍스트 맵',
+  'mappa dei contesti',
+];
+
+function headingMatchesAliases(headingLine, aliases) {
+  if (!/^##\s+/.test(headingLine)) return false;
+  const normalized = headingLine
+    .replace(/^##\s+/, '')
+    .replace(/^\d+[.)]\s*/, '')
+    .trim()
+    .toLowerCase();
+  return aliases.some(alias => {
+    if (!normalized.startsWith(alias)) return false;
+    const rest = normalized.slice(alias.length);
+    return rest === '' || /^[\s:：(（\[]/.test(rest);
+  });
+}
+
+function isChangelogHeading(headingLine) {
+  return headingMatchesAliases(headingLine, CHANGELOG_HEADING_ALIASES);
+}
+
+function isContextsMapHeading(headingLine) {
+  return headingMatchesAliases(headingLine, CONTEXTS_MAP_HEADING_ALIASES);
+}
 
 function compareCodePoints(a, b) {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -65,21 +131,16 @@ function extractFrontmatterSplit(normalizedLf) {
   if (!normalizedLf.startsWith('---\n')) {
     return null;
   }
-  const endIndex = normalizedLf.indexOf('\n---\n', 4);
-  if (endIndex >= 0) {
-    return {
-      rawYaml: normalizedLf.slice(4, endIndex),
-      body: normalizedLf.slice(endIndex + 5),
-    };
-  }
-  if (normalizedLf.endsWith('\n---')) {
-    return {
-      rawYaml: normalizedLf.slice(4, normalizedLf.length - 4),
-      body: '',
-    };
-  }
-  if (normalizedLf === '---\n---') {
-    return { rawYaml: '', body: '' };
+  // The closing delimiter is a whole line `---` (YAML document end marker), not the first
+  // `\n---\n` substring: a block scalar may legitimately contain an indented `---` line.
+  const lines = normalizedLf.split('\n');
+  for (let i = 1; i < lines.length; i += 1) {
+    if (/^---\s*$/.test(lines[i])) {
+      return {
+        rawYaml: lines.slice(1, i).join('\n'),
+        body: lines.slice(i + 1).join('\n'),
+      };
+    }
   }
   return null;
 }
@@ -130,6 +191,60 @@ function normalizeYamlScalar(raw) {
   return trimmed;
 }
 
+function splitYamlInlineList(inner) {
+  const items = [];
+  let current = '';
+  let quote = '';
+  let depth = 0;
+
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (quote === '"') {
+      current += ch;
+      if (ch === '\\' && i + 1 < inner.length) {
+        i += 1;
+        current += inner[i];
+      } else if (ch === '"') {
+        quote = '';
+      }
+      continue;
+    }
+    if (quote === "'") {
+      current += ch;
+      if (ch === "'" && inner[i + 1] === "'") {
+        i += 1;
+        current += inner[i];
+      } else if (ch === "'") {
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '[' || ch === '{') {
+      depth += 1;
+      current += ch;
+      continue;
+    }
+    if ((ch === ']' || ch === '}') && depth > 0) {
+      depth -= 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      items.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  items.push(current);
+  return items;
+}
+
 function normalizeFrontmatterForHash(rawYaml) {
   const fmLines = rawYaml.split('\n');
   const entries = [];
@@ -159,18 +274,19 @@ function normalizeFrontmatterForHash(rawYaml) {
     }
 
     const inlineTrimmed = stripYamlInlineComment(entry.inlineRest).trim();
-    const nonEmptyCont = entry.continuationLines
-      .map(l => stripYamlInlineComment(l))
-      .filter(l => l.trim() !== '' && !l.trimStart().startsWith('#'));
+    const isBlockScalar = /^[|>][+-]?\d*$/.test(inlineTrimmed);
+    const continuation = isBlockScalar
+      ? entry.continuationLines
+      : entry.continuationLines.map(l => stripYamlInlineComment(l));
+    const nonEmptyCont = continuation
+      .filter(l => l.trim() !== '' && (isBlockScalar || !l.trimStart().startsWith('#')));
 
     let formatted;
     if (inlineTrimmed === '' && nonEmptyCont.length > 0 && nonEmptyCont.every(l => /^\s*-\s+/.test(l))) {
       const items = nonEmptyCont.map(l => normalizeYamlScalar(l.replace(/^\s*-\s+/, ''))).filter(Boolean);
       formatted = `${entry.key}: [${items.join(', ')}]`;
     } else if (inlineTrimmed.startsWith('[') && inlineTrimmed.endsWith(']')) {
-      const items = inlineTrimmed
-        .slice(1, -1)
-        .split(',')
+      const items = splitYamlInlineList(inlineTrimmed.slice(1, -1))
         .map(item => normalizeYamlScalar(item))
         .filter(Boolean);
       formatted = `${entry.key}: [${items.join(', ')}]`;
@@ -190,23 +306,53 @@ function normalizeFrontmatterForHash(rawYaml) {
     : '---\n---\n';
 }
 
-function hasClosingBacktickRun(text, start, runLen) {
+function findClosingBacktickRunOnLine(line, start, runLen) {
   let j = start;
-  while (j < text.length) {
-    if (text[j] !== '`') {
+  while (j < line.length) {
+    if (line[j] !== '`') {
       j += 1;
       continue;
     }
     let closeLen = 0;
-    while (j + closeLen < text.length && text[j + closeLen] === '`') {
+    while (j + closeLen < line.length && line[j + closeLen] === '`') {
       closeLen += 1;
     }
     if (closeLen === runLen) {
-      return true;
+      return j + closeLen;
     }
     j += closeLen;
   }
-  return false;
+  return -1;
+}
+
+function stripInlineCodeSpans(line) {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      out += line[i];
+      i += 1;
+      continue;
+    }
+    let runLen = 0;
+    while (i + runLen < line.length && line[i + runLen] === '`') {
+      runLen += 1;
+    }
+    const closedAt = findClosingBacktickRunOnLine(line, i + runLen, runLen);
+    if (closedAt >= 0) {
+      i = closedAt;
+    } else {
+      out += line.slice(i, i + runLen);
+      i += runLen;
+    }
+  }
+  return out;
+}
+
+function extractInlineHeadingSectionTags(headingLine) {
+  return [...stripInlineCodeSpans(headingLine).matchAll(INLINE_SECTION_MARKER_RE)].map(m =>
+    m[1].toLowerCase(),
+  );
 }
 
 function splitMarkdownTableRow(line) {
@@ -231,7 +377,7 @@ function splitMarkdownTableRow(line) {
       }
       current += inner.slice(i, i + run);
       if (backtickFence === 0) {
-        if (hasClosingBacktickRun(inner, i + run, run)) {
+        if (findClosingBacktickRunOnLine(inner, i + run, run) >= 0) {
           backtickFence = run;
         }
       } else if (backtickFence === run) {
@@ -256,9 +402,10 @@ function splitMarkdownTableRow(line) {
 
 function isMarkdownSeparatorRow(line) {
   const trimmed = line.trim();
-  if (!trimmed.startsWith('|')) return false;
+  // GFM delimiter rows may omit the leading pipe, and allow a single hyphen per cell (`|-|-|`).
+  if (!trimmed.includes('|')) return false;
   const cells = splitMarkdownTableRow(trimmed);
-  return cells.length > 0 && cells.every(cell => /^:?-{3,}:?$/.test(cell));
+  return cells.length > 0 && cells.every(cell => /^:?-+:?$/.test(cell));
 }
 
 function normalizeContextsMapSectionLines(lines) {
@@ -267,12 +414,12 @@ function normalizeContextsMapSectionLines(lines) {
 
   while (i < out.length) {
     const trimmed = out[i].trim();
-    if (trimmed.startsWith('|') && i + 1 < out.length && isMarkdownSeparatorRow(out[i + 1])) {
+    if (trimmed.includes('|') && i + 1 < out.length && isMarkdownSeparatorRow(out[i + 1])) {
       const headers = splitMarkdownTableRow(trimmed);
       const explicitStatusCol = headers.findIndex(h => /^Status$/i.test(h));
       const statusCol = explicitStatusCol >= 0 ? explicitStatusCol : headers.length >= 6 ? headers.length - 1 : -1;
       i += 2;
-      while (i < out.length && out[i].trim().startsWith('|')) {
+      while (i < out.length && out[i].trim().includes('|')) {
         if (statusCol >= 0) {
           const cells = splitMarkdownTableRow(out[i]);
           if (cells.length > statusCol) {
@@ -347,10 +494,12 @@ function stripChangelogSectionsOutsideFences(body) {
 
   const keptSegments = [];
   for (const block of blocks) {
-    const isChangelogHeading = Boolean(
-      block.headingLine && /^##\s+(?:\d+\.\s*)?Spec Changelog\b/i.test(block.headingLine),
+    const isChangelogHeadingBlock = Boolean(
+      block.headingLine && isChangelogHeading(block.headingLine),
     );
+    const inlineHeadingTags = block.headingLine ? extractInlineHeadingSectionTags(block.headingLine) : [];
     const hasSectionTag = (tag) =>
+      inlineHeadingTags.includes(tag) ||
       block.preHeadingLines.some(line => {
         const m = line.match(SECTION_MARKER_RE);
         return Boolean(m && m[1].toLowerCase() === tag);
@@ -361,12 +510,12 @@ function stripChangelogSectionsOutsideFences(body) {
         return Boolean(m && m[1].toLowerCase() === tag);
       });
 
-    if (isChangelogHeading || hasSectionTag('changelog')) {
+    if (isChangelogHeadingBlock || hasSectionTag('changelog')) {
       continue;
     }
 
     const isContextsMap =
-      Boolean(block.headingLine && /^##\s+(?:\d+\.\s*)?Bounded Contexts Map\b/i.test(block.headingLine)) ||
+      Boolean(block.headingLine && isContextsMapHeading(block.headingLine)) ||
       hasSectionTag('contexts-map');
     const rawLines = block.lines.map(entry => entry.text);
     const normalizedLines = isContextsMap ? normalizeContextsMapSectionLines(rawLines) : rawLines;
@@ -377,8 +526,68 @@ function stripChangelogSectionsOutsideFences(body) {
 
   const reassembled = keptSegments.join('\n');
   return splitFencedSegments(reassembled)
-    .map(seg => (seg.inFence ? seg.lines.join('\n') : seg.lines.join('\n').replace(/<!--[\s\S]*?-->/g, '')))
+    .map(seg => (seg.inFence ? seg.lines.join('\n') : stripHtmlCommentsOutsideInlineCode(seg.lines.join('\n'))))
     .join('\n');
+}
+
+function findClosingBacktickRunInParagraph(text, start, runLen) {
+  let j = start;
+  while (j < text.length) {
+    if (text[j] === '\n') {
+      let k = j + 1;
+      while (k < text.length && (text[k] === ' ' || text[k] === '\t')) {
+        k += 1;
+      }
+      if (k < text.length && text[k] === '\n') {
+        return -1;
+      }
+    }
+    if (text[j] !== '`') {
+      j += 1;
+      continue;
+    }
+    let closeLen = 0;
+    while (j + closeLen < text.length && text[j + closeLen] === '`') {
+      closeLen += 1;
+    }
+    if (closeLen === runLen) {
+      return j + closeLen;
+    }
+    j += closeLen;
+  }
+  return -1;
+}
+
+function stripHtmlCommentsOutsideInlineCode(text) {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '`') {
+      let runLen = 0;
+      while (i + runLen < text.length && text[i + runLen] === '`') {
+        runLen += 1;
+      }
+      const closedAt = findClosingBacktickRunInParagraph(text, i + runLen, runLen);
+      if (closedAt >= 0) {
+        out += text.slice(i, closedAt);
+        i = closedAt;
+        continue;
+      }
+      out += text.slice(i, i + runLen);
+      i += runLen;
+      continue;
+    }
+    if (text.startsWith('<!--', i)) {
+      const end = text.indexOf('-->', i + 4);
+      if (end >= 0) {
+        i = end + 3;
+        continue;
+      }
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
 }
 
 export function normalizeSpecForHash(content) {
@@ -407,16 +616,21 @@ function isInsideProject(rootDir, candidate) {
   return rel.split(/[\\/]/)[0] !== '..';
 }
 
-const isMain = Boolean(process.argv[1]) && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+const invokedPath = process.argv[1] ? path.resolve(process.argv[1]) : '';
+const selfPath = fileURLToPath(import.meta.url);
+const isMain = Boolean(invokedPath) && (process.platform === 'win32'
+  ? invokedPath.toLowerCase() === selfPath.toLowerCase()
+  : invokedPath === selfPath);
 if (isMain) {
   const args = process.argv.slice(2);
   const jsonMode = args.includes('--json');
   const files = args.filter(a => a !== '--json');
   if (files.length === 0) {
-    console.error('Usage: node spec-hash.mjs [--json] <spec-file>...');
+    console.error('Usage: node spec-hash.mjs [--json] <spec-file-from-cwd>...');
     process.exit(1);
   }
 
+  // Standalone helper resolves paths relative to process.cwd() (unlike `ai-factory spec hash`, which locates the project root).
   const canonicalRoot = fs.realpathSync(process.cwd());
   const results = [];
   for (const file of files) {

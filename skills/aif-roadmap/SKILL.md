@@ -59,7 +59,7 @@ If `config.yaml` doesn't exist, use defaults: `.ai-factory/` for all artifact pa
 - `<!-- aif:spec-mode:modular -->` marker in `00-overview.md` and `<NN>-<context>.md`, plus section anchors (`<!-- aif:section:contexts-map -->`, `<!-- aif:section:scope-register -->`, `<!-- aif:section:changelog -->`, `<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`)
 - YAML frontmatter keys/enums for `ai-factory audit-artifacts`: `id`, `type: spec`, `status` (`draft`, `accepted`, `superseded`), `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`
 - Requirement/AC IDs (`SPEC-<CTX>-CAP-NNN`, `SPEC-<CTX>-REQ-NNN`, `SPEC-<CTX>-NFR-NNN`, `SPEC-<CTX>-INV-NNN`, `SPEC-<CTX>-EXT-NNN`, `SPEC-<CTX>-AC-NNN`, `SPEC-NFR-<AREA>-NNN`)
-- Scope status tags: `[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`
+- Scope status tags: `[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`, and AC category `Extension-Contract`
 - EARS keywords (`THE SYSTEM SHALL`, `WHEN`, `IF`, `THEN`, `WHILE`, `WHERE`) and `Given` / `When` / `Then` labels (keep uppercase/canonical tokens intact; write domain clauses in `artifact_language`)
 
 **Read context artifacts (read-only) if present:**
@@ -87,7 +87,7 @@ Parse leading mode and subcommand from `$ARGUMENTS`:
 
 ### Regular Mode Routing
 Read in full before proceeding: [Regular roadmap procedures](references/ROADMAP-REGULAR.md).
-- `check` → Regular Mode 3: Check Progress (requires `paths.roadmap` to exist).
+- If `check` was entered from Step 1 → run Regular Mode 3: Check Progress (requires `paths.roadmap` to exist).
 - If `paths.specs` already has active specs (`is_active_spec`: `00-overview.md` has `<!-- aif:spec-mode:modular -->` once and valid frontmatter `type: spec`), read them read-only (honoring `accepted` contracts, flagging `draft` contexts as provisional, ignoring `superseded`) so `ROADMAP.md` milestones stay aligned with `[MVP]`, extension points, domino order, `[Out of Scope]` exclusions, `[Backlog]` deferral, and early `/aif-security-checklist` notes.
 - Otherwise run Regular Mode 1 (Create) if `paths.roadmap` is missing, or Regular Mode 2 (Update) if it exists.
 
@@ -156,7 +156,7 @@ Read in full before starting:
 4. [Spec file templates](references/SPEC-TEMPLATES.md)
 
 Workflow:
-1. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `ultra init` or confirm creating overview first). Read `00-overview.md` and only sibling `<NN>-*.md` files linked via `depends_on` or `Cross-Context Interactions` (avoid loading unrelated context files) to detect cross-context dependencies.
+1. Run the Legacy `paths.specs` Safety Check. Ensure `<paths.specs>/00-overview.md` exists (if missing, run `ultra init` or confirm creating overview first). Read `00-overview.md` and only sibling `<NN>-*.md` files linked via `depends_on` or `Cross-Context Interactions` (avoid loading unrelated context files) to detect cross-context dependencies.
 2. **Layer 1 (Work Model & Presets):** Present 2–4 business modes/presets from basic to advanced and get user selection.
 3. **Layer 2 (Core Functionality & Domino Effect):** Present implementation options with pros/limitations and **cross-context domino impact** on sibling contexts; confirm choices.
 4. **Layer 3 (Extensions & Scope Triage):** Classify optional capabilities as `[MVP]`, `[Backlog + extension point]` (exact MVP stub/port/event/column), `[Backlog]`, or `[Out of Scope]`.
@@ -170,7 +170,7 @@ Read in full before starting:
 2. [EARS and GWT specification guide](references/SPEC-EARS-AND-GWT.md)
 
 Workflow:
-1. Read `00-overview.md`, target context(s), `paths.roadmap`, and scan active plans (`paths.plan`, `paths.plans/*.md`, `paths.plans/*/index.md`) in read-only mode for affected `SPEC-*` IDs.
+1. Run the Legacy `paths.specs` Safety Check. Read `00-overview.md`, target context(s), `paths.roadmap`, and scan active plans (`paths.plan`, `paths.plans/*.md`, `paths.plans/*/index.md`) in read-only mode for affected `SPEC-*` IDs.
 2. Perform cross-context domino & contradiction analysis for the requested change.
 3. Present exact proposed changes, affected `SPEC-*` IDs, roadmap milestone impacts, and active plans that will hit `WARN [spec-drift]`; require **explicit user approval** before any write.
 4. Update every modified `<NN>-<context>.md` (`version`, `updated`), `00-overview.md` (`version`, `updated`, `Spec Changelog`), and `paths.roadmap` (only if milestone sequence or `[MVP]` scope changed, reading `ROADMAP.md` first and preserving completed `[x]` history and `## Completed` table) using the transactional write/recovery flow in `SPEC-UPDATE-AND-AUDIT.md`. Never silently rewrite active plans — instruct the user to rebase via `/aif-improve` or `/aif-plan`.
@@ -188,7 +188,7 @@ Read in full before starting:
 2. [EARS and GWT specification guide](references/SPEC-EARS-AND-GWT.md)
 
 Workflow:
-1. Scan `00-overview.md` and all `<NN>-*.md` context files for `[Backlog + extension point]` and `[Backlog]` capabilities. If none exist, report that all cataloged items are already active or excluded, and stop.
+1. Run the Legacy `paths.specs` Safety Check. Scan `00-overview.md` and all `<NN>-*.md` context files for `[Backlog + extension point]` and `[Backlog]` capabilities. If none exist, report that all cataloged items are already active or excluded, and stop.
 2. Present a numbered list grouped by context (with `EXT` seam IDs and dependencies) and let the user select which items to promote into the next delivery wave via `AskUserQuestion` (multi-select when supported, or numbered selection).
 3. Run the Mode U3 Controlled Update domino/drift check, **dependency-closure check** (`depends_on` must be active or included in the promoted wave), and Impact Summary confirmation, then promote selected items to active `[MVP]` scope (with `Target Milestone`), author/refine missing EARS `REQ`/`INV` and `Given / When / Then` `AC` criteria, bump `version` and `updated` on every modified `<NN>-<context>.md` plus `00-overview.md` (`version`, `updated`, `Spec Changelog`), and add/order corresponding `- [ ]` milestones in `paths.roadmap` (`ROADMAP.md`, preserving `[x]` history and `## Completed` table).
 

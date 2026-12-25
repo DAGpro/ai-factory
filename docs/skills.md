@@ -419,7 +419,7 @@ Verifies completed implementation against the plan:
 - **Research & Spec audit** — verifies against embedded `Research Context` and `## Spec Context` when present, checks their exact sources for revision/`SHA256` drift (`WARN [research-drift]` / `WARN [spec-drift]`), and runs a read-only **Spec Gate** (Spec Traceability Matrix, extension points, NFR/pagination checks, `[Out of Scope]` leakage)
 - **Build & test check** — runs the project's build command, test suite, and linters on changed files
 - **Consistency checks** — searches for leftover `TODO`/`FIXME`/`HACK`, undocumented environment variables, missing dependencies, plan-vs-code naming drift
-- **Context gates (read-only)** — checks architecture/roadmap/rules alignment before final status; missing optional roadmap/rules files are warnings
+- **Context gates (read-only)** — checks architecture/roadmap/rules/specs alignment before final status; missing optional roadmap/rules files are warnings
 - **Git-aware diffing** — uses `git.base_branch` for branch-diff verification; no-git repositories fall back to recent commits / working tree instead of assuming `main`
 - **Issue remediation** — if issues found, first suggests `/aif-fix <issue summary>` (recommended), with optional direct fix in-session
 - **Follow-up suggestions** — if all green, suggests `/aif-security-checklist`, `/aif-review`, then `/aif-commit`
@@ -855,7 +855,7 @@ Reviews staged changes or PR diffs:
 - **Coverage-first finding stage** — the review reports every issue it finds, including uncertain and low-severity ones, instead of pre-filtering to "only important" issues; ranking and filtering happen downstream
 - **Confidence markers** — an uncertain finding ends with `(confidence: low)` or `(confidence: medium)`; high confidence is the default and carries no marker. Confidence is independent of severity: the section still follows impact, so a potential merge-blocker you are unsure about is reported in "Critical Issues" with a marker
 - **Markers are resolved before the gate** — a review that produced any marker runs the `+check` validation automatically, even without the flag, so the published gate never carries an unresolved finding (confirmed → ordinary blocker driving `fail`, refuted → dropped). Marker-free reviews dispatch nothing, keeping `+check` opt-in everywhere else
-- Adds read-only context-gate findings (architecture/roadmap/rules) to review output
+- Adds read-only context-gate findings (architecture/roadmap/rules/specs) to review output
 - Uses `WARN` for non-blocking context drift and `ERROR` only for explicitly blocking review criteria
 - Appends a final `aif-gate-result` JSON block for Handoff/AIFHub and other orchestrators
 - If you only need the rules gate, use `/aif-rules-check`

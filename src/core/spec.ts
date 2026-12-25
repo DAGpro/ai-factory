@@ -3,6 +3,7 @@ export type {
   SpecCheckReport,
   SpecContextSummary,
   SpecFinding,
+  SpecFindingCode,
   SpecFrontmatter,
   SpecHashEntry,
   SpecImpactReport,
@@ -12,12 +13,16 @@ export type {
   SpecPinEntry,
   SpecPinReport,
   SpecPinSkippedEntry,
+  SpecPinWarning,
+  SpecPinWarningCode,
   SpecPlanDriftEntry,
   SpecPolicy,
   SpecStatusReport,
   SpecTraceCapabilityEntry,
   SpecTraceMilestoneSummary,
   SpecTraceReport,
+  SpecTraceWarning,
+  SpecTraceWarningCode,
   TraceCoverageState,
   TraceImplementationState,
 } from './spec/types.js';
@@ -32,8 +37,16 @@ export {
   normalizeSpecForHash,
   parsePlanSpecContext,
   parseSpecFrontmatter,
+  resolveSpecInputPath,
   resolveSpecPaths,
+  resolveSpecProjectRoot,
 } from './spec/shared.js';
+
+export {
+  SPEC_FINDING_CODES,
+  SPEC_PIN_WARNING_CODES,
+  SPEC_TRACE_WARNING_CODES,
+} from './spec/types.js';
 
 export { checkSpecs, getSpecStatus } from './spec/check.js';
 export { traceSpecs } from './spec/trace.js';

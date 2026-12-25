@@ -48,14 +48,14 @@ Run all checks below without modifying any file (use `ai-factory spec check --js
 
 1. **Structural & Discovery Integrity (`is_active_spec`):**
    - `00-overview.md` exists, contains `<!-- aif:spec-mode:modular -->` exactly once outside fenced code blocks, AND carries valid YAML frontmatter `type: spec` and valid `status` (`draft | accepted | superseded`) (`FAIL` if missing or malformed; `WARN [spec-inactive-dir]` if `paths.specs` contains only unmarked legacy files with no `00-overview.md` and no active contexts).
-   - Every `<NN>-*.md` context file carries `<!-- aif:spec-mode:modular -->` + `type: spec` + valid `status` (`draft | accepted | superseded`), preserves context section anchors (`<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`, `<!-- aif:section:changelog -->`; `<!-- aif:section:scope-register -->` and `<!-- aif:section:contexts-map -->` belong to `00-overview.md`), and is listed in `00-overview.md` Bounded Contexts Map (`WARN` if unindexed).
+   - Every `<NN>-*.md` context file carries `<!-- aif:spec-mode:modular -->` + `type: spec` + valid `status` (`draft | accepted | superseded`), preserves context section anchors (`<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`, `<!-- aif:section:changelog -->`; `ai-factory spec check` deterministically validates `<!-- aif:section:scope-register -->` on `00-overview.md` and the contents of an existing `Spec Changelog` (`<!-- aif:section:changelog -->`) on active specs, while checking the remaining context anchors is part of this markdown audit), and is listed in `00-overview.md` Bounded Contexts Map (`WARN` if unindexed).
    - YAML frontmatter `id` values are unique; `depends_on` and `supersedes` (required on `status: superseded`) point to existing `id`s with no dependency cycles and no active spec depending on a `superseded` spec (`FAIL`).
 2. **ID, Traceability & `ROADMAP.md` Alignment:**
    - No duplicate `SPEC-*` IDs across all files (`FAIL`); `SPEC-<CTX>-EXT-*` is used only for `[Backlog + extension point]` contracts, while scope rows use `SPEC-<CTX>-CAP-*`.
    - Every `[MVP]` capability links via `Linked Reqs` to at least one EARS `REQ`/`INV`/`NFR` and at least one `AC` (`FAIL`).
    - Every `[Backlog + extension point]` capability defines a concrete extension contract (`EXT` ID + interface/event/column + `Extension-Contract` `AC`) (`FAIL` if missing).
    - No item is marked `[MVP]` while contradicting an `[Out of Scope]` exclusion (`FAIL`).
-   - Every `[MVP]` row's `Target Milestone` (other than `TBD`) exists in `paths.roadmap`, and milestone ordering respects cross-context `depends_on` / domino order (`WARN` if missing or misordered).
+   - Every `[MVP]` row's `Target Milestone` (other than `TBD`) exists in `paths.roadmap`; `ai-factory spec check` validates existence as `WARN [spec-roadmap-mismatch]` and flags roadmap `Specs:` references to undeclared IDs as `WARN [spec-unknown-link]`. Milestone **ordering** against cross-context `depends_on` / domino order is a manual audit item in this protocol (`WARN` if misordered), not a CLI check.
 3. **Lifecycle & Cross-Cutting NFR Completeness:**
    - Stateful entities have both allowed AND explicitly forbidden transitions (`WARN` if forbidden transitions omitted).
    - Deletion/archiving/snapshot and concurrency/idempotency policies are defined (`WARN`/`FAIL` if stateful mutations lack them).
@@ -65,11 +65,11 @@ Run all checks below without modifying any file (use `ai-factory spec check --js
    - Scan for vague adjectives/phrases without observable criteria (*"properly", "fast", "as needed", "etc."*).
    - Ensure no `Open Questions` remain on contexts marked `status: accepted` (`FAIL` if `accepted` still has blocking open questions).
 5. **Downstream Drift Check (Advisory / Policy-Gated):**
-   - Compare normalized `SHA256` of normative spec files (`00-overview.md` and `<NN>-*.md`, excluding `Spec Changelog` / `<!-- aif:section:changelog -->` and volatile frontmatter metadata) against `## Spec Context` in active plans; report stale plans as `WARN [spec-drift]` (with `plans[].versionStale` recorded when only `version` changed, and enforced as `version-stale` under `spec pin --check --strict`), draft specs as `WARN [spec-draft]` (`FAIL` under `workflow.spec_policy: required`), missing/unverified `SHA256` pins as `WARN [spec-unpinned]` (`FAIL` under `required`), malformed pin metadata as `WARN [spec-context-invalid]` (`FAIL` under `required`), and missing target files as `WARN [spec-ref-missing]` (`FAIL` under `required`).
+   - Compare normalized `SHA256` of normative spec files (`00-overview.md` and `<NN>-*.md`, excluding `Spec Changelog` / `<!-- aif:section:changelog -->` and volatile frontmatter metadata) against `## Spec Context` in active plans; report stale plans as `WARN [spec-drift]` (with `plans[].versionStale` recorded when only `version` changed, and enforced as `version-stale` under `spec pin --check --strict`), `[Backlog]`/`[Out of Scope]` task leakage as `FAIL [spec-scope-leak]` (a scope violation is fatal under every `workflow.spec_policy`), draft specs as `WARN [spec-draft]` (`FAIL` under `workflow.spec_policy: required`), missing/unverified `SHA256` pins as `WARN [spec-unpinned]` (`FAIL` under `required`), malformed pin metadata as `WARN [spec-context-invalid]` (`FAIL` under `required`), and missing target files as `WARN [spec-ref-missing]` (`FAIL` under `required`).
 
 ## 3. Coverage & Status Summary (`status`)
 
-Read-only report in `ui_language`:
+Read-only report in `language.ui`:
 - Spec location (`paths.specs`), overview version, profile, and status (`draft` / `accepted`).
 - Table of contexts: `Slug | Status | [MVP] count | [Backlog + ext] count | [Backlog] count | [Out of Scope] count | Open questions`.
 - Active plans linked via `## Spec Context` and whether their spec SHA256 matches current files on disk.

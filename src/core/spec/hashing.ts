@@ -1,0 +1,474 @@
+import { createHash } from 'crypto';
+import { logDebug } from './log.js';
+import {
+  compareCodePoints,
+  extractInlineHeadingSectionTags,
+  isMarkdownSeparatorRow,
+  SECTION_MARKER_RE,
+  splitFencedSegments,
+  splitMarkdownTableRow,
+  stripBomAndNormalizeLf,
+  stripFencedCodeBlocks,
+  stripHtmlCommentsOutsideInlineCode,
+} from './markdown.js';
+
+const CHANGELOG_HEADING_ALIASES = [
+  'spec changelog',
+  'changelog',
+  'change log',
+  'журнал изменений',
+  'история изменений',
+  'änderungsprotokoll',
+  'änderungshistorie',
+  'journal des modifications',
+  'historique des modifications',
+  'registro de cambios',
+  'historial de cambios',
+  '变更日志',
+  '更新日志',
+  '变更记录',
+  '変更履歴',
+  '更新履歴',
+  '변경 이력',
+  '변경 내역',
+  'registro de alterações',
+  'histórico de alterações',
+  'registro delle modifiche',
+  'cronologia delle modifiche',
+];
+const CONTEXTS_MAP_HEADING_ALIASES = [
+  'bounded contexts map',
+  'contexts map',
+  'карта контекстов',
+  'карта ограниченных контекстов',
+  'kontextkarte',
+  'karte der bounded contexts',
+  'carte des contextes',
+  'mapa de contextos',
+  '上下文映射',
+  '上下文地图',
+  'コンテキストマップ',
+  '컨텍스트 맵',
+  'mappa dei contesti',
+];
+
+function headingMatchesAliases(headingLine: string, aliases: string[]): boolean {
+  if (!/^##\s+/.test(headingLine)) return false;
+  const normalized = headingLine
+    .replace(/^##\s+/, '')
+    .replace(/^\d+[.)]\s*/, '')
+    .trim()
+    .toLowerCase();
+  return aliases.some(alias => {
+    if (!normalized.startsWith(alias)) return false;
+    const rest = normalized.slice(alias.length);
+    return rest === '' || /^[\s:：(（\[]/.test(rest);
+  });
+}
+
+export function isChangelogHeading(headingLine: string): boolean {
+  return headingMatchesAliases(headingLine, CHANGELOG_HEADING_ALIASES);
+}
+
+export function isContextsMapHeading(headingLine: string): boolean {
+  return headingMatchesAliases(headingLine, CONTEXTS_MAP_HEADING_ALIASES);
+}
+
+function normalizeContextsMapSectionLines(lines: string[]): string[] {
+  const out = [...lines];
+  let i = 0;
+
+  while (i < out.length) {
+    const trimmed = out[i].trim();
+    if (trimmed.includes('|') && i + 1 < out.length && isMarkdownSeparatorRow(out[i + 1])) {
+      const headers = splitMarkdownTableRow(trimmed);
+      const explicitStatusCol = headers.findIndex(h => /^Status$/i.test(h));
+      const statusCol = explicitStatusCol >= 0 ? explicitStatusCol : headers.length >= 6 ? headers.length - 1 : -1;
+      i += 2;
+      while (i < out.length && out[i].trim().includes('|')) {
+        if (statusCol >= 0) {
+          const cells = splitMarkdownTableRow(out[i]);
+          if (cells.length > statusCol) {
+            const cleanCell = cells[statusCol].replace(/`/g, '').trim().toLowerCase();
+            if (
+              explicitStatusCol >= 0 ||
+              cleanCell === 'draft' ||
+              cleanCell === 'accepted' ||
+              cleanCell === 'superseded' ||
+              cleanCell === '-' ||
+              cleanCell === ''
+            ) {
+              cells[statusCol] = '-';
+              out[i] = `| ${cells.join(' | ')} |`;
+            }
+          }
+        }
+        i += 1;
+      }
+      continue;
+    }
+    i += 1;
+  }
+
+  return out;
+}
+
+function stripChangelogSectionsOutsideFences(body: string): string {
+  const segments = splitFencedSegments(body);
+  const blocks: Array<{
+    headingLine?: string;
+    lines: Array<{ text: string; inFence: boolean }>;
+    preHeadingLines: string[];
+  }> = [];
+
+  let currentBlock: {
+    headingLine?: string;
+    lines: Array<{ text: string; inFence: boolean }>;
+    preHeadingLines: string[];
+  } = { lines: [], preHeadingLines: [] };
+
+  for (const seg of segments) {
+    if (seg.inFence) {
+      for (const text of seg.lines) {
+        currentBlock.lines.push({ text, inFence: true });
+      }
+      continue;
+    }
+    for (const line of seg.lines) {
+      if (/^##\s+/.test(line)) {
+        blocks.push(currentBlock);
+        currentBlock = {
+          headingLine: line,
+          lines: [{ text: line, inFence: false }],
+          preHeadingLines: [],
+        };
+      } else {
+        currentBlock.lines.push({ text: line, inFence: false });
+      }
+    }
+  }
+  blocks.push(currentBlock);
+
+  // If a section marker sits immediately before a `## ` heading (allowing trailing blank lines),
+  // carry it into that heading's block so the section tag stays attached. Do not steal the first
+  // marker inside an otherwise empty section from that section itself.
+  for (let i = 0; i < blocks.length - 1; i += 1) {
+    const block = blocks[i];
+    let idx = block.lines.length - 1;
+    while (idx >= 0 && !block.lines[idx].inFence && block.lines[idx].text.trim() === '') {
+      idx -= 1;
+    }
+    if (idx < 0 || block.lines[idx].inFence) continue;
+    const tail = block.lines[idx].text;
+    const match = tail.match(SECTION_MARKER_RE);
+    if (match && (match[1].toLowerCase() === 'changelog' || match[1].toLowerCase() === 'contexts-map')) {
+      const contentStart = block.headingLine ? 1 : 0;
+      const hasBodyContentBeforeTail = block.lines
+        .slice(contentStart, idx)
+        .some(entry => entry.inFence || entry.text.trim() !== '');
+      if (block.headingLine && !hasBodyContentBeforeTail) {
+        logDebug('Keeping section marker attached to empty section heading', {
+          heading: block.headingLine,
+          tag: match[1].toLowerCase(),
+        });
+        continue;
+      }
+      block.lines.splice(idx, 1);
+      blocks[i + 1].preHeadingLines.push(tail);
+    }
+  }
+
+  const keptSegments: string[] = [];
+  for (const block of blocks) {
+    const isChangelogHeadingBlock = Boolean(
+      block.headingLine && isChangelogHeading(block.headingLine),
+    );
+    const inlineHeadingTags = block.headingLine ? extractInlineHeadingSectionTags(block.headingLine) : [];
+    const hasSectionTag = (tag: string): boolean =>
+      inlineHeadingTags.includes(tag) ||
+      block.preHeadingLines.some(line => {
+        const m = line.match(SECTION_MARKER_RE);
+        return Boolean(m && m[1].toLowerCase() === tag);
+      }) ||
+      block.lines.some(entry => {
+        if (entry.inFence) return false;
+        const m = entry.text.match(SECTION_MARKER_RE);
+        return Boolean(m && m[1].toLowerCase() === tag);
+      });
+
+    if (isChangelogHeadingBlock || hasSectionTag('changelog')) {
+      continue;
+    }
+
+    const isContextsMap =
+      Boolean(block.headingLine && isContextsMapHeading(block.headingLine)) ||
+      hasSectionTag('contexts-map');
+    const rawLines = block.lines.map(entry => entry.text);
+    const normalizedLines = isContextsMap ? normalizeContextsMapSectionLines(rawLines) : rawLines;
+    if (normalizedLines.length > 0) {
+      keptSegments.push(normalizedLines.join('\n'));
+    }
+  }
+
+  const reassembled = keptSegments.join('\n');
+  // Strip HTML comments only outside fenced code blocks and inline code spans.
+  return splitFencedSegments(reassembled)
+    .map(seg => (seg.inFence ? seg.lines.join('\n') : stripHtmlCommentsOutsideInlineCode(seg.lines.join('\n'))))
+    .join('\n');
+}
+
+export function extractNormativeSpecBody(content: string): string {
+  const normalizedLf = stripBomAndNormalizeLf(content);
+  const split = extractFrontmatterSplit(normalizedLf);
+  const body = split ? split.body : normalizedLf;
+  return stripFencedCodeBlocks(stripChangelogSectionsOutsideFences(body));
+}
+
+/**
+ * Strip volatile metadata (`version`, `updated`, `affects`, `owners`), `Spec Changelog` sections
+ * (identified via `<!-- aif:section:changelog -->` or heading), and non-fenced HTML comments,
+ * and normalize to LF with trimmed line endings and a single trailing newline.
+ *
+ * Mirror: skills/aif-roadmap/references/spec-hash.mjs reimplements this normalization for
+ * zero-dependency skill use. Keep both in sync; scripts/test-aif-spec.mjs asserts parity,
+ * including differential fuzzing.
+ */
+export function normalizeSpecForHash(content: string): string {
+  const normalizedLf = stripBomAndNormalizeLf(content);
+  const split = extractFrontmatterSplit(normalizedLf);
+
+  let text: string;
+  if (split) {
+    const normalizedFm = normalizeFrontmatterForHash(split.rawYaml);
+    const normalizedBody = stripChangelogSectionsOutsideFences(split.body);
+    text = `${normalizedFm}${normalizedBody}`;
+  } else {
+    text = stripChangelogSectionsOutsideFences(normalizedLf);
+  }
+
+  const lines = text.split('\n').map(line => line.replace(/[ \t]+$/g, ''));
+  while (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  return `${lines.join('\n')}\n`;
+}
+
+/**
+ * Compute deterministic SHA-256 hex digest of normalized specification content.
+ */
+export function computeSpecHash(content: string): string {
+  const normalized = normalizeSpecForHash(content);
+  return createHash('sha256').update(normalized, 'utf8').digest('hex');
+}
+
+/**
+ * Walk upward from `startDir` to locate the enclosing AI Factory project root (containing `.ai-factory`),
+ * stopping at `.git` boundaries so unrelated parent directories or temp fixtures are never escaped into.
+ */
+
+const VOLATILE_FRONTMATTER_KEYS = new Set(['version', 'updated', 'affects', 'owners', 'owner']);
+
+export function toScalarString(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed || undefined;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.toISOString().slice(0, 10);
+  }
+  return undefined;
+}
+
+export function toStringArray(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.map(item => toScalarString(item) ?? '').filter(Boolean);
+  }
+  const single = toScalarString(value);
+  return single ? [single] : [];
+}
+
+export function extractFrontmatterSplit(normalizedLf: string): { rawYaml: string; body: string } | null {
+  if (!normalizedLf.startsWith('---\n')) {
+    return null;
+  }
+  // The closing delimiter is a whole line `---` (YAML document end marker), not the first
+  // `\n---\n` substring: a block scalar may legitimately contain an indented `---` line.
+  const lines = normalizedLf.split('\n');
+  for (let i = 1; i < lines.length; i += 1) {
+    if (/^---\s*$/.test(lines[i])) {
+      return {
+        rawYaml: lines.slice(1, i).join('\n'),
+        body: lines.slice(i + 1).join('\n'),
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Parse YAML frontmatter from a markdown specification file.
+ */
+
+export function stripYamlInlineComment(value: string): string {
+  let quote: '' | '"' | "'" = '';
+  for (let i = 0; i < value.length; i += 1) {
+    const ch = value[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < value.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') quote = '';
+    } else if (quote === "'") {
+      if (ch === "'" && value[i + 1] === "'") {
+        i += 1;
+        continue;
+      }
+      if (ch === "'") quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#' && (i === 0 || /\s/.test(value[i - 1]))) {
+      return value.slice(0, i).trimEnd();
+    }
+  }
+  return value;
+}
+
+function normalizeYamlScalar(raw: string): string {
+  const trimmed = stripYamlInlineComment(raw).trim();
+  if (trimmed.length >= 2) {
+    const first = trimmed[0];
+    const last = trimmed[trimmed.length - 1];
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      const inner = trimmed.slice(1, -1);
+      if (first === '"' && inner.includes('\\')) {
+        return trimmed;
+      }
+      if (first === "'" && inner.includes("''")) {
+        return trimmed;
+      }
+      if (!/[,\[\]{}#:]/.test(inner) && inner.trim() === inner && inner !== '') {
+        return inner;
+      }
+    }
+  }
+  return trimmed;
+}
+
+function splitYamlInlineList(inner: string): string[] {
+  const items: string[] = [];
+  let current = '';
+  let quote: '' | '"' | "'" = '';
+  let depth = 0;
+
+  for (let i = 0; i < inner.length; i += 1) {
+    const ch = inner[i];
+    if (quote === '"') {
+      current += ch;
+      if (ch === '\\' && i + 1 < inner.length) {
+        i += 1;
+        current += inner[i];
+      } else if (ch === '"') {
+        quote = '';
+      }
+      continue;
+    }
+    if (quote === "'") {
+      current += ch;
+      if (ch === "'" && inner[i + 1] === "'") {
+        i += 1;
+        current += inner[i];
+      } else if (ch === "'") {
+        quote = '';
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      current += ch;
+      continue;
+    }
+    if (ch === '[' || ch === '{') {
+      depth += 1;
+      current += ch;
+      continue;
+    }
+    if ((ch === ']' || ch === '}') && depth > 0) {
+      depth -= 1;
+      current += ch;
+      continue;
+    }
+    if (ch === ',' && depth === 0) {
+      items.push(current);
+      current = '';
+      continue;
+    }
+    current += ch;
+  }
+  items.push(current);
+  return items;
+}
+
+function normalizeFrontmatterForHash(rawYaml: string): string {
+  const fmLines = rawYaml.split('\n');
+  const entries: Array<{ key: string; inlineRest: string; continuationLines: string[] }> = [];
+  let current: { key: string; inlineRest: string; continuationLines: string[] } | null = null;
+
+  for (const line of fmLines) {
+    const keyMatch = line.match(/^([A-Za-z0-9_.-]+):(.*)$/);
+    if (keyMatch) {
+      if (current) entries.push(current);
+      current = {
+        key: keyMatch[1],
+        inlineRest: keyMatch[2] ?? '',
+        continuationLines: [],
+      };
+      continue;
+    }
+    if (current) {
+      current.continuationLines.push(line);
+    }
+  }
+  if (current) entries.push(current);
+
+  const keptBlocks: Array<{ key: string; formatted: string }> = [];
+  for (const entry of entries) {
+    if (VOLATILE_FRONTMATTER_KEYS.has(entry.key.toLowerCase())) {
+      continue;
+    }
+
+    const inlineTrimmed = stripYamlInlineComment(entry.inlineRest).trim();
+    const isBlockScalar = /^[|>][+-]?\d*$/.test(inlineTrimmed);
+    const continuation = isBlockScalar
+      ? entry.continuationLines
+      : entry.continuationLines.map(l => stripYamlInlineComment(l));
+    const nonEmptyCont = continuation
+      .filter(l => l.trim() !== '' && (isBlockScalar || !l.trimStart().startsWith('#')));
+
+    let formatted: string;
+    if (inlineTrimmed === '' && nonEmptyCont.length > 0 && nonEmptyCont.every(l => /^\s*-\s+/.test(l))) {
+      const items = nonEmptyCont.map(l => normalizeYamlScalar(l.replace(/^\s*-\s+/, ''))).filter(Boolean);
+      formatted = `${entry.key}: [${items.join(', ')}]`;
+    } else if (inlineTrimmed.startsWith('[') && inlineTrimmed.endsWith(']')) {
+      const items = splitYamlInlineList(inlineTrimmed.slice(1, -1))
+        .map(item => normalizeYamlScalar(item))
+        .filter(Boolean);
+      formatted = `${entry.key}: [${items.join(', ')}]`;
+    } else if (nonEmptyCont.length > 0) {
+      formatted = `${entry.key}:${stripYamlInlineComment(entry.inlineRest)}\n${nonEmptyCont.join('\n')}`;
+    } else {
+      const normalizedScalar = normalizeYamlScalar(inlineTrimmed);
+      formatted = normalizedScalar ? `${entry.key}: ${normalizedScalar}` : `${entry.key}:`;
+    }
+
+    keptBlocks.push({ key: entry.key, formatted });
+  }
+
+  keptBlocks.sort((a, b) => compareCodePoints(a.key, b.key));
+  return keptBlocks.length > 0
+    ? `---\n${keptBlocks.map(b => b.formatted).join('\n')}\n---\n`
+    : '---\n---\n';
+}

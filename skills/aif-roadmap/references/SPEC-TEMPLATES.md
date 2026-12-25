@@ -168,6 +168,12 @@ affects: []
 ## 8. Open Questions / Blockers
 <!-- aif:section:open-questions -->
 - [None, or explicit unresolved items blocking `status: accepted`]
+
+## 9. Spec Changelog
+<!-- aif:section:changelog -->
+| Version | Date | Author / Session | Summary of Changes |
+|---|---|---|---|
+| 1.0.0 | YYYY-MM-DD | `/aif-roadmap ultra init` | Initial context specification |
 ```
 
 ---

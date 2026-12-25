@@ -1,8 +1,15 @@
 import path from 'path';
 import fs from 'fs-extra';
 import chalk from 'chalk';
+import { parse as parseYaml } from 'yaml';
 import { readTextFile } from '../../utils/fs.js';
-import { compareCodePoints, detectDependencyCycles, isInsideProject, parsePlanSpecContext } from '../../core/spec.js';
+import {
+  compareCodePoints,
+  detectDependencyCycles,
+  isInsideProject,
+  parsePlanSpecContext,
+  resolveSpecPaths,
+} from '../../core/spec.js';
 
 type RelationField = 'depends_on' | 'affects' | 'implements' | 'verifies' | 'documents' | 'supersedes';
 
@@ -68,75 +75,45 @@ function normalizeRelPath(projectDir: string, filePath: string): string {
   return path.relative(projectDir, filePath).replaceAll('\\', '/');
 }
 
-function stripInlineComment(value: string): string {
-  const hashIndex = value.indexOf(' #');
-  return hashIndex >= 0 ? value.slice(0, hashIndex).trim() : value.trim();
-}
-
-function stripQuotes(value: string): string {
-  const trimmed = stripInlineComment(value).trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1).trim();
+function toFieldValues(value: unknown): string[] {
+  if (Array.isArray(value)) {
+    return value.flatMap(item => toFieldValues(item));
   }
-  return trimmed;
-}
-
-function parseArrayValue(value: string): string[] {
-  const trimmed = stripInlineComment(value).trim();
-  if (!trimmed) return [];
-
-  if (trimmed.startsWith('[') && trimmed.endsWith(']')) {
-    return trimmed
-      .slice(1, -1)
-      .split(',')
-      .map(item => stripQuotes(item))
-      .filter(Boolean);
+  if (value === null || value === undefined) {
+    return [];
   }
-
-  return [stripQuotes(trimmed)].filter(Boolean);
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed ? [trimmed] : [];
+  }
+  if (typeof value === 'number' || typeof value === 'boolean') {
+    return [String(value)];
+  }
+  return [];
 }
 
 function parseFrontmatter(content: string): Record<string, string[]> | null {
-  if (!content.startsWith('---\n') && !content.startsWith('---\r\n')) {
+  const normalized = content.replace(/^\uFEFF/, '');
+  const match = normalized.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!match) {
     return null;
   }
 
-  const endMatch = content.match(/\r?\n---\r?\n/);
-  if (!endMatch || typeof endMatch.index !== 'number') {
+  let parsed: unknown;
+  try {
+    // `failsafe` keeps scalars like `on`/`1.0` as written instead of coercing them to booleans/numbers.
+    parsed = parseYaml(match[1], { schema: 'failsafe' });
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
     return null;
   }
 
-  const block = content.slice(content.indexOf('\n') + 1, endMatch.index);
   const fields: Record<string, string[]> = {};
-  let currentListKey: string | null = null;
-
-  for (const rawLine of block.split(/\r?\n/)) {
-    const line = rawLine.trimEnd();
-    if (!line.trim() || line.trimStart().startsWith('#')) {
-      continue;
-    }
-
-    const listMatch = line.match(/^\s*-\s+(.+)$/);
-    if (listMatch && currentListKey) {
-      fields[currentListKey] = [...(fields[currentListKey] ?? []), ...parseArrayValue(listMatch[1])];
-      continue;
-    }
-
-    const fieldMatch = line.match(/^([A-Za-z0-9_.-]+):(?:\s*(.*))?$/);
-    if (!fieldMatch) {
-      currentListKey = null;
-      continue;
-    }
-
-    const key = fieldMatch[1];
-    const value = fieldMatch[2] ?? '';
-    currentListKey = value.trim() === '' ? key : null;
-    fields[key] = parseArrayValue(value);
+  for (const [key, value] of Object.entries(parsed)) {
+    fields[key] = toFieldValues(value);
   }
-
   return fields;
 }
 
@@ -425,13 +402,35 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
   const implicitSpecRefs = new Set<string>();
   let markdownWithoutMetadata = 0;
 
+  // Only real plan artifacts may implicitly reference specs: documentation examples of
+  // `## Spec Context` must not suppress orphan-spec warnings for unrelated artifacts.
+  const specPaths = await resolveSpecPaths(canonicalProjectDir).catch(() => null);
+  const normalizeForCompare = (value: string): string => {
+    const resolved = path.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const isPlanLikeFile = (file: string): boolean => {
+    if (!specPaths) return false;
+    const target = normalizeForCompare(file);
+    if (target === normalizeForCompare(specPaths.planPath) || target === normalizeForCompare(specPaths.fixPlanPath)) {
+      return true;
+    }
+    const rel = path.relative(specPaths.plansDir, file);
+    return rel !== '' && !rel.startsWith('..') && !path.isAbsolute(rel);
+  };
+
   for (const file of markdownFiles) {
     const content = await readTextFile(file);
     if (!content) continue;
 
     const fields = parseFrontmatter(content);
     const artifactType = fields ? first(fields, 'type')?.toLowerCase() : undefined;
-    if (artifactType !== 'spec' && artifactType !== 'requirement' && artifactType !== 'requirements') {
+    if (
+      isPlanLikeFile(file) &&
+      artifactType !== 'spec' &&
+      artifactType !== 'requirement' &&
+      artifactType !== 'requirements'
+    ) {
       for (const ref of parsePlanSpecContext(content)) {
         implicitSpecRefs.add(ref.specFile.replace(/^\.\//, ''));
       }

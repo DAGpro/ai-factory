@@ -1,0 +1,497 @@
+import type { MarkdownSection, MarkdownTable } from './types.js';
+import { logDebug } from './log.js';
+
+export const SECTION_MARKER_RE = /^\s*<!--\s*aif:section:([a-z0-9-]+)\s*-->\s*$/i;
+const INLINE_SECTION_MARKER_RE = /<!--\s*aif:section:([a-z0-9-]+)\s*-->/gi;
+
+interface FencedSegment {
+  inFence: boolean;
+  lines: string[];
+}
+
+export function splitFencedSegments(text: string): FencedSegment[] {
+  const lines = text.split('\n');
+  const segments: FencedSegment[] = [];
+  let currentLines: string[] = [];
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+
+  const flush = (): void => {
+    if (currentLines.length > 0) {
+      segments.push({ inFence, lines: currentLines });
+      currentLines = [];
+    }
+  };
+
+  for (const line of lines) {
+    if (!inFence) {
+      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const ch = marker[0];
+        const rest = line.slice(openMatch[0].length);
+        // Backtick info strings cannot contain backticks in CommonMark.
+        if (ch !== '`' || !rest.includes('`')) {
+          flush();
+          inFence = true;
+          fenceChar = ch;
+          fenceLen = marker.length;
+          currentLines.push(line);
+          continue;
+        }
+      }
+      currentLines.push(line);
+    } else {
+      currentLines.push(line);
+      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        flush();
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+    }
+  }
+
+  flush();
+  return segments;
+}
+
+export function stripBomAndNormalizeLf(text: string): string {
+  return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
+}
+
+function findClosingBacktickRunOnLine(line: string, start: number, runLen: number): number {
+  let j = start;
+  while (j < line.length) {
+    if (line[j] !== '`') {
+      j += 1;
+      continue;
+    }
+    let closeLen = 0;
+    while (j + closeLen < line.length && line[j + closeLen] === '`') {
+      closeLen += 1;
+    }
+    if (closeLen === runLen) {
+      return j + closeLen;
+    }
+    j += closeLen;
+  }
+  return -1;
+}
+
+function stripInlineCodeSpans(line: string): string {
+  let out = '';
+  let i = 0;
+  while (i < line.length) {
+    if (line[i] !== '`') {
+      out += line[i];
+      i += 1;
+      continue;
+    }
+    let runLen = 0;
+    while (i + runLen < line.length && line[i + runLen] === '`') {
+      runLen += 1;
+    }
+    const closedAt = findClosingBacktickRunOnLine(line, i + runLen, runLen);
+    if (closedAt >= 0) {
+      i = closedAt;
+    } else {
+      out += line.slice(i, i + runLen);
+      i += runLen;
+    }
+  }
+  return out;
+}
+
+export function stripFencedCodeBlocks(text: string): string {
+  return splitFencedSegments(stripBomAndNormalizeLf(text))
+    .filter(seg => !seg.inFence)
+    .flatMap(seg => seg.lines)
+    .join('\n');
+}
+
+export function countMarkerOccurrences(content: string, marker: string): number {
+  const outsideFencesAndInline = stripFencedCodeBlocks(content)
+    .split('\n')
+    .map(stripInlineCodeSpans)
+    .join('\n');
+  let count = 0;
+  let index = 0;
+  while (true) {
+    const found = outsideFencesAndInline.indexOf(marker, index);
+    if (found < 0) break;
+    count += 1;
+    index = found + marker.length;
+  }
+  return count;
+}
+
+function findClosingBacktickRunInParagraph(text: string, start: number, runLen: number): number {
+  let j = start;
+  while (j < text.length) {
+    if (text[j] === '\n') {
+      let k = j + 1;
+      while (k < text.length && (text[k] === ' ' || text[k] === '\t')) {
+        k += 1;
+      }
+      if (k < text.length && text[k] === '\n') {
+        return -1;
+      }
+    }
+    if (text[j] !== '`') {
+      j += 1;
+      continue;
+    }
+    let closeLen = 0;
+    while (j + closeLen < text.length && text[j + closeLen] === '`') {
+      closeLen += 1;
+    }
+    if (closeLen === runLen) {
+      return j + closeLen;
+    }
+    j += closeLen;
+  }
+  return -1;
+}
+
+export function stripHtmlCommentsOutsideInlineCode(text: string): string {
+  let out = '';
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '`') {
+      let runLen = 0;
+      while (i + runLen < text.length && text[i + runLen] === '`') {
+        runLen += 1;
+      }
+      const closedAt = findClosingBacktickRunInParagraph(text, i + runLen, runLen);
+      if (closedAt >= 0) {
+        out += text.slice(i, closedAt);
+        i = closedAt;
+        continue;
+      }
+      out += text.slice(i, i + runLen);
+      i += runLen;
+      continue;
+    }
+    if (text.startsWith('<!--', i)) {
+      const end = text.indexOf('-->', i + 4);
+      if (end >= 0) {
+        i = end + 3;
+        continue;
+      }
+    }
+    out += text[i];
+    i += 1;
+  }
+  return out;
+}
+
+/**
+ * Return specification body outside fenced code blocks, frontmatter, and non-normative Spec Changelog sections.
+ */
+
+export function extractInlineHeadingSectionTags(headingLine: string): string[] {
+  return [...stripInlineCodeSpans(headingLine).matchAll(INLINE_SECTION_MARKER_RE)].map(m =>
+    m[1].toLowerCase(),
+  );
+}
+
+export function extractSectionsOutsideFences(content: string): MarkdownSection[] {
+  const stripped = stripFencedCodeBlocks(content);
+  const lines = stripped.split('\n');
+  const sections: MarkdownSection[] = [];
+  let current: MarkdownSection | null = null;
+  let currentHasBodyContent = false;
+  let pendingTag: string | undefined;
+  let inHtmlComment = false;
+
+  for (const line of lines) {
+    if (!inHtmlComment && /^##\s+/.test(line)) {
+      if (current) {
+        sections.push(current);
+      }
+      const inlineTags = extractInlineHeadingSectionTags(line);
+      const sectionTags = [...new Set([...(pendingTag ? [pendingTag] : []), ...inlineTags])];
+      current = {
+        heading: line,
+        tag: pendingTag ?? inlineTags[0],
+        ...(sectionTags.length > 0 ? { tags: sectionTags } : {}),
+        bodyLines: [],
+      };
+      currentHasBodyContent = false;
+      pendingTag = undefined;
+      continue;
+    }
+
+    const markerMatch = !inHtmlComment ? line.match(SECTION_MARKER_RE) : null;
+    if (!current) {
+      if (markerMatch) {
+        pendingTag = markerMatch[1].toLowerCase();
+      } else {
+        const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment);
+        inHtmlComment = commentStripped.inHtmlComment;
+        if (commentStripped.outside.trim() !== '') {
+          pendingTag = undefined;
+        }
+      }
+      continue;
+    }
+
+    if (markerMatch && !current.tag && !currentHasBodyContent) {
+      const markerTag = markerMatch[1].toLowerCase();
+      current.tag = markerTag;
+      current.tags = [...new Set([...(current.tags ?? []), markerTag])];
+      pendingTag = undefined;
+    } else if (markerMatch) {
+      // Once a section has body content (or already has a tag), a trailing marker acts as a
+      // pre-heading tag for the next `## ` section unless followed by another non-empty line.
+      pendingTag = markerMatch[1].toLowerCase();
+    } else {
+      const commentStripped = stripHtmlCommentsFromLine(line, inHtmlComment);
+      inHtmlComment = commentStripped.inHtmlComment;
+      if (commentStripped.outside.trim() !== '') {
+        currentHasBodyContent = true;
+        pendingTag = undefined;
+      } else if (line.trim() !== '') {
+        pendingTag = undefined;
+      }
+    }
+    current.bodyLines.push(line);
+  }
+
+  if (current) {
+    sections.push(current);
+  }
+  return sections;
+}
+
+export function findSection(sections: MarkdownSection[], tag: string, headingFallback: RegExp): MarkdownSection | undefined {
+  return (
+    sections.find(sec => sec.tag === tag || sec.tags?.includes(tag)) ??
+    sections.find(sec => headingFallback.test(sec.heading))
+  );
+}
+
+/**
+ * Locate the 1-based line number of a string or RegExp outside fenced code blocks.
+ */
+export function findLineNumber(
+  content: string,
+  needle: string | RegExp,
+  options: { startAfterHeading?: RegExp; isFilename?: boolean } = {},
+): number | undefined {
+  const lines = stripBomAndNormalizeLf(content).split('\n');
+  let inFence = false;
+  let fenceChar = '';
+  let fenceLen = 0;
+  let inHtmlComment = false;
+  let passedAnchor = !options.startAfterHeading;
+  const searchNeedle =
+    needle instanceof RegExp && (needle.global || needle.sticky)
+      ? new RegExp(needle.source, needle.flags.replace(/[gy]/g, ''))
+      : needle;
+  const searchInsideHtmlComments =
+    typeof searchNeedle === 'string' ? searchNeedle.includes('<!--') : searchNeedle.source.includes('<!--');
+
+  let matcher: RegExp | null = null;
+  let declarationMatcher: RegExp | null = null;
+  if (typeof needle === 'string') {
+    if (!needle) return undefined;
+    const escaped = needle.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (options.isFilename) {
+      matcher = new RegExp(`(^|[^A-Za-z0-9_.-])${escaped}(?=$|[^A-Za-z0-9_.-])`);
+    } else if (/^SPEC-/i.test(needle)) {
+      matcher = new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`);
+      declarationMatcher = new RegExp(`^(?:\\s*(?:[-*]|\\d+[.)])|\\|)\\s*\`${escaped}\``);
+    }
+  }
+
+  let firstMatchLine: number | undefined;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!inFence) {
+      const openMatch = line.match(/^ {0,3}(`{3,}|~{3,})/);
+      if (openMatch) {
+        const marker = openMatch[1];
+        const ch = marker[0];
+        const rest = line.slice(openMatch[0].length);
+        if (ch !== '`' || !rest.includes('`')) {
+          inFence = true;
+          fenceChar = ch;
+          fenceLen = marker.length;
+          inHtmlComment = false;
+          continue;
+        }
+      }
+    } else {
+      const closeMatch = line.match(/^ {0,3}(`{3,}|~{3,})\s*$/);
+      if (closeMatch && closeMatch[1][0] === fenceChar && closeMatch[1].length >= fenceLen) {
+        inFence = false;
+        fenceChar = '';
+        fenceLen = 0;
+      }
+      continue;
+    }
+
+    let searchableLine = line;
+    if (!searchInsideHtmlComments) {
+      const stripped = stripHtmlCommentsFromLine(line, inHtmlComment);
+      inHtmlComment = stripped.inHtmlComment;
+      searchableLine = stripped.outside;
+    }
+
+    if (!passedAnchor) {
+      if (options.startAfterHeading && options.startAfterHeading.test(searchableLine)) {
+        passedAnchor = true;
+      }
+      continue;
+    }
+
+    if (typeof searchNeedle === 'string') {
+      if (matcher ? matcher.test(searchableLine) : searchableLine.includes(searchNeedle)) {
+        if (!declarationMatcher || declarationMatcher.test(searchableLine)) {
+          logDebug('Resolved finding line number', { needle, line: i + 1 });
+          return i + 1;
+        }
+        if (firstMatchLine === undefined) {
+          firstMatchLine = i + 1;
+        }
+      }
+    } else if (searchNeedle.test(searchableLine)) {
+      return i + 1;
+    }
+  }
+  if (firstMatchLine !== undefined) {
+    logDebug('Resolved finding line number', { needle, line: firstMatchLine });
+  }
+  return firstMatchLine;
+}
+
+export function splitMarkdownTableRow(line: string): string[] {
+  const trimmed = line.trim();
+  const inner = trimmed.replace(/^\|/, '').replace(/\|$/, '');
+  const cells: string[] = [];
+  let current = '';
+  let i = 0;
+  let backtickFence = 0;
+
+  while (i < inner.length) {
+    const ch = inner[i];
+    if (ch === '\\' && backtickFence === 0 && i + 1 < inner.length) {
+      current += inner[i] + inner[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === '`') {
+      let run = 0;
+      while (i + run < inner.length && inner[i + run] === '`') {
+        run += 1;
+      }
+      current += inner.slice(i, i + run);
+      if (backtickFence === 0) {
+        if (findClosingBacktickRunOnLine(inner, i + run, run) >= 0) {
+          backtickFence = run;
+        }
+      } else if (backtickFence === run) {
+        backtickFence = 0;
+      }
+      i += run;
+      continue;
+    }
+    if (ch === '|' && backtickFence === 0) {
+      cells.push(current.trim());
+      current = '';
+      i += 1;
+      continue;
+    }
+    current += ch;
+    i += 1;
+  }
+
+  cells.push(current.trim());
+  return cells;
+}
+
+export function isMarkdownSeparatorRow(line: string): boolean {
+  const trimmed = line.trim();
+  // GFM delimiter rows may omit the leading pipe, and allow a single hyphen per cell (`|-|-|`).
+  if (!trimmed.includes('|')) return false;
+  const cells = splitMarkdownTableRow(trimmed);
+  return cells.length > 0 && cells.every(cell => /^:?-+:?$/.test(cell));
+}
+
+export function parseMarkdownTables(lines: string[]): MarkdownTable[] {
+  const tables: MarkdownTable[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i].trim();
+    if (line.includes('|') && i + 1 < lines.length && isMarkdownSeparatorRow(lines[i + 1])) {
+      const headers = splitMarkdownTableRow(line);
+      const rows: string[][] = [];
+      i += 2;
+      while (i < lines.length && lines[i].trim().includes('|')) {
+        rows.push(splitMarkdownTableRow(lines[i]));
+        i += 1;
+      }
+      tables.push({ headers, rows });
+      continue;
+    }
+    i += 1;
+  }
+  return tables;
+}
+
+export function stripHtmlCommentsFromLine(
+  line: string,
+  startInComment: boolean,
+): { outside: string; inHtmlComment: boolean } {
+  let outside = '';
+  let inComment = startInComment;
+  let i = 0;
+
+  while (i < line.length) {
+    if (inComment) {
+      const end = line.indexOf('-->', i);
+      if (end < 0) {
+        return { outside, inHtmlComment: true };
+      }
+      i = end + 3;
+      inComment = false;
+      continue;
+    }
+
+    if (line[i] === '`') {
+      let runLen = 0;
+      while (i + runLen < line.length && line[i + runLen] === '`') {
+        runLen += 1;
+      }
+      const closedAt = findClosingBacktickRunOnLine(line, i + runLen, runLen);
+      if (closedAt >= 0) {
+        outside += line.slice(i, closedAt);
+        i = closedAt;
+        continue;
+      }
+      outside += line.slice(i, i + runLen);
+      i += runLen;
+      continue;
+    }
+
+    if (line.startsWith('<!--', i)) {
+      inComment = true;
+      i += 4;
+      continue;
+    }
+
+    outside += line[i];
+    i += 1;
+  }
+
+  return { outside, inHtmlComment: inComment };
+}
+
+export function compareCodePoints(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
+}

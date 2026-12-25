@@ -36,6 +36,7 @@ CLI handlers collect input and delegate work to core modules through explicit in
 | Diagnostics | `src/core/command-catalog.ts`, `src/core/worktree-readiness.ts`, `src/core/completion-hook.ts` |
 | Workflow execution | `src/core/dispatch.ts`, `src/core/dispatch-registry.ts`, `src/core/swarm/` |
 | Instruction records | `src/core/instruction-manifest.ts`, `src/core/instruction-inventory.ts`, `schemas/instruction-manifest.schema.json` |
+| Domain specifications | `src/cli/commands/spec.ts`, `src/core/spec.ts` (barrel), `src/core/spec/` (`markdown`, `hashing`, `ids`, `paths`, `plan-scan`, `scope`, `check`, `pin`, `trace`, `impact`), `schemas/spec-reports.schema.json` |
 | Skills and checks | `skills/aif-*/SKILL.md`, `scripts/test-skills.sh`, `package.json` |
 
 ## CLI and Installation Contracts

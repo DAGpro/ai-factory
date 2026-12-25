@@ -7,6 +7,9 @@ import {
   getSpecStatus,
   hashSpecFiles,
   pinPlanSpecContext,
+  resolveSpecInputPath,
+  resolveSpecProjectRoot,
+  SPEC_FINDING_CODES,
   traceSpecs,
 } from '../../core/spec.js';
 
@@ -21,9 +24,16 @@ interface SpecCommandOptions {
   failOn?: string[];
   check?: boolean;
   allPlans?: boolean;
+  prune?: boolean;
+  milestone?: string[];
+  plannedOnly?: boolean;
 }
 
 type SpecOutputFormat = 'text' | 'json' | 'github';
+
+function formatFileLocation(file?: string, line?: number): string | undefined {
+  return file && line !== undefined ? `${file}:${line}` : file;
+}
 
 function escapeGithubAnnotation(text: string, isProperty = false): string {
   const escaped = text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
@@ -36,7 +46,7 @@ function handleSpecCommandError(
   err: unknown,
   githubTitle?: string,
 ): void {
-  const message = (err as Error).message;
+  const message = err instanceof Error ? err.message : String(err);
   if (format === 'json') {
     console.log(JSON.stringify({ status: 'error', error: message }, null, 2));
   } else if (format === 'github') {
@@ -60,10 +70,15 @@ function normalizeMultiOption(values: string[] | undefined, optionName: string):
   if (items.length === 0) {
     throw new Error(`Option ${optionName} requires at least one non-empty value.`);
   }
-  return items;
+  return [...new Set(items)];
 }
 
-function resolveSpecsDirInput(dirOption?: string, positionalDir?: string): string | undefined {
+async function resolveSpecsDirInput(
+  cwd: string,
+  projectRoot: string,
+  dirOption?: string,
+  positionalDir?: string,
+): Promise<string | undefined> {
   if (dirOption !== undefined && positionalDir !== undefined) {
     throw new Error('Cannot combine positional specsDir argument with --dir; specify one.');
   }
@@ -71,15 +86,25 @@ function resolveSpecsDirInput(dirOption?: string, positionalDir?: string): strin
     if (dirOption.trim() === '') {
       throw new Error('Option --dir requires a non-empty specification directory path.');
     }
-    return dirOption;
+    return resolveSpecInputPath(cwd, projectRoot, dirOption.trim());
   }
   if (positionalDir !== undefined) {
     if (positionalDir.trim() === '') {
       throw new Error('Specification directory argument must be non-empty.');
     }
-    return positionalDir;
+    return resolveSpecInputPath(cwd, projectRoot, positionalDir.trim());
   }
   return undefined;
+}
+
+async function resolveSpecCliContext(
+  options: SpecCommandOptions,
+  positionalDir?: string,
+): Promise<{ cwd: string; projectRoot: string; specsDirOverride?: string }> {
+  const cwd = process.cwd();
+  const projectRoot = await resolveSpecProjectRoot(cwd);
+  const specsDirOverride = await resolveSpecsDirInput(cwd, projectRoot, options.dir, positionalDir);
+  return { cwd, projectRoot, specsDirOverride };
 }
 
 function formatTraceMarkdown(report: Awaited<ReturnType<typeof traceSpecs>>): string {
@@ -99,12 +124,40 @@ function formatTraceMarkdown(report: Awaited<ReturnType<typeof traceSpecs>>): st
       `| \`${escapeMdCell(cap.capId)}\` | \`${escapeMdCell(cap.context || '—')}\` | \`${cap.statusTag ?? 'unknown'}\` | ${escapeMdCell(cap.targetMilestone || '—')} | ${cap.coverage} | ${cap.implementationState ?? 'unplanned'} | ${cap.linkedReqs.length} | ${cap.linkedAcs.length} | ${escapeMdCell(plans)} | ${missing.length > 0 ? escapeMdCell(missing.join(', ')) : '—'} |`,
     );
   }
+  lines.push('');
+  lines.push(
+    `**Status:** ${report.status} | **Summary:** total=${report.summary.total}, mvpCovered=${report.summary.mvpCovered}, mvpPartial=${report.summary.mvpPartial}, mvpUnplanned=${report.summary.mvpUnplanned ?? 0}, mvpUnlinked=${report.summary.mvpUnlinked}, extCovered=${report.summary.extCovered}, extReserved=${report.summary.extReserved}, extUnlinked=${report.summary.extUnlinked}, leaked=${report.summary.leaked}`,
+  );
+  if (report.orphanAcs.length > 0) {
+    lines.push(`**Orphan ACs (global):** ${report.orphanAcs.join(', ')}`);
+  }
+  if ((report.warnings?.length ?? 0) > 0) {
+    lines.push('');
+    lines.push('**Warnings:**');
+    for (const warning of report.warnings ?? []) {
+      lines.push(`- \`${warning.code}\`: ${warning.message}`);
+    }
+  }
   return lines.join('\n');
 }
 
 function formatTraceMermaid(report: Awaited<ReturnType<typeof traceSpecs>>): string {
-  const safeId = (prefix: string, raw: string): string =>
-    `${prefix}_${raw.replace(/[^A-Za-z0-9_]/g, '_')}`;
+  const usedIds = new Map<string, string>();
+  const safeId = (prefix: string, raw: string): string => {
+    const base = `${prefix}_${raw.replace(/[^A-Za-z0-9_]/g, '_')}`;
+    const existing = usedIds.get(base);
+    if (existing === undefined || existing === raw) {
+      usedIds.set(base, raw);
+      return base;
+    }
+    let suffix = 2;
+    while (usedIds.has(`${base}_${suffix}`) && usedIds.get(`${base}_${suffix}`) !== raw) {
+      suffix += 1;
+    }
+    const candidate = `${base}_${suffix}`;
+    usedIds.set(candidate, raw);
+    return candidate;
+  };
   const safeLabel = (raw: string): string => raw.replace(/"/g, '&quot;');
   const lines: string[] = ['flowchart LR'];
   for (let idx = 0; idx < report.capabilities.length; idx += 1) {
@@ -130,6 +183,9 @@ function formatTraceMermaid(report: Awaited<ReturnType<typeof traceSpecs>>): str
       lines.push(`  ${capNode} -.->|LEAKED| ${planNode}["${safeLabel(leakedPlan)}"]`);
     }
   }
+  for (const warning of report.warnings ?? []) {
+    lines.push(`  %% WARN [${warning.code}] ${warning.message.replace(/\r?\n/g, ' ')}`);
+  }
   return lines.join('\n');
 }
 
@@ -148,7 +204,9 @@ export function registerSpecCommands(program: Command): void {
     .option('--json', 'Print machine-readable JSON')
     .action(async (files: string[], options: SpecCommandOptions) => {
       try {
-        const result = await hashSpecFiles(process.cwd(), files, resolveSpecsDirInput(options.dir));
+        const { cwd, projectRoot, specsDirOverride } = await resolveSpecCliContext(options);
+        const resolvedFiles = await Promise.all(files.map(f => resolveSpecInputPath(cwd, projectRoot, f)));
+        const result = await hashSpecFiles(projectRoot, resolvedFiles, specsDirOverride);
         if (options.json) {
           console.log(JSON.stringify({ status: 'ok', ...result }, null, 2));
           return;
@@ -188,8 +246,15 @@ export function registerSpecCommands(program: Command): void {
           throw new Error(`Cannot combine --json with --format "${options.format}".`);
         }
 
+        const { projectRoot, specsDirOverride } = await resolveSpecCliContext(options, specsDir);
         const failOnCodes = new Set(normalizeMultiOption(options.failOn, '--fail-on')?.map(c => c.toLowerCase()) ?? []);
-        const report = await checkSpecs(process.cwd(), resolveSpecsDirInput(options.dir, specsDir));
+        const knownFindingCodes = new Set<string>(SPEC_FINDING_CODES);
+        for (const code of failOnCodes) {
+          if (!knownFindingCodes.has(code)) {
+            console.error(chalk.yellow(`WARN [config] unknown --fail-on finding code "${code}"; it will never match.`));
+          }
+        }
+        const report = await checkSpecs(projectRoot, specsDirOverride);
         const failCount = report.findings.filter(f => f.level === 'fail').length;
         const warnCount = report.findings.filter(f => f.level === 'warn').length;
         const failOnHit = report.findings.some(f => failOnCodes.has(f.code.toLowerCase()));
@@ -224,7 +289,8 @@ export function registerSpecCommands(program: Command): void {
           for (const f of report.findings) {
             const promoted = options.strict || failOnCodes.has(f.code.toLowerCase());
             const label = f.level === 'fail' || promoted ? chalk.red('FAIL') : chalk.yellow('WARN');
-            const loc = [f.file, f.id].filter(Boolean).join(' ');
+            const fileLoc = formatFileLocation(f.file, f.line);
+            const loc = [fileLoc, f.id].filter(Boolean).join(' ');
             console.log(`${label} [${f.code}] ${loc ? `${loc}: ` : ''}${f.message}`);
           }
           if (report.findings.length === 0) {
@@ -247,13 +313,14 @@ export function registerSpecCommands(program: Command): void {
     .option('--json', 'Print machine-readable JSON')
     .action(async (specsDir: string | undefined, options: SpecCommandOptions) => {
       try {
-        const report = await getSpecStatus(process.cwd(), resolveSpecsDirInput(options.dir, specsDir));
+        const { projectRoot, specsDirOverride } = await resolveSpecCliContext(options, specsDir);
+        const report = await getSpecStatus(projectRoot, specsDirOverride);
         if (options.json) {
           console.log(JSON.stringify(report, null, 2));
           return;
         }
         console.log(chalk.bold(`Spec Status (${report.specsDir})`));
-        console.log(`Active: ${report.active ? 'yes' : 'no'} | Overview: ${report.overviewStatus ?? 'n/a'} v${report.overviewVersion ?? 'n/a'}`);
+        console.log(`Active: ${report.active ? 'yes' : 'no'} | Overview: ${report.overviewStatus ?? 'n/a'}${report.overviewVersion ? ` v${report.overviewVersion}` : ''}`);
         for (const ctx of report.contexts) {
           console.log(
             `- ${ctx.slug} (${ctx.status}): MVP=${ctx.mvpCount}, EXT=${ctx.extensionPointCount}, Backlog=${ctx.backlogCount}, OutOfScope=${ctx.outOfScopeCount}, OpenQ=${ctx.openQuestionsCount}`,
@@ -279,6 +346,8 @@ export function registerSpecCommands(program: Command): void {
     .option('--dir <specsDir>', 'Override paths.specs directory')
     .option('--json', 'Print machine-readable JSON')
     .option('--format <format>', 'Output format: text, json, markdown, or mermaid')
+    .option('--milestone <milestones>', 'Filter traceability matrix to target milestone(s) (comma-separated or repeatable)', collectMultiOption, [])
+    .option('--planned-only', 'Ignore unplanned MVP capabilities when computing gaps/status (useful with --strict)')
     .option('--strict', 'Exit non-zero when MVP/EXT coverage is incomplete or scope leaks into plans')
     .action(async (specsDir: string | undefined, options: SpecCommandOptions) => {
       const rawFormat = options.format?.toLowerCase();
@@ -290,15 +359,22 @@ export function registerSpecCommands(program: Command): void {
           throw new Error(`Cannot combine --json with --format "${options.format}".`);
         }
         const traceFormat = options.json ? 'json' : (rawFormat ?? 'text');
-        const report = await traceSpecs(process.cwd(), resolveSpecsDirInput(options.dir, specsDir), { strict: options.strict });
+        const { projectRoot, specsDirOverride } = await resolveSpecCliContext(options, specsDir);
+        const milestones = normalizeMultiOption(options.milestone, '--milestone');
+        const report = await traceSpecs(projectRoot, specsDirOverride, {
+          strict: options.strict,
+          milestones,
+          plannedOnly: Boolean(options.plannedOnly),
+        });
         const missingRequiredSpecs = !report.active && report.specPolicy === 'required';
 
         if (traceFormat === 'json') {
           console.log(JSON.stringify(report, null, 2));
-        } else if (traceFormat === 'markdown') {
-          console.log(formatTraceMarkdown(report));
-        } else if (traceFormat === 'mermaid') {
-          console.log(formatTraceMermaid(report));
+        } else if (traceFormat === 'markdown' || traceFormat === 'mermaid') {
+          console.log(traceFormat === 'markdown' ? formatTraceMarkdown(report) : formatTraceMermaid(report));
+          for (const warning of report.warnings ?? []) {
+            console.error(chalk.yellow(`WARN [${warning.code}] ${warning.message}`));
+          }
         } else {
           console.log(chalk.bold(`Spec Traceability Matrix (${report.specsDir})`));
           if (!report.active) {
@@ -329,15 +405,28 @@ export function registerSpecCommands(program: Command): void {
               );
             }
             console.log(
-              `Summary: total=${report.summary.total}, mvpCovered=${report.summary.mvpCovered}, mvpPartial=${report.summary.mvpPartial}, mvpUnlinked=${report.summary.mvpUnlinked}, extCovered=${report.summary.extCovered}, extReserved=${report.summary.extReserved}, extUnlinked=${report.summary.extUnlinked}, leaked=${report.summary.leaked}`,
+              `Summary: total=${report.summary.total}, mvpCovered=${report.summary.mvpCovered}, mvpPartial=${report.summary.mvpPartial}, mvpUnplanned=${report.summary.mvpUnplanned ?? 0}, mvpUnlinked=${report.summary.mvpUnlinked}, extCovered=${report.summary.extCovered}, extReserved=${report.summary.extReserved}, extUnlinked=${report.summary.extUnlinked}, leaked=${report.summary.leaked}`,
             );
+            if (report.summary.byMilestone && report.summary.byMilestone.length > 0) {
+              console.log('By milestone:');
+              for (const m of report.summary.byMilestone) {
+                console.log(
+                  `- ${m.milestone}: total=${m.total}, covered=${m.covered}, partial=${m.partial}, unlinked=${m.unlinked}, reserved=${m.reserved}, deferred=${m.deferred}, excluded=${m.excluded}, leaked=${m.leaked}`,
+                );
+              }
+            }
             if (report.orphanAcs.length > 0) {
-              console.log(chalk.yellow(`Orphan ACs: ${report.orphanAcs.join(', ')}`));
+              // Orphan ACs are a global integrity signal and intentionally ignore --milestone.
+              console.log(chalk.yellow(`Orphan ACs (global): ${report.orphanAcs.join(', ')}`));
+            }
+            for (const warning of report.warnings ?? []) {
+              console.log(chalk.yellow(`WARN [${warning.code}] ${warning.message}`));
             }
           }
+          console.log(`Status: ${report.status}`);
         }
 
-        if (options.strict && report.hasGaps) {
+        if (options.strict && (report.hasGaps || (report.warnings?.length ?? 0) > 0)) {
           process.exitCode = 1;
         }
       } catch (err) {
@@ -352,25 +441,28 @@ export function registerSpecCommands(program: Command): void {
     .option('--specs <files>', 'Explicit spec file paths to pin (comma-separated or repeatable)', collectMultiOption, [])
     .option('--context <contexts>', 'Context slugs or IDs to pin alongside 00-overview.md (comma-separated or repeatable)', collectMultiOption, [])
     .option('--dry-run', 'Preview generated ## Spec Context without modifying the plan file')
+    .option('--prune', 'Allow dropping missing, inactive, superseded, or explicitly unselected spec references from ## Spec Context')
     .option('--check', 'Verify existing ## Spec Context pins without writing (exits non-zero if stale or missing)')
     .option('--all-plans', 'Check all active plans (used with --check)')
-    .option('--strict', 'With --check, also fail on version-stale pins even when SHA-256 matches')
+    .option('--strict', 'With --check, also fail on version-stale pins and plans missing ## Spec Context')
     .option('--json', 'Print machine-readable JSON')
     .action(async (planPath: string | undefined, options: SpecCommandOptions) => {
       try {
-        const specsDirOverride = resolveSpecsDirInput(options.dir);
+        const { cwd, projectRoot, specsDirOverride } = await resolveSpecCliContext(options);
+        const resolvedPlanPath = planPath ? await resolveSpecInputPath(cwd, projectRoot, planPath) : undefined;
         if (options.check) {
           if (
             options.dryRun ||
+            options.prune ||
             (options.specs && options.specs.length > 0) ||
             (options.context && options.context.length > 0)
           ) {
-            throw new Error('Options --specs, --context, and --dry-run cannot be combined with --check.');
+            throw new Error('Options --specs, --context, --dry-run, and --prune cannot be combined with --check.');
           }
           if (options.allPlans && planPath) {
             throw new Error('Cannot combine --all-plans with <planPath>; specify one.');
           }
-          const checkReport = await checkPlanSpecPins(process.cwd(), planPath, {
+          const checkReport = await checkPlanSpecPins(projectRoot, resolvedPlanPath, {
             allPlans: Boolean(options.allPlans),
             strict: Boolean(options.strict),
             specsDirOverride,
@@ -381,7 +473,8 @@ export function registerSpecCommands(program: Command): void {
             console.log(chalk.green(`PASS ${checkReport.checkedPlans.length} plan(s) have up-to-date ## Spec Context pins.`));
           } else {
             for (const issue of checkReport.issues) {
-              console.log(chalk.red(`FAIL [${issue.state}] ${issue.planFile}${issue.specFile ? ` (${issue.specFile})` : ''}: ${issue.message}`));
+              const planLoc = formatFileLocation(issue.planFile, issue.line) ?? issue.planFile;
+              console.log(chalk.red(`FAIL [${issue.state}] ${planLoc}${issue.specFile ? ` (${issue.specFile})` : ''}: ${issue.message}`));
             }
           }
           if (checkReport.status === 'fail') {
@@ -392,14 +485,19 @@ export function registerSpecCommands(program: Command): void {
         if (options.allPlans) {
           throw new Error('--all-plans is supported only with --check.');
         }
-        if (!planPath) {
+        if (!resolvedPlanPath) {
           throw new Error('Missing required argument <planPath> (or pass --check --all-plans).');
         }
-        const report = await pinPlanSpecContext(process.cwd(), planPath, {
-          specs: normalizeMultiOption(options.specs, '--specs'),
+        const rawSpecs = normalizeMultiOption(options.specs, '--specs');
+        const normalizedSpecs = rawSpecs
+          ? await Promise.all(rawSpecs.map(s => resolveSpecInputPath(cwd, projectRoot, s)))
+          : undefined;
+        const report = await pinPlanSpecContext(projectRoot, resolvedPlanPath, {
+          specs: normalizedSpecs,
           contexts: normalizeMultiOption(options.context, '--context'),
           specsDirOverride,
           dryRun: options.dryRun,
+          prune: options.prune,
         });
         if (options.json) {
           console.log(JSON.stringify({ status: 'ok', ...report }, null, 2));
@@ -419,6 +517,10 @@ export function registerSpecCommands(program: Command): void {
         for (const item of report.skipped) {
           console.log(chalk.yellow(`WARN [spec-pin-skipped] Skipped "${item.file}" (${item.reason}).`));
         }
+        for (const warning of report.warnings ?? []) {
+          const fileLoc = formatFileLocation(warning.file, warning.line);
+          console.log(chalk.yellow(`WARN [${warning.code}] ${fileLoc ? `${fileLoc}: ` : ''}${warning.message}`));
+        }
       } catch (err) {
         handleSpecCommandError('spec pin', options.json ? 'json' : 'text', err);
       }
@@ -431,7 +533,12 @@ export function registerSpecCommands(program: Command): void {
     .option('--json', 'Print machine-readable JSON')
     .action(async (target: string, options: SpecCommandOptions) => {
       try {
-        const report = await analyzeSpecImpact(process.cwd(), target, resolveSpecsDirInput(options.dir));
+        const { cwd, projectRoot, specsDirOverride } = await resolveSpecCliContext(options);
+        const normalizedTarget =
+          target.includes('/') || target.includes('\\')
+            ? await resolveSpecInputPath(cwd, projectRoot, target)
+            : target;
+        const report = await analyzeSpecImpact(projectRoot, normalizedTarget, specsDirOverride);
         if (options.json) {
           console.log(JSON.stringify(report, null, 2));
           return;
@@ -440,9 +547,11 @@ export function registerSpecCommands(program: Command): void {
           console.log(chalk.yellow(`No matching specification artifact or SPEC ID found for "${report.target}".`));
           return;
         }
+        const formatImpactArtifact = (artifact: { file: string; status?: string }): string =>
+          artifact.status?.toLowerCase() === 'superseded' ? `${artifact.file} (superseded)` : artifact.file;
         console.log(chalk.bold(`Impact Analysis for ${report.target} (${report.specsDir})`));
-        console.log(`Matched specs: ${report.matchedArtifacts.map(a => a.file).join(', ') || '—'}`);
-        console.log(`Dependent specs: ${report.dependentArtifacts.map(a => a.file).join(', ') || '—'}`);
+        console.log(`Matched specs: ${report.matchedArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);
+        console.log(`Dependent specs: ${report.dependentArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);
         console.log(`Affected CAPs: ${report.affectedCapabilities.join(', ') || '—'}`);
         console.log(`Affected Reqs: ${report.affectedRequirements.join(', ') || '—'}`);
         console.log(`Affected ACs: ${report.affectedAcs.join(', ') || '—'}`);
