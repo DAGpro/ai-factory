@@ -104,7 +104,8 @@ Plain prose paragraph at indent 0 mentioning SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-
     'spec-changelog-unexpected-content must resolve line number for localized changelog headings',
   );
   const unpinnedVerPlan = localizedChangelogCheck.plans.find(p => p.planFile.endsWith('unpinned-ver.md'));
-  assert.equal(unpinnedVerPlan?.versionStale, undefined, 'Unpinned plan entry must not set versionStale: true');
+  assert.ok(unpinnedVerPlan, 'unpinned-ver.md must appear in the plan drift report');
+  assert.equal(unpinnedVerPlan.versionStale, undefined, 'Unpinned plan entry must not set versionStale: true');
 
   fs.writeFileSync(
     path.join(review2Dir, '.ai-factory/specs/00-overview.md'),
@@ -500,6 +501,7 @@ depends_on: [spec-overview]
     { strict: false, failOn: [], exitCode: gateCheckRes.status },
     'check --json gate must report strict/failOn/exitCode matching the process status',
   );
+  assert.equal(gateCheckRes.status, 1, 'check --json must exit 1 because a fail-level spec-scope-leak finding exists');
   const strictWithoutCheck = await runSpecCliInProcess(auditFixDir, ['pin', '--strict']);
   assert.equal(strictWithoutCheck.status, 1, 'pin --strict without --check must fail');
   assert.ok(
@@ -662,8 +664,9 @@ version: 1.0.0
   try {
     fs.symlinkSync(review3Dir, linkedReview3, process.platform === 'win32' ? 'junction' : 'dir');
     review3SymlinkCreated = true;
-  } catch {
+  } catch (err) {
     // Windows without Developer Mode / sandboxed environment blocks symlink/junction creation.
+    console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping symlinked review dir test`);
   }
   if (review3SymlinkCreated) {
     assert.equal(
@@ -977,6 +980,25 @@ owners: [product]
     'resolveSpecProjectRoot must ignore a regular file named .ai-factory and walk up to the real .ai-factory directory',
   );
 
+  // (o2) resolveSpecProjectRoot anchors at the enclosing git root, not at the starting directory
+  const gitRepoDir = path.join(TEMP_DIR, 'git-root-project');
+  const gitSubdir = path.join(gitRepoDir, 'packages', 'app', 'src');
+  fs.mkdirSync(gitSubdir, { recursive: true });
+  fs.mkdirSync(path.join(gitRepoDir, '.git'));
+  assert.equal(
+    await resolveSpecProjectRoot(gitSubdir),
+    await fs.promises.realpath(gitRepoDir),
+    'resolveSpecProjectRoot must return the git root when no .ai-factory directory exists',
+  );
+  // The innermost repository boundary wins over an outer repository.
+  const nestedRepoDir = path.join(gitRepoDir, 'packages', 'app');
+  fs.mkdirSync(path.join(nestedRepoDir, '.git'));
+  assert.equal(
+    await resolveSpecProjectRoot(gitSubdir),
+    await fs.promises.realpath(nestedRepoDir),
+    'resolveSpecProjectRoot must stop at the innermost git root',
+  );
+
   // (p) checkSpecs populates line numbers on open-questions, unindexed-context, AC broken-link, context-missing, malformed-table header,
   //     and findLineNumber skips HTML comments containing SPEC-* tokens above the real declaration
   const lineDiagDir = path.join(TEMP_DIR, 'line-diagnostics');
@@ -1007,9 +1029,12 @@ version: 1.0.0
   //     must not contribute coverage tokens.
   const scanRegressionDir = path.join(TEMP_DIR, 'plan-scan-regressions');
   fs.mkdirSync(scanRegressionDir, { recursive: true });
+  // Use the canonical root for both the API root and the fixture paths: on macOS os.tmpdir()
+  // is /var/... whose realpath is /private/var/..., and mixing the two forms makes path
+  // containment checks fail for reasons unrelated to the behavior under test.
   const canonicalScanRoot = fs.realpathSync(scanRegressionDir);
 
-  const indentedPlanPath = path.join(scanRegressionDir, 'indented.md');
+  const indentedPlanPath = path.join(canonicalScanRoot, 'indented.md');
   fs.writeFileSync(
     indentedPlanPath,
     '# Indented\n\n## Tasks\n\n    SPEC-AUTH-CAP-001\n\n- [ ] Real task SPEC-AUTH-CAP-002\n\n- [ ] Nested task\n\n        SPEC-AUTH-CAP-003\n',
@@ -1021,7 +1046,7 @@ version: 1.0.0
     `Indented code block identifiers must not count as tasks, got: ${JSON.stringify([...indentedScan.taskAndPhaseTokens])}`,
   );
 
-  const ultraScanDir = path.join(scanRegressionDir, 'ultra');
+  const ultraScanDir = path.join(canonicalScanRoot, 'ultra');
   fs.mkdirSync(ultraScanDir, { recursive: true });
   fs.writeFileSync(
     path.join(ultraScanDir, 'index.md'),

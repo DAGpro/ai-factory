@@ -1,3 +1,5 @@
+import { logDebug } from './log.js';
+
 export const SPEC_ID_BODY_PATTERN = 'SPEC-(?:[A-Z0-9]+-)+(?:CAP|REQ|INV|NFR|EXT|AC)-\\d+|SPEC-NFR-(?:[A-Z0-9]+-)*\\d+';
 // Canonical SPEC IDs are uppercase. Keep every ID regex case-sensitive so a lowercase
 // declaration can never validate here and then disappear from token-based checks.
@@ -95,13 +97,31 @@ export function extractSpecTokens(text: string): string[] {
       }
       if (matchedEnd >= 0) {
         const candidate = parts.slice(start, matchedEnd + 1).join('-');
-        if (isValidSpecId(candidate)) {
+        // A completed ID followed by another uppercase/digit segment is only a legitimate
+        // split when that segment starts a new SPEC ID (glued IDs). Otherwise
+        // `SPEC-AUTH-REQ-001-999` would silently resolve to `SPEC-AUTH-REQ-001`, hiding a
+        // typo or a malformed reference behind an existing ID.
+        const nextSegment = parts[matchedEnd + 1];
+        const continuesMalformedId =
+          nextSegment !== undefined &&
+          nextSegment !== 'SPEC' &&
+          ALNUM_UPPER_RE.test(nextSegment);
+        if (continuesMalformedId) {
+          logDebug('[FIX] Rejected SPEC ID prefix followed by a non-ID uppercase segment', {
+            candidate,
+            nextSegment,
+          });
+        } else if (isValidSpecId(candidate)) {
           tokens.push(candidate);
         }
         start = matchedEnd + 1;
       } else if (brokenAt >= 0) {
         start = brokenAt + 1;
       } else {
+        // The NFR scan just exhausted the whole suffix with no digit and no broken part:
+        // no later start can match either, and rescanning from a nested SPEC-NFR made
+        // crafted `SPEC-1-SPEC-NFR-SPEC-NFR-...` input quadratic.
+        if (parts[start + 1] === 'NFR') break;
         // Non-NFR scan already checked every `KIND + DIGITS` boundary in the tail; only a nested
         // `SPEC-NFR-` can still match without re-scanning non-NFR segments.
         let nextNfrStart = -1;

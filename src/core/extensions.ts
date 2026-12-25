@@ -436,6 +436,63 @@ function isSafeRelativeAssetPath(filePath: string): boolean {
   return !normalized.split('/').some(segment => segment === '..' || segment.length === 0);
 }
 
+function isPathInsideDirectory(directory: string, candidate: string): boolean {
+  const relative = path.relative(directory, candidate);
+  if (relative === '') return true;
+  if (path.isAbsolute(relative)) return false;
+  return relative.split(/[\\/]/)[0] !== '..';
+}
+
+/**
+ * A lexical path check cannot see symlinks: `assets/context.md -> ../../../.env` passes
+ * isSafeRelativeAssetPath but reads outside the extension. Resolve every referenced asset
+ * and reject targets whose canonical path leaves the canonical extension directory.
+ */
+async function assertExtensionAssetPathsConfined(extensionDir: string, manifest: ExtensionManifest): Promise<void> {
+  const canonicalDir = await fs.realpath(extensionDir);
+  const assets: Array<{ label: string; relativePath: string }> = [];
+  for (const command of manifest.commands ?? []) {
+    assets.push({ label: `command "${command.name}" module`, relativePath: command.module });
+  }
+  for (const injection of manifest.injections ?? []) {
+    assets.push({ label: `injection for "${injection.target}"`, relativePath: injection.file });
+  }
+  for (const server of manifest.mcpServers ?? []) {
+    if (typeof server.template === 'string') {
+      assets.push({ label: `MCP server "${server.key}" template`, relativePath: server.template });
+    }
+  }
+  for (const agentFile of manifest.agentFiles ?? []) {
+    assets.push({
+      label: `agent file source for runtime "${agentFile.runtime}"`,
+      relativePath: agentFile.source,
+    });
+  }
+  for (const skillPath of manifest.skills ?? []) {
+    assets.push({ label: `skill "${skillPath}"`, relativePath: skillPath });
+  }
+  for (const skillPath of Object.keys(manifest.replaces ?? {})) {
+    assets.push({ label: `replacement skill "${skillPath}"`, relativePath: skillPath });
+  }
+
+  for (const asset of assets) {
+    const absolute = path.resolve(extensionDir, asset.relativePath);
+    if (!await fs.pathExists(absolute)) continue;
+    const canonical = await fs.realpath(absolute);
+    if (!isPathInsideDirectory(canonicalDir, canonical)) {
+      logExtension('warn', '[FIX] Extension asset resolves outside its directory', {
+        extension: manifest.name,
+        asset: asset.label,
+        relativePath: asset.relativePath,
+        resolved: canonical,
+      });
+      throw new Error(
+        `Extension "${manifest.name}" ${asset.label} resolves outside the extension directory via a symlink: "${asset.relativePath}" -> "${canonical}".`,
+      );
+    }
+  }
+}
+
 function isCanonicalRelativeAssetPath(filePath: string): boolean {
   const normalized = path.posix.normalize(filePath.replaceAll('\\', '/'));
   return normalized === filePath;
@@ -468,6 +525,20 @@ function validateRuntimeAwareAgentDefinition(agent: ExtensionAgentDef, extension
     throw new Error(
       `Extension "${extensionName}" runtime "${agent.id}" has an invalid "agentsDir". It must be a safe relative path without "..".`,
     );
+  }
+
+  // These resolve against the project directory (homeSkillsDir is excluded: absolute paths are
+  // documented and preserved). A runtime that points outside the project could write anywhere.
+  for (const [field, value] of [
+    ['configDir', agent.configDir],
+    ['skillsDir', agent.skillsDir],
+    ['settingsFile', agent.settingsFile ?? undefined],
+  ] as const) {
+    if (value !== undefined && !isSafeRelativeAssetPath(value)) {
+      throw new Error(
+        `Extension "${extensionName}" runtime "${agent.id}" has an invalid "${field}". It must be a safe relative path without "..".`,
+      );
+    }
   }
 
   if (agent.agentFileExtension && agent.agentFileExtension !== '.md' && agent.agentFileExtension !== '.toml') {
@@ -531,8 +602,65 @@ function validateExtensionManifest(manifest: ExtensionManifest): void {
   }
 
   if (manifest.replaces) {
-    for (const baseSkillName of Object.values(manifest.replaces)) {
+    if (typeof manifest.replaces !== 'object' || Array.isArray(manifest.replaces)) {
+      throw new Error('replaces must be a mapping from extension skill paths to base skill names.');
+    }
+    for (const [extSkillPath, baseSkillName] of Object.entries(manifest.replaces)) {
+      if (!isSafeRelativeAssetPath(extSkillPath)) {
+        throw new Error(`Extension replacement skill path ${JSON.stringify(extSkillPath)} is unsafe: skills must resolve inside the extension directory.`);
+      }
       validateSkillName(baseSkillName);
+    }
+  }
+
+  if (manifest.skills !== undefined) {
+    if (!Array.isArray(manifest.skills)) throw new Error('skills must be an array.');
+    for (const skillPath of manifest.skills) {
+      if (typeof skillPath !== 'string' || !isSafeRelativeAssetPath(skillPath)) {
+        throw new Error(`Extension skill path ${JSON.stringify(skillPath)} is unsafe: skills must resolve inside the extension directory.`);
+      }
+    }
+  }
+
+  // A manifest is attacker-controlled repository content: every path it names is confined to
+  // the extension directory, and injection targets are skill names, not arbitrary paths.
+  const commandNames = new Set<string>();
+  for (const command of manifest.commands ?? []) {
+    if (!command || typeof command !== 'object') {
+      throw new Error('Each extension command must be an object.');
+    }
+    if (typeof command.name !== 'string' || !/^[a-z][a-z0-9-]*$/.test(command.name)) {
+      throw new Error(`Invalid extension command name: ${JSON.stringify(command.name)}. Use lowercase letters, digits, and dashes.`);
+    }
+    if (commandNames.has(command.name)) throw new Error(`Duplicate extension command name: ${command.name}`);
+    commandNames.add(command.name);
+    if (typeof command.module !== 'string' || !isSafeRelativeAssetPath(command.module)) {
+      throw new Error(`Extension command "${command.name}" has an unsafe module path ${JSON.stringify(command.module)}: modules must resolve inside the extension directory.`);
+    }
+  }
+
+  for (const injection of manifest.injections ?? []) {
+    if (!injection || typeof injection !== 'object') {
+      throw new Error('Each extension injection must be an object.');
+    }
+    validateSkillName(injection.target);
+    if (injection.position !== 'append' && injection.position !== 'prepend') {
+      throw new Error(`Invalid injection position for "${injection.target}": ${JSON.stringify(injection.position)} (expected "append" or "prepend").`);
+    }
+    if (typeof injection.file !== 'string' || !isSafeRelativeAssetPath(injection.file)) {
+      throw new Error(`Injection for "${injection.target}" has an unsafe file path ${JSON.stringify(injection.file)}: files must resolve inside the extension directory.`);
+    }
+  }
+
+  for (const server of manifest.mcpServers ?? []) {
+    if (!server || typeof server !== 'object') {
+      throw new Error('Each mcpServers entry must be an object.');
+    }
+    if (typeof server.key !== 'string' || server.key.length > 128 || !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(server.key)) {
+      throw new Error(`Invalid MCP server key: ${JSON.stringify(server.key)}.`);
+    }
+    if (typeof server.template === 'string' && !isSafeRelativeAssetPath(server.template)) {
+      throw new Error(`MCP server "${server.key}" has an unsafe template path ${JSON.stringify(server.template)}: templates must resolve inside the extension directory.`);
     }
   }
 
@@ -629,6 +757,7 @@ export async function loadExtensionManifest(
     manifest = normalizeLegacyExtensionManifestTargets(manifest, extensionDir);
   }
   validateExtensionManifest(manifest);
+  await assertExtensionAssetPathsConfined(extensionDir, manifest);
   return manifest;
 }
 

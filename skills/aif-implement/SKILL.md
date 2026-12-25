@@ -2,7 +2,7 @@
 name: aif-implement
 description: Execute implementation tasks from the current plan. Works through tasks sequentially, marks completion, and preserves progress for continuation across sessions. Use when user says "implement", "start coding", "execute plan", or "continue implementation".
 argument-hint: '[--list] [--without-plan <description>] [@plan-file-or-directory] [task-id or "status"]'
-allowed-tools: Read Write Edit Glob Grep Bash(ai-factory spec status *) Bash(ai-factory spec pin --check *) Bash(ai-factory spec hash *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) Bash(node references/spec-hash.mjs *) TaskList TaskGet TaskUpdate AskUserQuestion Questions mcp__handoff__handoff_sync_status mcp__handoff__handoff_push_plan mcp__handoff__handoff_get_task mcp__handoff__handoff_list_tasks mcp__handoff__handoff_update_task
+allowed-tools: Read Write Edit Glob Grep Bash(ai-factory spec status *) Bash(ai-factory spec pin --check *) Bash(ai-factory spec hash *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) TaskList TaskGet TaskUpdate AskUserQuestion Questions mcp__handoff__handoff_sync_status mcp__handoff__handoff_push_plan mcp__handoff__handoff_get_task mcp__handoff__handoff_list_tasks mcp__handoff__handoff_update_task
 disable-model-invocation: false
 ---
 
@@ -208,7 +208,7 @@ Current task: #4 - Implement search service
 
 ### Task execution
 
-Before each plan-backed task, read [execution and requirement consistency](references/IMPLEMENT-TASK.md) and the full task/ultra phase. Resolve requirements against committed Research Context; live research remains drift-only. On clear conflicts emit `ERROR [requirement-conflict]`, leave the task pending, and STOP; autonomous Handoff returns `handoff_outcome: blocked_external` without a completion/review transition.
+Before each plan-backed task, read [execution and requirement consistency](references/IMPLEMENT-TASK.md) and the full task/ultra phase. Resolve requirements against committed Research Context and `## Spec Context`; live research remains drift-only. On clear conflicts or a blocking spec gap emit `ERROR [requirement-conflict]` or `ERROR [spec-gap]` (route spec gaps to `/aif-roadmap ultra update` in manual mode), leave the task pending, and STOP; autonomous Handoff returns `handoff_outcome: blocked_external` without a completion/review transition.
 
 Before ordinary execution, check whether the actual task checkbox is marked with
 `<!-- aif:task-kind:commit -->` immediately above it. Route marked commit tasks

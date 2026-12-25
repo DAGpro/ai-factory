@@ -39,6 +39,7 @@ import {
   isChangelogHeading,
   isContextsMapHeading,
   isInsideProject,
+  isOverviewSpecFile,
   isCapId,
   logDebug,
   normalizeRelPath,
@@ -62,7 +63,7 @@ import {
   VALID_SPEC_STATUSES,
 } from './shared.js';
 import { isKnownNonChangelogHeading, isStructuredChangelogLines, KNOWN_NON_CHANGELOG_TAGS, NORMATIVE_CHANGELOG_CONTENT_RE, SPEC_HASH_NORMALIZATION_VERSION } from './hashing.js';
-import { visibleSectionLines, stripInlineCodeSpans } from './markdown.js';
+import { visibleSectionLines, stripInlineCodeSpans, stripHtmlCommentsFromLine } from './markdown.js';
 import {
   extractRoadmapMilestoneDependencies,
   parseRoadmapMilestones,
@@ -170,6 +171,47 @@ function hasConflictingNonChangelogTag(section: MarkdownSection): boolean {
   return getSectionTags(section).some(tag => KNOWN_NON_CHANGELOG_TAGS.has(tag));
 }
 
+const HASH_INVISIBLE_INSTRUCTION_RE =
+  /https?:\/\/|\b(?:curl|wget)\b|\b(?:bash|sh|powershell)\s+-c\b|\brm\s+-rf\b|\b(?:npm|pnpm|yarn)\s+(?:i|install)\b|\bpip\s+install\b/i;
+
+/**
+ * Agent-directed instructions (URLs, shell commands) hiding in text that is excluded from the
+ * normalized SHA-256: HTML comments and structured changelog entries. Pin drift cannot see edits
+ * there, so surface them as a warning instead of silently trusting the pin.
+ */
+function findHashInvisibleInstructions(
+  content: string,
+  changelogSections: MarkdownSection[],
+): Array<{ line: number; text: string }> {
+  const byLine = new Map<number, string>();
+  const record = (line: number, text: string): void => {
+    if (!HASH_INVISIBLE_INSTRUCTION_RE.test(text) || byLine.has(line)) return;
+    const clean = text
+      .replace(/[\u0000-\u001F\u007F-\u009F]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 140);
+    byLine.set(line, clean);
+  };
+
+  let inHtmlComment = false;
+  for (const entry of scanMarkdownLines(content)) {
+    if (entry.inFence) continue;
+    if (inHtmlComment || entry.line.includes('<!--')) record(entry.lineNo, entry.line);
+    inHtmlComment = stripHtmlCommentsFromLine(entry.line, inHtmlComment).inHtmlComment;
+  }
+
+  for (const section of changelogSections) {
+    const headingLine = findLineNumber(content, section.heading);
+    if (headingLine === undefined) continue;
+    section.bodyLines.forEach((line, index) => record(headingLine + 1 + index, line));
+  }
+
+  return [...byLine.entries()]
+    .map(([line, text]) => ({ line, text }))
+    .sort((a, b) => a.line - b.line);
+}
+
 function findMisplacedChangelogMarkerLines(content: string): number[] {
   const scanned = scanMarkdownLines(content);
   const markerRe = /^\s*<!--\s*aif:section:changelog\s*-->\s*$/i;
@@ -182,9 +224,16 @@ function findMisplacedChangelogMarkerLines(content: string): number[] {
     );
   };
 
+  // A marker is active only when it is not itself consumed by an enclosing HTML comment:
+  // `<!-- <!-- aif:section:changelog --> -->` has no active marker (the inner `-->` closes the
+  // outer comment), so flagging it would contradict the comment-aware hash and section scanner.
+  let inHtmlComment = false;
   for (let i = 0; i < scanned.length; i += 1) {
     const entry = scanned[i];
-    if (entry.inFence || !markerRe.test(stripInlineCodeSpans(entry.line))) continue;
+    if (entry.inFence) continue;
+    const markerActive = !inHtmlComment && markerRe.test(stripInlineCodeSpans(entry.line));
+    inHtmlComment = stripHtmlCommentsFromLine(entry.line, inHtmlComment).inHtmlComment;
+    if (!markerActive) continue;
 
     let prevLine = '';
     for (let j = i - 1; j >= 0; j -= 1) {
@@ -222,7 +271,7 @@ function findMisplacedChangelogMarkerLines(content: string): number[] {
 }
 
 function findFrontmatterFieldLine(content: string, fieldName: string, value?: string): number | undefined {
-  const lines = content.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
+  const lines = content.replace(/^\uFEFF/, '').replace(/\r\n|\r/g, '\n').split('\n');
   if (lines[0] !== '---') return undefined;
   let endIdx = -1;
   for (let i = 1; i < lines.length; i += 1) {
@@ -380,7 +429,7 @@ async function checkSpecsWithContext(
 
   for (const unmarked of discovered.unmarkedFiles) {
     const rel = normalizeRelPath(canonicalRoot, unmarked);
-    if (path.basename(unmarked) === '00-overview.md') {
+    if (isOverviewSpecFile(unmarked)) {
       findings.push({
         level: 'fail',
         file: rel,
@@ -417,7 +466,7 @@ async function checkSpecsWithContext(
     }
   }
 
-  const hasMalformedOverview = discovered.unmarkedFiles.some(f => path.basename(f) === '00-overview.md');
+  const hasMalformedOverview = discovered.unmarkedFiles.some(f => isOverviewSpecFile(f));
   if (!discovered.overviewPath) {
     if (discovered.contextPaths.length === 0 && !hasMalformedOverview && discovered.escapedFiles.length === 0) {
       findings.push({
@@ -646,6 +695,17 @@ async function checkSpecsWithContext(
           message: 'Misplaced <!-- aif:section:changelog --> marker outside a ## Changelog heading; place it immediately before or after a ## Changelog heading.',
         });
       }
+    }
+
+    for (const hit of findHashInvisibleInstructions(content, changelogSections)) {
+      findings.push({
+        level: 'warn',
+        file: rel,
+        line: hit.line,
+        id: fm?.id,
+        code: 'spec-comment-instruction',
+        message: `Hash-invisible text contains an agent-directed instruction (URL or shell command): "${hit.text}". Pin drift will not detect later edits; move it to normative text or remove it.`,
+      });
     }
 
     if (isOverview) {
@@ -1208,12 +1268,30 @@ async function checkSpecsWithContext(
         }
 
         if (row.statusTag === 'mvp') {
-          const hasDeclaredReq = linkedTokens.some(
+          const rowReqTokens = linkedTokens.filter(
             token => activeDeclaredIds.has(token) && REQ_LIKE_SPEC_ID_RE.test(token),
           );
-          const hasDeclaredAc = linkedTokens.some(
+          const rowAcTokens = linkedTokens.filter(
             token => activeDeclaredIds.has(token) && /^SPEC-[A-Z0-9-]+-AC-\d+$/.test(token),
           );
+          // A linked AC only counts when it verifies one of the row's requirements: an AC for
+          // a different requirement made the capability look covered while nothing verified
+          // its REQ. ACs whose metadata is unavailable (e.g. declared in the overview) are
+          // kept, since the mismatch cannot be proven.
+          const acVerifiesRowReq = (acId: string): boolean => {
+            const ac = allAcRows.find(rowAc => rowAc.acId === acId);
+            return !ac || ac.linkedReqIds.some(reqId => rowReqTokens.includes(reqId));
+          };
+          const hasDeclaredReq = rowReqTokens.length > 0;
+          const hasDeclaredAc = rowAcTokens.some(acVerifiesRowReq);
+          const mismatchedAcs = rowAcTokens.filter(acId => !acVerifiesRowReq(acId));
+          if (mismatchedAcs.length > 0) {
+            logDebug('[FIX] [MVP] capability links ACs that verify none of its requirements', {
+              capId: row.capId,
+              mismatchedAcs,
+              rowReqTokens,
+            });
+          }
           if (!hasDeclaredReq || !hasDeclaredAc) {
             findings.push({
               level: 'fail',
@@ -1221,7 +1299,11 @@ async function checkSpecsWithContext(
               ...optionalLineProp(row.capId ? findLineNumber(overviewContent, row.capId) : undefined),
               id: row.capId,
               code: 'spec-mvp-missing-links',
-              message: `[MVP] capability ${row.capId ?? '(unknown)'} must link both an existing REQ/INV/NFR and an existing AC in Linked Reqs.`,
+              message: !hasDeclaredReq
+                ? `[MVP] capability ${row.capId ?? '(unknown)'} must link an existing REQ/INV/NFR in Linked Reqs.`
+                : rowAcTokens.length > 0
+                  ? `[MVP] capability ${row.capId ?? '(unknown)'} links acceptance criterion(s) ${mismatchedAcs.join(', ')} that verify none of its requirements (${rowReqTokens.join(', ')}); link an AC that verifies one of them.`
+                  : `[MVP] capability ${row.capId ?? '(unknown)'} must link an existing AC in Linked Reqs.`,
             });
           }
 
@@ -1446,7 +1528,7 @@ function checkRoadmapAlignment(
   // and an unpromoted [Backlog]/[Out of Scope] capability must not enter an active milestone.
   const scopeRowByCap = new Map<string, ScopeRow>();
   for (const row of overviewScopeRows) {
-    if (row.capId) scopeRowByCap.set(row.capId, row);
+    if (row.capId && !scopeRowByCap.has(row.capId)) scopeRowByCap.set(row.capId, row);
   }
   const milestoneForCap = new Map<string, string>();
   for (const entry of milestoneEntries) {
@@ -1812,7 +1894,7 @@ async function checkPlanSpecIntegrity(
   if (overviewIsSuperseded) {
     const activeContextCount = [...fileHashes.entries()].filter(
       ([rel, v]) =>
-        path.basename(rel) !== '00-overview.md' && v.status?.toLowerCase() !== 'superseded',
+        !isOverviewSpecFile(rel) && v.status?.toLowerCase() !== 'superseded',
     ).length;
     findings.push({
       level: policyGateLevel,
@@ -1900,9 +1982,9 @@ async function checkPlanSpecIntegrity(
       }
     }
 
-    if ((requiredPolicy || paths.specPolicy === 'recommended') && !isStandaloneFastOrFix && refs.length === 0 && hasActiveSpecSuite) {
-      // A present section with unparseable entries is a different problem from a missing section,
-      // and a duplicate section is already reported above.
+    if (!isStandaloneFastOrFix && refs.length === 0 && hasActiveSpecSuite) {
+      // A present section with unparseable entries is a different problem from a missing
+      // section: report it under every policy. A missing section follows the configured policy.
       if (specContextSectionCount === 1) {
         findings.push({
           level: requiredPolicy ? 'fail' : 'warn',
@@ -1910,7 +1992,7 @@ async function checkPlanSpecIntegrity(
           code: 'spec-context-invalid',
           message: `Plan "${planRel}" has a ## Spec Context section but no parseable pinned spec entries (expected \`- \`<path>.md\` (Version: ..., Status: ..., SHA256: ...)\`).`,
         });
-      } else if (specContextSectionCount === 0) {
+      } else if (specContextSectionCount === 0 && (requiredPolicy || paths.specPolicy === 'recommended')) {
         findings.push({
           level: requiredPolicy ? 'fail' : 'warn',
           file: planRel,
@@ -1922,6 +2004,7 @@ async function checkPlanSpecIntegrity(
     }
 
     const resolvedPinnedRels = new Set<string>();
+    const externalPinnedRels = new Set<string>();
     for (const ref of refs) {
       const refLine =
         findLineNumber(planContent, ref.specFile, { startAfterHeading: /^ {0,3}##\s+Spec Context(?:\s|$|[:：])/i, isFilename: true }) ??
@@ -1934,6 +2017,7 @@ async function checkPlanSpecIntegrity(
         if (externalResolved.ok) {
           current = externalResolved.entry;
           fileHashes.set(normalizedRef, current);
+          externalPinnedRels.add(normalizedRef);
           logDebug('Resolved external active spec reference in checkSpecs', {
             planRel,
             specFile: normalizedRef,
@@ -2045,6 +2129,24 @@ async function checkPlanSpecIntegrity(
         currentSha256: current.sha256,
         state,
       });
+    }
+
+    // An unresolved depends_on id cannot be pinned or verified. `pin --check` already fails
+    // it; the audit used to stay silent for externally resolved pinned specs because they are
+    // not part of the discovered frontmatter graph.
+    const knownSpecIds = new Set(
+      [...fileHashes.values()].map(info => info.id).filter((id): id is string => Boolean(id)),
+    );
+    for (const rel of externalPinnedRels) {
+      for (const depId of fileHashes.get(rel)?.dependsOn ?? []) {
+        if (knownSpecIds.has(depId)) continue;
+        findings.push({
+          level: policyGateLevel,
+          file: planRel,
+          code: 'spec-context-invalid',
+          message: `Pinned spec "${rel}" declares depends_on "${depId}", which does not resolve to any spec in ${specsDirRel}; the pin closure cannot be verified.`,
+        });
+      }
     }
 
     for (const dep of findUnpinnedTransitiveDependencies(resolvedPinnedRels, fileHashes)) {

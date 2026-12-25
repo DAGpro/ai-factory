@@ -22,7 +22,9 @@ export function splitFrontmatter(
   // The BOM strip is also opt-out: the spec hashing path already stripped exactly one BOM, and
   // stripping a second one here made `\uFEFF\uFEFF---` hash differently from the mirror.
   const withoutBom = options.stripBom === false ? content : content.replace(/^\uFEFF/, '');
-  const normalized = options.normalizeLineEndings === false ? withoutBom : withoutBom.replace(/\r\n/g, '\n');
+  // Normalize lone CR too: hashing/scanners normalize `\r\n|\r`, and a CR-only file whose
+  // frontmatter is invisible here would hash deterministically yet be reported as unmarked.
+  const normalized = options.normalizeLineEndings === false ? withoutBom : withoutBom.replace(/\r\n|\r/g, '\n');
   if (!normalized.startsWith('---\n')) return null;
 
   const lines = normalized.split('\n');

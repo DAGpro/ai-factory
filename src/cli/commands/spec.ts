@@ -1,5 +1,7 @@
 import { Command } from 'commander';
 import chalk from 'chalk';
+import path from 'path';
+import fs from 'fs-extra';
 import {
   analyzeSpecImpact,
   checkPlanSpecPins,
@@ -74,10 +76,17 @@ function collectMultiOption(value: string, previous: string[] = []): string[] {
   return [...previous, value];
 }
 
-function normalizeMultiOption(values: string[] | undefined, optionName: string): string[] | undefined {
+function normalizeMultiOption(
+  values: string[] | undefined,
+  optionName: string,
+  options: { splitCommas?: boolean } = {},
+): string[] | undefined {
   if (!values || values.length === 0) return undefined;
+  const splitCommas = options.splitCommas ?? true;
   const items = values
-    .flatMap(value => value.split(','))
+    // A value carrying a path separator is one path, not a comma list: `dir/a,b.md` is a
+    // legal file name and splitting it silently turned it into two nonexistent paths.
+    .flatMap(value => (splitCommas && !/[\\/]/.test(value) ? value.split(',') : [value]))
     .map(item => item.trim())
     .filter(Boolean);
   if (items.length === 0) {
@@ -378,7 +387,7 @@ export function registerSpecCommands(program: Command): void {
     .option('--dir <specsDir>', 'Override paths.specs directory')
     .option('--json', 'Print machine-readable JSON')
     .option('--format <format>', 'Output format: text, json, markdown, or mermaid')
-    .option('--milestone <milestones>', 'Filter traceability matrix to target milestone(s) (comma-separated or repeatable)', collectMultiOption, [])
+    .option('--milestone <milestones>', 'Filter traceability matrix to target milestone(s) (repeatable; a milestone name may contain commas)', collectMultiOption, [])
     .option('--planned-only', 'Ignore MVP capabilities not yet referenced by a plan when computing partial-coverage gaps (unlinked capabilities still count)')
     .option('--strict', 'Exit non-zero when MVP/EXT coverage is incomplete, scope leaks into plans, or trace warnings are present')
     .action(async (specsDir: string | undefined, options: SpecCommandOptions) => {
@@ -392,7 +401,7 @@ export function registerSpecCommands(program: Command): void {
         }
         const traceFormat = options.json ? 'json' : (rawFormat ?? 'text');
         const { projectRoot, specsDirOverride } = await resolveSpecCliContext(options, specsDir);
-        const milestones = normalizeMultiOption(options.milestone, '--milestone');
+        const milestones = normalizeMultiOption(options.milestone, '--milestone', { splitCommas: false });
         const report = await traceSpecs(projectRoot, specsDirOverride, {
           strict: options.strict,
           milestones,
@@ -471,7 +480,7 @@ export function registerSpecCommands(program: Command): void {
     .command('pin [planPath]')
     .description('Deterministically generate, refresh, or verify ## Spec Context (versions, statuses, normalized SHA-256) in a plan')
     .option('--dir <specsDir>', 'Override paths.specs directory')
-    .option('--specs <files>', 'Explicit spec file paths to pin (comma-separated or repeatable)', collectMultiOption, [])
+    .option('--specs <files>', 'Explicit spec file paths to pin (comma-separated or repeatable; an existing path containing a comma stays whole)', collectMultiOption, [])
     .option('--context <contexts>', 'Context slugs or IDs to pin alongside 00-overview.md (comma-separated or repeatable)', collectMultiOption, [])
     .option('--dry-run', 'Preview generated ## Spec Context without modifying the plan file')
     .option('--prune', 'Allow dropping missing, inactive, superseded, or explicitly unselected spec references from ## Spec Context')
@@ -524,9 +533,17 @@ export function registerSpecCommands(program: Command): void {
         if (!resolvedPlanPath) {
           throw new Error('Missing required argument <planPath> (or pass --check --all-plans).');
         }
-        const rawSpecs = normalizeMultiOption(options.specs, '--specs');
-        const normalizedSpecs = rawSpecs
-          ? await Promise.all(rawSpecs.map(s => resolveSpecInputPath(cwd, projectRoot, s)))
+        const rawSpecs = normalizeMultiOption(options.specs, '--specs', { splitCommas: false });
+        // Paths contain separators, so the generic "no slash means comma list" heuristic never
+        // split documented `--specs a/x.md,b/y.md` lists. A comma is a separator unless the whole
+        // value is an existing path: `dir/a,b.md` is a legal file name and stays one path.
+        const expandedSpecs = rawSpecs?.flatMap(value => {
+          if (!value.includes(',')) return [value];
+          if (fs.existsSync(path.resolve(cwd, value))) return [value];
+          return value.split(',').map(part => part.trim()).filter(Boolean);
+        });
+        const normalizedSpecs = expandedSpecs
+          ? await Promise.all(expandedSpecs.map(s => resolveSpecInputPath(cwd, projectRoot, s)))
           : undefined;
         const report = await pinPlanSpecContext(projectRoot, resolvedPlanPath, {
           specs: normalizedSpecs,

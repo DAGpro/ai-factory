@@ -249,8 +249,9 @@ Specs:
       fs.symlinkSync(path.join(symlinkPlanDir, 'shared-plans/linked-plan.md'), path.join(symlinkPlanDir, '.ai-factory/plans/linked.md'));
       fs.symlinkSync(path.join(outsidePlanDir, 'outside-plan.md'), path.join(symlinkPlanDir, '.ai-factory/plans/escaped.md'));
       planSymlinkOk = true;
-    } catch {
+    } catch (err) {
       planSymlinkOk = false;
+      console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping plans-dir symlink test`);
     }
     if (planSymlinkOk) {
       const symPlanCheck = await checkSpecs(symlinkPlanDir);
@@ -527,6 +528,22 @@ supersedes: [spec-v0]
   const emptySpecsRes = await runSpecCliInProcess(scopedDir, ['pin', identityPlanRel, '--specs', '', '--dry-run']);
   assert.equal(emptySpecsRes.status, 1, 'spec pin --specs "" must fail with exit code 1');
 
+  // Comma-separated --specs paths carrying directory separators must split into a list
+  const csvPlanRel = '.ai-factory/plans/csv-specs.md';
+  fs.writeFileSync(path.join(scopedDir, csvPlanRel), '# CSV Plan\n\n## Tasks\n- [ ] Task 1\n');
+  const csvSpecsRes = await runSpecCliInProcess(scopedDir, [
+    'pin', csvPlanRel,
+    '--specs', '.ai-factory/specs/00-overview.md,.ai-factory/specs/01-auth.md',
+    '--dry-run', '--json',
+  ]);
+  assert.equal(csvSpecsRes.status, 0, `spec pin --specs <csv paths> must succeed, got:\n${csvSpecsRes.stdout}\n${csvSpecsRes.stderr}`);
+  const csvPinReport = JSON.parse(csvSpecsRes.stdout);
+  assert.ok(
+    csvPinReport.pinned.some(p => p.file.endsWith('00-overview.md')) &&
+      csvPinReport.pinned.some(p => p.file.endsWith('01-auth.md')),
+    `Comma-separated --specs must pin both paths, got: ${JSON.stringify(csvPinReport.pinned)}`,
+  );
+
   // Pre-heading prose clears pending section tag, and empty section tag does not leak to following section
   const tagLeakDir = path.join(TEMP_DIR, 'section-tag-leak');
   ensureSpecsDir(tagLeakDir);
@@ -612,10 +629,15 @@ Implements SPEC-TAG-REQ-001 and SPEC-TAG-AC-001.
 `);
   let ultraDirSymlinkOk = false;
   try {
-    fs.symlinkSync(sharedUltraTarget, path.join(tagLeakDir, '.ai-factory/plans/linked-ultra'), 'dir');
+    fs.symlinkSync(
+      sharedUltraTarget,
+      path.join(tagLeakDir, '.ai-factory/plans/linked-ultra'),
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
     ultraDirSymlinkOk = true;
-  } catch {
+  } catch (err) {
     ultraDirSymlinkOk = false;
+    console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping symlinked ultra bundle trace test`);
   }
   if (ultraDirSymlinkOk) {
     const symUltraTrace = await traceSpecs(tagLeakDir);
@@ -707,8 +729,9 @@ Guardrail only.
   try {
     fs.symlinkSync(path.join(TEMP_DIR, 'nonexistent-outside-target.md'), brokenSpecLink);
     brokenSymlinkCreated = true;
-  } catch {
+  } catch (err) {
     brokenSymlinkCreated = false;
+    console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping broken escaping symlink test`);
   }
   if (brokenSymlinkCreated) {
     writePlanFile(headingTraceDir, 'broken-ref.md', `# Broken Ref

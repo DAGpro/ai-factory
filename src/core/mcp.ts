@@ -177,8 +177,30 @@ async function loadSettings(settingsPath: string): Promise<Record<string, unknow
     return {};
   }
 
-  const parsed = await readJsonFile<unknown>(settingsPath);
-  return isRecord(parsed) ? parsed : {};
+  const content = await readTextFile(settingsPath);
+  if (content === null) {
+    // An existing file that cannot be read must never be replaced by a fresh settings object.
+    throw new Error(
+      `Cannot update MCP settings: "${settingsPath}" exists but could not be read. Fix its permissions or remove the file, then retry.`,
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    // Returning {} here made configureMcp overwrite a user file with one stray comma.
+    throw new Error(
+      `Cannot update MCP settings: "${settingsPath}" contains invalid JSON. Fix or remove the file, then retry.`,
+    );
+  }
+  if (!isRecord(parsed)) {
+    const found = Array.isArray(parsed) ? 'an array' : parsed === null ? 'null' : `a ${typeof parsed}`;
+    // Merging into {} and writing back silently discarded the original document.
+    throw new Error(
+      `Cannot update MCP settings: "${settingsPath}" must contain a JSON object at the root (found ${found}). Fix or remove the file, then retry.`,
+    );
+  }
+  return parsed;
 }
 
 function resolveMcpSettingsFormat(agentId: string): McpSettingsFormat {

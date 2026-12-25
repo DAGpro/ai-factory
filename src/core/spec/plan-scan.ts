@@ -1085,7 +1085,12 @@ export function evaluatePlanSpecPinRef(
     !isUnverifiedOrUnpinned && !hasValidPinFormat;
   const isSuperseded = currentStatus === 'superseded';
   const isDraft = currentStatus === 'draft';
-  const isDrifted = Boolean(ref.pinnedSha256 && ref.pinnedSha256 !== current.sha256);
+  const isDrifted = Boolean(
+    !isUnverifiedOrUnpinned &&
+      !isMalformedMetadata &&
+      ref.pinnedSha256 &&
+      ref.pinnedSha256 !== current.sha256,
+  );
   const isVersionStale = Boolean(
     !isSuperseded &&
       !isUnverifiedOrUnpinned &&

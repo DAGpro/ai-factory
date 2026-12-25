@@ -142,7 +142,7 @@ To start working on the next milestone:
 
 ## Mode 3: Check Progress (`/aif-roadmap check`)
 
-Automated scan — analyze the codebase and mark completed milestones without interactive questions.
+Automated scan — analyze the codebase and propose completed milestones. Interactive runs confirm before marking; non-interactive runs report only.
 
 **Requires** the resolved roadmap path to exist. If it doesn't — tell the user to run `/aif-roadmap` first.
 

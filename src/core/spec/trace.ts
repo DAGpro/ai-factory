@@ -103,8 +103,9 @@ export async function traceSpecs(
   }
 
   const planFiles = await collectActivePlanFiles(canonicalRoot, paths);
+  const phaseContentCache = new Map<string, string>();
   const planTokenRecords = await Promise.all(
-    planFiles.map(file => readPlanAndPhaseTokens(canonicalRoot, file)),
+    planFiles.map(file => readPlanAndPhaseTokens(canonicalRoot, file, undefined, phaseContentCache)),
   );
 
   const overviewContent = overviewRaw ?? '';
@@ -232,7 +233,9 @@ export async function traceSpecs(
       ...linkedAcs,
     ]);
     const extOnlyTokens = new Set<string>([
-      capId,
+      // The CAP ID is deliberately absent: a [Backlog + extension point] row may only ship
+      // its reserved seam, so a task mentioning the deferred capability itself must not
+      // mark the extension point as covered.
       ...linkedReqs.filter(id => /^SPEC-[A-Z0-9-]+-EXT-\d+$/.test(id)),
       ...linkedAcs.filter(acId =>
         allAcRows.some(ac => ac.acId === acId && ac.category.toLowerCase() === 'extension-contract'),
@@ -273,15 +276,28 @@ export async function traceSpecs(
     let coverage: TraceCoverageState;
     let implementationState: TraceImplementationState = 'unplanned';
     if (row.statusTag === 'mvp') {
+      const requiredReqs = nonSharedReqs.length > 0 ? nonSharedReqs : nonExtReqs;
       const hasReq = nonExtReqs.length > 0;
-      const hasAc = linkedAcs.length > 0;
+      // A directly linked AC only verifies this capability when it references one of the
+      // capability's requirements. Unknown AC metadata is kept (cannot be disproved).
+      const verifyingAcs = linkedAcs.filter(acId => {
+        const ac = allAcRows.find(rowAc => rowAc.acId === acId);
+        return !ac || ac.linkedReqIds.some(reqId => requiredReqs.includes(reqId));
+      });
+      if (verifyingAcs.length !== linkedAcs.length) {
+        logDebug('[FIX] Ignoring acceptance criteria that verify no requirement of the capability', {
+          capId,
+          ignored: linkedAcs.filter(acId => !verifyingAcs.includes(acId)),
+          requiredReqs,
+        });
+      }
+      const hasAc = verifyingAcs.length > 0;
       if (!hasReq || !hasAc) {
         coverage = 'unlinked';
         summary.mvpUnlinked += 1;
       } else {
-        const requiredReqs = nonSharedReqs.length > 0 ? nonSharedReqs : nonExtReqs;
         missingReqs = requiredReqs.filter(id => !allPlanTaskTokens.has(id));
-        missingAcs = linkedAcs.filter(id => !allPlanTaskTokens.has(id));
+        missingAcs = verifyingAcs.filter(id => !allPlanTaskTokens.has(id));
         if (plans.length > 0 && missingReqs.length === 0 && missingAcs.length === 0) {
           coverage = 'covered';
           summary.mvpCovered += 1;

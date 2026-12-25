@@ -1,4 +1,6 @@
 import { Command } from 'commander';
+import path from 'path';
+import { pathToFileURL } from 'url';
 import { initCommand } from './commands/init.js';
 import { updateCommand } from './commands/update.js';
 import { upgradeCommand } from './commands/upgrade.js';
@@ -117,7 +119,7 @@ async function loadExtensionCommands(): Promise<void> {
       if (!manifest.commands?.length) continue;
       for (const cmd of manifest.commands) {
         try {
-          const modulePath = new URL(`file://${dir}/${cmd.module}`).href;
+          const modulePath = pathToFileURL(path.resolve(dir, cmd.module)).href;
           const mod = await import(modulePath);
           if (typeof mod.register === 'function') {
             mod.register(program);
@@ -144,4 +146,12 @@ const invokedSubcommand = process.argv.slice(2).find(argument => !argument.start
 if (!BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand)) {
   await loadExtensionCommands();
 }
-program.parse();
+// Await async actions so a rejected command surfaces as one clean error line instead of an
+// unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file).
+try {
+  await program.parseAsync();
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`Error: ${message}`);
+  process.exitCode = 1;
+}

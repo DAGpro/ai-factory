@@ -968,7 +968,7 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
     `text trace must show per-milestone aggregates, got: ${metadataGuardMilestone.stdout}`);
 
   const implementSkill = read('skills/aif-implement/SKILL.md');
-  assertSkillAuthorizesSpecTooling('aif-implement', implementSkill);
+  assertSkillAuthorizesSpecTooling('aif-implement', implementSkill, { readOnly: true });
   assert.ok(
     implementSkill.includes('Bash(ai-factory spec pin --check *)') && !implementSkill.includes('Bash(ai-factory spec *)'),
     'aif-implement must authorize read-only spec commands only (pin --check, never pin writes)',
@@ -982,6 +982,22 @@ Excluded (Out of Scope): SPEC-AUTH-CAP-002
     assert.equal(specHashCaseOut.status, 'ok',
       'spec-hash.mjs must run when invoked through a differently-cased Windows path');
   }
+
+  // The helper anchors the project boundary at the enclosing project like `ai-factory spec
+  // hash`: from a subdirectory, cwd-relative inputs inside the project are accepted and the
+  // reported paths stay project-root-relative instead of being rejected as "outside project".
+  const metadataGuardSubdir = path.join(metadataGuardDir, 'nested', 'deeper');
+  fs.mkdirSync(metadataGuardSubdir, { recursive: true });
+  const specRelFromSubdir = path
+    .relative(metadataGuardSubdir, path.join(metadataGuardDir, '.ai-factory/specs/00-overview.md'))
+    .replaceAll('\\', '/');
+  const specHashFromSubdir = JSON.parse(execFileSync(process.execPath, [
+    path.join(ROOT_DIR, 'skills/aif-roadmap/references/spec-hash.mjs'), '--json', specRelFromSubdir,
+  ], { cwd: metadataGuardSubdir, encoding: 'utf8' }));
+  assert.equal(specHashFromSubdir.status, 'ok',
+    'spec-hash.mjs must accept cwd-relative spec paths that stay inside the enclosing project');
+  assert.equal(specHashFromSubdir.files[0]?.file, '.ai-factory/specs/00-overview.md',
+    'spec-hash.mjs must report paths relative to the project root, not the cwd');
 
   const statusPlainDir = path.join(TEMP_DIR, 'status-no-version');
   ensureSpecsDir(statusPlainDir);
@@ -1218,5 +1234,62 @@ depends_on: [spec-overview]
       f => f.code === 'spec-roadmap-mismatch' && f.message.includes('unknown milestone "Auth Service"'),
     ),
     `A dependency must not prefix-match a shorter milestone name, got: ${JSON.stringify(milestoneOrderCheck.findings)}`,
+  );
+
+  // (u) An [MVP] capability whose linked AC verifies a different requirement must not be
+  // reported as covered: trace stays unlinked and check flags spec-mvp-missing-links.
+  const acMismatchDir = path.join(TEMP_DIR, 'spec-ac-link-mismatch');
+  ensureSpecProject(acMismatchDir);
+  writeSpecFile(acMismatchDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001, SPEC-AUTH-AC-001\` | — | \`M1\` |
+`);
+  writeSpecFile(acMismatchDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL validate credentials.
+- \`SPEC-AUTH-REQ-002\` [MVP]: THE SYSTEM SHALL log audits.
+
+## 7. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Given / When / Then | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-002\` | \`Positive\` | **Given** audit **When** logged **Then** ok | \`unit\` |
+`);
+  writePlanFile(acMismatchDir, 'mismatch.md', `# Plan
+
+## Tasks
+- [ ] Task 1: implement SPEC-AUTH-REQ-001 and SPEC-AUTH-AC-001
+`);
+  const acMismatchCheck = await checkSpecs(acMismatchDir);
+  assert.ok(
+    acMismatchCheck.findings.some(
+      f => f.code === 'spec-mvp-missing-links' && f.id === 'SPEC-AUTH-CAP-001' && f.message.includes('verify none'),
+    ),
+    `An MVP AC that verifies a different REQ must fail spec-mvp-missing-links, got: ${JSON.stringify(acMismatchCheck.findings)}`,
+  );
+  const acMismatchTrace = await traceSpecs(acMismatchDir);
+  assert.equal(acMismatchTrace.summary.mvpCovered, 0, 'trace must not report covered when the linked AC verifies another REQ');
+  assert.equal(
+    acMismatchTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-001')?.coverage,
+    'unlinked',
+    'trace must report unlinked when no linked AC verifies the capability REQ',
   );
 }

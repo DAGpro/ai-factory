@@ -2,7 +2,7 @@
 name: aif-roadmap
 description: Create or update a roadmap with milestones, or build domain-driven specifications and sequence ROADMAP.md. Use when user says "roadmap", "project plan", "milestones", "what to build next", or "specify requirements".
 argument-hint: "[regular | ultra | init | context <slug> | update [<target>] | promote | accept [<target>] | roadmap-sync | spec-check | audit | status | check | vision]"
-allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory audit-artifacts *) Bash(ai-factory spec *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) Bash(node references/spec-hash.mjs *) WebSearch WebFetch AskUserQuestion Questions
+allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory audit-artifacts *) Bash(ai-factory spec *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) WebSearch WebFetch AskUserQuestion Questions
 disable-model-invocation: true
 ---
 
@@ -83,7 +83,7 @@ Parse leading mode and subcommand from `$ARGUMENTS`:
   - `spec-check`, `audit`, `promote`, `context`, `accept`, `roadmap-sync`, `status` → report that no active specs exist in `paths.specs` and offer `/aif-roadmap ultra init` (or stop without mutating files);
   - `update` → fall back to **Regular Mode** (Mode 1 if `paths.roadmap` is missing, Mode 2 otherwise) and treat the remainder as the requested `ROADMAP.md` changes, preserving pre-ultra behavior; ultra updates require `ultra update` or active specs;
   - `init` without leading `ultra` → treat as free-text vision in **Regular Mode** unless `workflow.roadmap_mode: ultra` (or ask if the user meant `/aif-roadmap ultra init`).
-- `--dry-run` on any writing ultra mode (`init`, `context`, `update`, `promote`, `accept`, `roadmap-sync`) → run the read-only analysis and interactive questions, then show the exact planned file writes, `SPEC-*` changes, and `ROADMAP.md` diff, and STOP without writing.
+- `--dry-run` on any writing ultra mode (`init`, `context`, `update`, `promote`, `accept`, `roadmap-sync`) → run the read-only analysis and interactive questions, do NOT write or update `.drafts/` checkpoints, then show the exact planned file writes, `SPEC-*` changes, and `ROADMAP.md` diff, and STOP without writing.
 - No leading `regular`, `ultra`, or spec subcommand:
   - Resolve from `workflow.roadmap_mode` (`regular` by default; `ultra` enters **Ultra Mode**).
 
@@ -108,6 +108,8 @@ Parse subcommand from the remainder after optional `ultra`:
   - If `<paths.specs>/00-overview.md` does not exist → **Mode U1 (`init`)** using remaining `$ARGUMENTS` as `[topic/vision]`.
   - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` contains free-text topic/notes → preserve text and ask whether to treat it as `context <slug>`, `update <target>`, `promote`, or a fresh `init` re-baseline.
   - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` is empty → ask user which action to perform (`context`, `promote`, `update`, `spec-check`, `audit`, `accept`, `roadmap-sync`, `status`).
+
+- Every Ultra subcommand that reads specifications (`update`, `promote`, `accept`, `roadmap-sync`, `check`/`spec-check`/`audit`, `status`) requires `<paths.specs>/00-overview.md`; when it is missing, offer `/aif-roadmap ultra init` and STOP instead of reading a nonexistent overview.
 
 In `HANDOFF_MODE=1` or subagent runs:
 - Ultra `check`/`spec-check`/`audit`, `status`, and `roadmap-sync --dry-run` may run read-only.
@@ -168,7 +170,7 @@ Workflow:
 4. **Layer 3 (Extensions & Scope Triage):** Classify optional capabilities as `[MVP]`, `[Backlog + extension point]` (exact MVP stub/port/event/column), `[Backlog]`, or `[Out of Scope]`; update the checkpoint.
 5. **Hidden Requirements & Lifecycle Probe:** Define State Machines (states, allowed transitions + guards, **explicitly forbidden transitions**), deletion/archiving/snapshot rules, concurrency protections, and context NFRs. Check logical consistency against sibling contexts and `00-overview.md`.
 6. **Formalize:** Author EARS requirements (`SPEC-<CTX>-REQ-*`, `SPEC-<CTX>-INV-*`, `SPEC-<CTX>-NFR-*`) and `Given / When / Then` acceptance criteria (`SPEC-<CTX>-AC-*`) with verification methods.
-7. Ask whether to mark status as `accepted` or keep `draft`. Write `<paths.specs>/<NN>-<slug>.md`, synchronize `00-overview.md` (context table, domino matrix, scope register, glossary, `affects` links), update `paths.roadmap` (`ROADMAP.md`) so milestones follow the confirmed delivery sequence, `[MVP]` scope, extension seams, and `SPEC-*` references, then delete the session checkpoint. With `--dry-run`, show the exact planned file contents and roadmap diff, and stop without writing or deleting the checkpoint.
+7. Keep the written status as `draft`; acceptance is a separate owner-approved step (`/aif-roadmap accept`, Mode U7). Write `<paths.specs>/<NN>-<slug>.md`, synchronize `00-overview.md` (context table, domino matrix, scope register, glossary, `affects` links), update `paths.roadmap` (`ROADMAP.md`) so milestones follow the confirmed delivery sequence, `[MVP]` scope, extension seams, and `SPEC-*` references, then delete the session checkpoint. With `--dry-run`, show the exact planned file contents and roadmap diff, and stop without writing or deleting the checkpoint.
 
 ### Mode U3: Controlled Spec Update (`ultra update <target>`)
 Read in full before starting:
