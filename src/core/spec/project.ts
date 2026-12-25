@@ -13,7 +13,7 @@ import { parseSpecFrontmatter } from './frontmatter.js';
 import { extractDeclaredSpecIds, parseContextFileToIdMap } from './declarations.js';
 import { parseAcceptanceCriteriaRows } from './scope.js';
 import { isAcId, isCapId } from './ids.js';
-import { normalizeRelPath } from './paths.js';
+import { normalizeRelPath, stripMdExtension } from './paths.js';
 
 /**
  * Shared, read-only model of one `paths.specs` tree. Every spec command used to repeat the same
@@ -157,7 +157,7 @@ export async function loadSpecProject(
       abs,
       canonicalAbs,
       rel,
-      slug: path.basename(abs, '.md').replace(/^\d+-/, '').toLowerCase(),
+      slug: stripMdExtension(path.basename(abs)).replace(/^\d+-/, '').toLowerCase(),
       content,
       frontmatter,
       sections: extractSectionsOutsideFences(content),
@@ -237,9 +237,9 @@ export async function loadSpecProject(
     const overrideIds = record.frontmatter?.overrides ?? [];
     if (overrideIds.length === 0) continue;
     const fileBase = path.basename(record.rel).toLowerCase();
-    const slug = fileBase.replace(/^\d+-/, '').replace(/\.md$/, '');
+    const slug = stripMdExtension(fileBase).replace(/^\d+-/, '');
     const contextId = (contextFileToId.get(fileBase) ?? slug).toLowerCase();
-    for (const key of new Set([contextId, slug, fileBase, fileBase.replace(/\.md$/, '')])) {
+    for (const key of new Set([contextId, slug, fileBase, stripMdExtension(fileBase)])) {
       const owner = aliasOwners.get(key);
       if (owner !== undefined && owner !== contextId) continue;
       aliasOwners.set(key, contextId);

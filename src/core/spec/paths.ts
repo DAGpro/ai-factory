@@ -6,6 +6,11 @@ import { isPathInside, normalizeRelPath } from '../../utils/fs.js';
 // existing consumers of `core/spec` do not need to know where the implementation lives.
 export { normalizeRelPath };
 
+/** Strip a trailing `.md` extension regardless of letter case (`01-Auth.MD` -> `01-Auth`). */
+export function stripMdExtension(fileName: string): string {
+  return fileName.replace(/\.md$/i, '');
+}
+
 /**
  * Determine whether `candidate` stays inside `canonicalProjectDir` without `..` prefix false positives.
  */

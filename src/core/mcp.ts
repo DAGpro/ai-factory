@@ -3,10 +3,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { readJsonFile, writeJsonFile, getMcpDir, ensureDir, fileExists, readTextFile, writeTextFile } from '../utils/fs.js';
 import { getAgentConfig } from './agents.js';
 import {
-  extractCodexMcpServerBlock,
+  inspectCodexMcpServerBlock,
   isMcpFixDebugEnabled,
   removeExtensionCodexMcpServersToml,
-  serializeCodexMcpServerBlock,
   upsertCodexMcpServersToml,
 } from './mcp-toml.js';
 
@@ -383,10 +382,17 @@ export function getMcpInstructions(servers: string[]): string[] {
     .map(server => server.instruction);
 }
 
+export interface ConfigureExtensionMcpOptions {
+  /** Keys owned by an earlier version of this extension (or rollback target) whose user-edited config must be preserved instead of failing. */
+  preserveKeys?: ReadonlySet<string>;
+  onPreserved?: (key: string) => void;
+}
+
 export async function configureExtensionMcpServers(
   projectDir: string,
   agentId: string,
   servers: { key: string; template: McpServerConfig }[],
+  options: ConfigureExtensionMcpOptions = {},
 ): Promise<string[]> {
   const agent = getAgentConfig(agentId);
   if (!agent.supportsMcp || !agent.settingsFile) {
@@ -406,18 +412,27 @@ export async function configureExtensionMcpServers(
         `Cannot update MCP settings: "${settingsPath}" exists but could not be read. Fix its permissions or remove the file, then retry.`,
       );
     }
-    if (currentSettings !== null) {
-      for (const { key, template } of servers) {
-        const existing = extractCodexMcpServerBlock(currentSettings, key);
-        if (existing !== null && existing !== serializeCodexMcpServerBlock(key, template)) {
-          throw new Error(
-            `MCP server key "${key}" already exists in "${settingsPath}" with a different configuration; rename the extension server or remove the existing entry before installing.`,
-          );
+    const serversToWrite: { key: string; template: McpServerConfig }[] = [];
+    for (const server of servers) {
+      const inspection = currentSettings !== null
+        ? inspectCodexMcpServerBlock(currentSettings, server.key, server.template)
+        : 'missing';
+      if (inspection === 'modified') {
+        if (options.preserveKeys?.has(server.key)) {
+          options.onPreserved?.(server.key);
+          continue;
         }
+        throw new Error(
+          `MCP server key "${server.key}" already exists in "${settingsPath}" with a different configuration; rename the extension server or remove the existing entry before installing.`,
+        );
       }
+      serversToWrite.push(server);
+      configured.push(server.key);
     }
-    await writeCodexTomlMcpSettings(settingsPath, servers);
-    return servers.map(server => server.key);
+    if (serversToWrite.length > 0) {
+      await writeCodexTomlMcpSettings(settingsPath, serversToWrite);
+    }
+    return configured;
   }
 
   const settings = await loadSettings(settingsPath);
@@ -427,6 +442,12 @@ export async function configureExtensionMcpServers(
     const rendered = renderServerConfig(format, template);
     const existing = container && Object.hasOwn(container, key) ? container[key] : undefined;
     if (existing !== undefined && !isDeepStrictEqual(existing, rendered)) {
+      if (options.preserveKeys?.has(key)) {
+        // User customized an MCP server previously installed by this extension: keep their
+        // configuration intact during update or rollback instead of overwriting or failing.
+        options.onPreserved?.(key);
+        continue;
+      }
       // Never overwrite a server the extension did not write: uninstall would delete it.
       throw new Error(
         `MCP server key "${key}" already exists in "${settingsPath}" with a different configuration; rename the extension server or remove the existing entry before installing.`,
@@ -441,6 +462,29 @@ export async function configureExtensionMcpServers(
   }
 
   return configured;
+}
+
+export async function assertExtensionMcpSettingsRemovable(
+  projectDir: string,
+  agents: { id: string }[],
+): Promise<void> {
+  for (const agentInfo of agents) {
+    const agent = getAgentConfig(agentInfo.id);
+    if (!agent.supportsMcp || !agent.settingsFile) continue;
+    const format = resolveMcpSettingsFormat(agentInfo.id);
+    const settingsPath = path.join(projectDir, agent.settingsFile);
+    if (format === 'codex-toml') {
+      const exists = await fileExists(settingsPath);
+      const currentSettings = await readTextFile(settingsPath);
+      if (exists && currentSettings === null) {
+        throw new Error(
+          `Cannot update MCP settings: "${settingsPath}" exists but could not be read. Fix its permissions or remove the file, then retry.`,
+        );
+      }
+    } else {
+      await loadSettings(settingsPath);
+    }
+  }
 }
 
 export async function removeExtensionMcpServers(

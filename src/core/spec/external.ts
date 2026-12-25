@@ -63,7 +63,12 @@ export async function resolveExternalSpecFile(
   if (!isInsideProject(canonicalRoot, canonicalFile)) {
     return { ok: false, reason: 'symlink-escape', escaped: true };
   }
-  const stat = await fs.stat(canonicalFile);
+  let stat: fs.Stats;
+  try {
+    stat = await fs.stat(canonicalFile);
+  } catch {
+    return { ok: false, reason: 'not-found', escaped: false };
+  }
   if (!stat.isFile()) {
     return { ok: false, reason: 'not-file', escaped: false };
   }

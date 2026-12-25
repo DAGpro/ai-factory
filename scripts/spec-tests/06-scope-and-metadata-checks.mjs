@@ -1471,6 +1471,30 @@ supersedes: [spec-core]
   assert.equal(earsFindings.length, 1, `Only the REQ without SHALL must warn, got: ${JSON.stringify(earsCheck.findings)}`);
   assert.equal(earsFindings[0].id, 'SPEC-CORE-REQ-002');
 
+  // Multi-segment IDs (e.g. SPEC-CORE-SEC-REQ-004) must also run through EARS quality checks.
+  const multiSegDir = path.join(TEMP_DIR, 'spec-ears-multi-segment');
+  ensureSpecProject(multiSegDir);
+  writeSpecFile(multiSegDir, '01-core.md', `---
+id: spec-core
+type: spec
+status: draft
+version: 1.0.0
+owners: [core]
+---
+<!-- aif:spec-mode:modular -->
+## 6. Behavioral Requirements
+- \`SPEC-CORE-SEC-REQ-004\` [MVP]: The system validates tokens properly.
+`);
+  const multiSegCheck = await checkSpecs(multiSegDir);
+  assert.ok(
+    multiSegCheck.findings.some(f => f.code === 'spec-vague-wording' && f.id === 'SPEC-CORE-SEC-REQ-004'),
+    `Multi-segment SPEC ID must trigger spec-vague-wording, got: ${JSON.stringify(multiSegCheck.findings)}`,
+  );
+  assert.ok(
+    multiSegCheck.findings.some(f => f.code === 'spec-invalid-ears' && f.id === 'SPEC-CORE-SEC-REQ-004'),
+    `Multi-segment SPEC ID must trigger spec-invalid-ears, got: ${JSON.stringify(multiSegCheck.findings)}`,
+  );
+
   // (x) Supersede links are accepted in the documented direction: the replacement declares supersedes.
   const supersedeDirectionDir = path.join(TEMP_DIR, 'spec-supersede-direction');
   ensureSpecProject(supersedeDirectionDir);
@@ -1536,5 +1560,19 @@ version: 1.0.0
   assert.ok(
     activeSelfSupersedesCheck.findings.some(f => f.code === 'spec-invalid-supersedes' && f.id === 'spec-auth'),
     `An active spec declaring self-supersedes must fail, got: ${JSON.stringify(activeSelfSupersedesCheck.findings)}`,
+  );
+  writeSpecFile(supersedeDirectionDir, '01-auth.md', replacementSpec);
+  writeSpecFile(supersedeDirectionDir, '02-old.md', `---
+id: spec-old
+type: spec
+status: accepted
+version: 1.0.0
+---
+<!-- aif:spec-mode:modular -->
+`);
+  const activeTargetSupersedesCheck = await checkSpecs(supersedeDirectionDir);
+  assert.ok(
+    activeTargetSupersedesCheck.findings.some(f => f.code === 'spec-invalid-supersedes' && f.id === 'spec-auth'),
+    `An active spec declaring supersedes against a non-superseded target must fail, got: ${JSON.stringify(activeTargetSupersedesCheck.findings)}`,
   );
 }

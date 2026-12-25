@@ -450,6 +450,49 @@ await removeExtensionMcpServers(project, 'universal', resolvedMissing);
 const afterMissingTemplate = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
 assert.deepEqual(afterMissingTemplate.mcpServers['user-owned'], { command: 'keep-me' }, 'missing string template must not fall back to key-only deletion');
 
+// Codex TOML semantic comparison ignores comments, key ordering, single quotes, and spacing.
+await fs.writeFile(
+  codexTomlPath,
+  [
+    '# Leading note',
+    '[mcp_servers.shared_toml]',
+    '# Inline comment inside table',
+    "args=['--a']",
+    'command = "ext-cmd" # trailing comment',
+  ].join('\n') + '\n',
+);
+await configureExtensionMcpServers(project, 'codex-app', [codexExtServer]);
+await removeExtensionMcpServers(project, 'codex-app', [codexExtServer]);
+const afterSemanticTomlRemoval = await fs.readFile(codexTomlPath, 'utf8');
+assert.ok(
+  !afterSemanticTomlRemoval.includes('[mcp_servers.shared_toml]'),
+  'semantically equivalent Codex TOML server with comments/spacing/single quotes must uninstall cleanly',
+);
+
+// preserveKeys keeps user-edited JSON and Codex TOML entries intact while still rejecting unowned keys.
+await fs.writeFile(settingsPath, '{\n  "mcpServers": { "shared-server": { "command": "ext-cmd", "env": { "TOKEN": "123" } } }\n}\n');
+let preservedJson = false;
+await configureExtensionMcpServers(project, 'universal', [extServer], {
+  preserveKeys: new Set(['shared-server']),
+  onPreserved: key => {
+    if (key === 'shared-server') preservedJson = true;
+  },
+});
+assert.equal(preservedJson, true, 'preserveKeys must trigger onPreserved for modified JSON server');
+const afterPreservedJson = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+assert.equal(afterPreservedJson.mcpServers['shared-server'].env.TOKEN, '123', 'user-modified JSON MCP server must survive update');
+
+await fs.writeFile(codexTomlPath, '[mcp_servers.shared_toml]\ncommand = "ext-cmd"\nargs = ["--user"]\n');
+let preservedToml = false;
+await configureExtensionMcpServers(project, 'codex-app', [codexExtServer], {
+  preserveKeys: new Set(['shared_toml']),
+  onPreserved: key => {
+    if (key === 'shared_toml') preservedToml = true;
+  },
+});
+assert.equal(preservedToml, true, 'preserveKeys must trigger onPreserved for modified Codex TOML server');
+assert.ok((await fs.readFile(codexTomlPath, 'utf8')).includes('--user'), 'user-modified Codex TOML MCP server must survive update');
+
 await fs.rm(project, { recursive: true, force: true });
 console.log('MCP settings preservation tests passed');
 EOF

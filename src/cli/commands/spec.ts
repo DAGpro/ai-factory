@@ -562,7 +562,7 @@ export function registerSpecCommands(program: Command): void {
           console.log(`- ${safeText(p.file)} (${safeText(p.version)}, ${safeText(p.status)}, ${p.sha256.slice(0, 12)}...)`);
         }
         for (const item of report.skipped) {
-          console.log(chalk.yellow(`WARN [spec-pin-skipped] Skipped "${item.file}" (${item.reason}).`));
+          console.log(chalk.yellow(`WARN [spec-pin-skipped] Skipped "${safeText(item.file)}" (${safeText(item.reason)}).`));
         }
         for (const warning of report.warnings ?? []) {
           const fileLoc = formatFileLocation(warning.file, warning.line);

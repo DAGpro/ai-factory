@@ -252,17 +252,17 @@ Specs:
         /Refusing to target nested plan file/,
         'A plans-dir alias must not bypass the ultra phase-file guard',
       );
+      await assert.rejects(
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/linked.md'),
+        /Refusing to target/,
+        'pinPlanSpecContext must reject a plans alias whose canonical target leaves configured plan paths',
+      );
       fs.symlinkSync(path.join(outsidePlanDir, 'outside-plan.md'), path.join(symlinkPlanDir, '.ai-factory/specs/09-escape.md'));
       fs.writeFileSync(path.join(symlinkPlanDir, '.ai-factory/plans/local.md'), '# Local\n');
       await assert.rejects(
         pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/local.md'),
         /resolves via symlink outside project directory/,
         'pinPlanSpecContext must reject escaping symlink in specsDir',
-      );
-      await assert.rejects(
-        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/linked.md'),
-        /Refusing to target/,
-        'pinPlanSpecContext must reject a plans alias whose canonical target leaves configured plan paths',
       );
       await assert.rejects(
         traceSpecs(symlinkPlanDir),

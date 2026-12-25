@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { McpServerConfig } from './mcp.js';
 
 interface CodexTomlServerConfig {
@@ -165,48 +166,268 @@ function isManagedServerTable(segments: string[], keys: Set<string>): boolean {
   return segments.length >= 2 && segments[0] === 'mcp_servers' && keys.has(segments[1]);
 }
 
-export function serializeCodexMcpServerBlock(key: string, template: McpServerConfig): string {
-  return serializeCodexMcpServer(key, template)
-    .split('\n')
-    .filter(line => line.trim() !== '')
-    .join('\n');
+function stripTomlInlineComment(line: string): string {
+  let quote: '' | '"' | "'" = '';
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < line.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') quote = '';
+    } else if (quote === "'") {
+      if (ch === "'") quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '#') {
+      return line.slice(0, i);
+    }
+  }
+  return line;
 }
 
-export function extractCodexMcpServerBlock(content: string, key: string): string | null {
+function parseTomlQuotedStringAt(input: string, start: number): { value: string; nextIndex: number } | null {
+  const quote = input[start];
+  if (quote !== '"' && quote !== "'") return null;
+  let i = start + 1;
+  let value = '';
+  while (i < input.length) {
+    const ch = input[i];
+    if (quote === '"' && ch === '\\' && i + 1 < input.length) {
+      const next = input[i + 1];
+      if (next === 'n') value += '\n';
+      else if (next === 't') value += '\t';
+      else if (next === 'r') value += '\r';
+      else if (next === 'b') value += '\b';
+      else if (next === 'f') value += '\f';
+      else if (next === '"' || next === '\\') value += next;
+      else if (next === 'u' && /^[0-9a-fA-F]{4}$/.test(input.slice(i + 2, i + 6))) {
+        value += String.fromCodePoint(Number.parseInt(input.slice(i + 2, i + 6), 16));
+        i += 6;
+        continue;
+      } else if (next === 'U' && /^[0-9a-fA-F]{8}$/.test(input.slice(i + 2, i + 10))) {
+        value += String.fromCodePoint(Number.parseInt(input.slice(i + 2, i + 10), 16));
+        i += 10;
+        continue;
+      } else {
+        return null;
+      }
+      i += 2;
+      continue;
+    }
+    if (ch === quote) {
+      return { value, nextIndex: i + 1 };
+    }
+    value += ch;
+    i += 1;
+  }
+  return null;
+}
+
+function parseTomlKey(rawKey: string): string | null {
+  const trimmed = rawKey.trim();
+  if (!trimmed) return null;
+  if (trimmed[0] === '"' || trimmed[0] === "'") {
+    const parsed = parseTomlQuotedStringAt(trimmed, 0);
+    if (!parsed || parsed.nextIndex !== trimmed.length) return null;
+    return parsed.value;
+  }
+  return TOML_BARE_KEY_PATTERN.test(trimmed) ? trimmed : null;
+}
+
+function splitTopLevelTomlKeyValue(statement: string): { key: string; rawValue: string } | null {
+  let quote: '' | '"' | "'" = '';
+  for (let i = 0; i < statement.length; i += 1) {
+    const ch = statement[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < statement.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') quote = '';
+    } else if (quote === "'") {
+      if (ch === "'") quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '=') {
+      const key = parseTomlKey(statement.slice(0, i));
+      if (key === null) return null;
+      return { key, rawValue: statement.slice(i + 1).trim() };
+    }
+  }
+  return null;
+}
+
+function parseTomlStringValue(rawValue: string): string | null {
+  if (!rawValue || rawValue.startsWith('"""') || rawValue.startsWith("'''")) return null;
+  const parsed = parseTomlQuotedStringAt(rawValue, 0);
+  if (!parsed || parsed.nextIndex !== rawValue.length) return null;
+  return parsed.value;
+}
+
+function parseTomlStringArrayValue(rawValue: string): string[] | null {
+  if (!rawValue.startsWith('[') || !rawValue.endsWith(']')) return null;
+  const items: string[] = [];
+  let i = 1;
+  const end = rawValue.length - 1;
+  while (i < end) {
+    while (i < end && /\s/.test(rawValue[i])) i += 1;
+    if (i >= end) break;
+    if (rawValue.startsWith("'''", i) || rawValue.startsWith('"""', i)) return null;
+    const parsed = parseTomlQuotedStringAt(rawValue, i);
+    if (!parsed) return null;
+    items.push(parsed.value);
+    i = parsed.nextIndex;
+    while (i < end && /\s/.test(rawValue[i])) i += 1;
+    if (i < end) {
+      if (rawValue[i] !== ',') return null;
+      i += 1;
+    }
+  }
+  return items;
+}
+
+function hasBalancedTopLevelBrackets(text: string): boolean {
+  let quote: '' | '"' | "'" = '';
+  let depth = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quote === '"') {
+      if (ch === '\\' && i + 1 < text.length) {
+        i += 1;
+        continue;
+      }
+      if (ch === '"') quote = '';
+    } else if (quote === "'") {
+      if (ch === "'") quote = '';
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '[') {
+      depth += 1;
+    } else if (ch === ']') {
+      depth -= 1;
+      if (depth < 0) return false;
+    }
+  }
+  return quote === '' && depth === 0;
+}
+
+export type CodexTomlServerInspection = 'missing' | 'matches' | 'modified';
+
+/**
+ * Inspect `[mcp_servers.<key>]` semantically so comments, whitespace, key order, and
+ * TOML quoting differences match the template while real value/subtable edits are preserved.
+ */
+export function inspectCodexMcpServerBlock(
+  content: string,
+  key: string,
+  template: McpServerConfig,
+): CodexTomlServerInspection {
   const keySet = new Set([key]);
   const lines = content.split(/\r?\n/);
-  const blockLines: string[] = [];
-  let collecting = false;
   let found = false;
+  let sawRootTable = false;
+  let sawEnvTable = false;
+  let activeScope: 'root' | 'env' | null = null;
+  let pendingStatement = '';
+  const rootValues: Record<string, string | string[]> = Object.create(null);
+  const envValues: Record<string, string> = Object.create(null);
+
+  const flushStatement = (): boolean => {
+    const trimmed = pendingStatement.trim();
+    pendingStatement = '';
+    if (!trimmed) return true;
+    const kv = splitTopLevelTomlKeyValue(trimmed);
+    if (!kv) return false;
+    if (activeScope === 'root') {
+      if (Object.hasOwn(rootValues, kv.key)) return false;
+      if (kv.key === 'command') {
+        const str = parseTomlStringValue(kv.rawValue);
+        if (str === null) return false;
+        rootValues.command = str;
+        return true;
+      }
+      if (kv.key === 'args' || kv.key === 'env_vars') {
+        const arr = parseTomlStringArrayValue(kv.rawValue);
+        if (arr === null) return false;
+        rootValues[kv.key] = arr;
+        return true;
+      }
+      return false;
+    }
+    if (activeScope === 'env') {
+      if (Object.hasOwn(envValues, kv.key)) return false;
+      const str = parseTomlStringValue(kv.rawValue);
+      if (str === null) return false;
+      envValues[kv.key] = str;
+      return true;
+    }
+    return true;
+  };
 
   for (const line of lines) {
+    if (activeScope !== null && pendingStatement !== '') {
+      const stripped = stripTomlInlineComment(line).trim();
+      if (stripped) {
+        pendingStatement += ` ${stripped}`;
+      }
+      if (hasBalancedTopLevelBrackets(pendingStatement)) {
+        if (!flushStatement()) return 'modified';
+      }
+      continue;
+    }
+
     const table = parseTomlTableSegments(line);
     if (table) {
-      const wasCollecting = collecting;
-      collecting = isManagedServerTable(table.segments, keySet);
-      if (collecting) {
+      if (pendingStatement !== '') return 'modified';
+      if (isManagedServerTable(table.segments, keySet)) {
         found = true;
-        if (isMcpFixDebugEnabled()) {
-          console.log('[FIX] Matched Codex TOML table block', {
-            key,
-            table: table.segments.join('.'),
-            isArrayTable: table.isArrayTable,
-          });
+        if (table.isArrayTable || table.segments.length > 3) return 'modified';
+        if (table.segments.length === 2) {
+          if (sawRootTable) return 'modified';
+          sawRootTable = true;
+          activeScope = 'root';
+        } else if (table.segments[2] === 'env') {
+          if (sawEnvTable) return 'modified';
+          sawEnvTable = true;
+          activeScope = 'env';
+        } else {
+          return 'modified';
         }
-      } else if (wasCollecting && isMcpFixDebugEnabled()) {
-        console.log('[FIX] Ended Codex TOML server block at table boundary', {
-          key,
-          boundaryTable: table.segments.join('.'),
-          isArrayTable: table.isArrayTable,
-        });
+      } else {
+        activeScope = null;
       }
+      continue;
     }
-    if (collecting && line.trim() !== '') {
-      blockLines.push(line.trimEnd());
+
+    if (activeScope === null) continue;
+    const stripped = stripTomlInlineComment(line).trim();
+    if (!stripped) continue;
+    pendingStatement = stripped;
+    if (hasBalancedTopLevelBrackets(pendingStatement)) {
+      if (!flushStatement()) return 'modified';
     }
   }
 
-  return found ? blockLines.join('\n') : null;
+  if (pendingStatement !== '') return 'modified';
+  if (!found) return 'missing';
+  if (!sawRootTable || typeof rootValues.command !== 'string') return 'modified';
+
+  const expected = toCodexTomlFormat(template);
+  if (rootValues.command !== expected.command) return 'modified';
+  if (!isDeepStrictEqual(rootValues.args ?? [], expected.args ?? [])) return 'modified';
+  if (!isDeepStrictEqual(rootValues.env_vars ?? [], expected.envVars ?? [])) return 'modified';
+  const expectedEnv = expected.env ?? {};
+  const envKeys = Object.keys(envValues);
+  const expectedEnvKeys = Object.keys(expectedEnv);
+  if (envKeys.length !== expectedEnvKeys.length) return 'modified';
+  for (const envKey of expectedEnvKeys) {
+    if (!Object.hasOwn(envValues, envKey) || envValues[envKey] !== expectedEnv[envKey]) {
+      return 'modified';
+    }
+  }
+  return 'matches';
 }
 
 export function removeCodexMcpServersToml(content: string, keys: string[]): string {
@@ -244,9 +465,9 @@ export function removeExtensionCodexMcpServersToml(
   const keysToRemove: string[] = [];
   for (const { key, template } of servers) {
     if (template !== undefined && typeof template !== 'string') {
-      const existing = extractCodexMcpServerBlock(content, key);
-      if (existing === null) continue;
-      if (existing !== serializeCodexMcpServerBlock(key, template)) {
+      const inspection = inspectCodexMcpServerBlock(content, key, template);
+      if (inspection === 'missing') continue;
+      if (inspection === 'modified') {
         if (isMcpFixDebugEnabled()) {
           console.log('[FIX] Preserving user-modified Codex TOML MCP server on uninstall', { key });
         }

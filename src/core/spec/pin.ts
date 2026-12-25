@@ -18,6 +18,7 @@ import {
   assertBoundedPath,
   isInsideProject,
   normalizeRelPath,
+  stripMdExtension,
 } from './paths.js';
 import {
   compareCodePoints,
@@ -580,7 +581,7 @@ export async function pinPlanSpecContext(
       for (const [rel, entry] of specByRel) {
         if (entry.fm?.status?.toLowerCase() === 'superseded') continue;
         const base = path.basename(rel).toLowerCase();
-        const slug = path.basename(rel, '.md').replace(/^\d+-/, '').toLowerCase();
+        const slug = stripMdExtension(path.basename(rel)).replace(/^\d+-/, '').toLowerCase();
         const mappedId = contextFileToId.get(base);
         if (
           slug === needle ||
@@ -736,7 +737,7 @@ export async function pinPlanSpecContext(
 
     for (const pinnedEntry of pinnedContextEntries) {
       const base = path.basename(pinnedEntry.file).toLowerCase();
-      const slug = path.basename(pinnedEntry.file, '.md').replace(/^\d+-/, '').toLowerCase();
+      const slug = stripMdExtension(path.basename(pinnedEntry.file)).replace(/^\d+-/, '').toLowerCase();
       if (slug) allowedContextNames.add(slug);
       const mappedId = contextFileToId.get(base);
       if (mappedId) allowedContextNames.add(mappedId);

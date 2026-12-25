@@ -11,7 +11,7 @@ import {
   loadInstalledExtensionManifest,
   loadAllExtensions,
 } from '../../core/extensions.js';
-import { removeExtensionMcpServers } from '../../core/mcp.js';
+import { assertExtensionMcpSettingsRemovable, removeExtensionMcpServers } from '../../core/mcp.js';
 import {
   collectTrackedExtensionAgentFileTargets,
   removeSkillsForAllAgents,
@@ -129,6 +129,11 @@ async function extensionRemoveLocked(name: string): Promise<void> {
     const extensionDir = path.join(getExtensionsDir(projectDir), name);
     const manifest = await loadInstalledExtensionManifest(extensionDir);
     assertNoConfiguredRuntimeOrphans(config, getManifestRuntimeIds(manifest), name, 'remove');
+    if (manifest?.mcpServers?.length) {
+      // Fail before removing skills/agents so a corrupt or unreadable MCP settings file never
+      // leaves the extension half-removed on disk while still registered in .ai-factory.json.
+      await assertExtensionMcpSettingsRemovable(projectDir, config.agents);
+    }
 
     const trackedAgentFileTargets = manifest?.agentFiles?.length
       ? collectManifestAgentFileTargets(manifest)

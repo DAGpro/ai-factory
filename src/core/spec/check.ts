@@ -79,7 +79,7 @@ import {
   readPlanAndPhaseTokens,
   readTextFilesMap,
 } from './plan-scan.js';
-import { isInsideProject, normalizeRelPath } from './paths.js';
+import { isInsideProject, normalizeRelPath, stripMdExtension } from './paths.js';
 import { logDebug } from './log.js';
 import { loadSpecProject, loadSpecProjectDiscovery } from './project.js';
 import {
@@ -135,7 +135,7 @@ const VAGUE_REQUIREMENT_TERMS: Array<{ pattern: RegExp; label: string }> = [
   { pattern: /\band so on\b/i, label: 'and so on' },
 ];
 
-const DECLARED_REQ_LINE_RE = /\bSPEC-(?:APP|[A-Z][A-Z0-9]*)-(REQ|INV|NFR|EXT)-(\d+)\b/;
+const DECLARED_REQ_LINE_RE = /\bSPEC-(?:[A-Z0-9]+-)+(REQ|INV|NFR|EXT)-(\d+)\b/;
 
 /**
  * Deterministic EARS quality pass: unmeasurable wording and missing obligation keywords on
@@ -1134,11 +1134,23 @@ interface SpecFileCollectionState {
  */
 async function collectSpecFileStates(context: SpecFileCollectionContext): Promise<SpecFileCollectionState> {
   const { canonicalRoot, paths, discovered, contexts, findings } = context;
-  const allSpecPaths = [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths];
-  const activeSpecCanonicalPaths = new Set<string>();
-  for (const activeSpecPath of allSpecPaths) {
-    activeSpecCanonicalPaths.add(await fs.realpath(activeSpecPath).catch(() => activeSpecPath));
+  const rawSpecPaths = [...(discovered.overviewPath ? [discovered.overviewPath] : []), ...discovered.contextPaths];
+  const canonicalBySpecPath = new Map<string, string>();
+  const preferredByCanonical = new Map<string, string>();
+  for (const absPath of rawSpecPaths) {
+    const canonicalAbs = await fs.realpath(absPath).catch(() => absPath);
+    canonicalBySpecPath.set(absPath, canonicalAbs);
+    const existing = preferredByCanonical.get(canonicalAbs);
+    // Prefer the overview slot or the direct (non-symlink) path so an in-project symlink
+    // alias in paths.specs deduplicates to the canonical spec instead of reporting duplicate IDs.
+    if (!existing || (existing !== discovered.overviewPath && absPath === canonicalAbs)) {
+      preferredByCanonical.set(canonicalAbs, absPath);
+    }
   }
+  const allSpecPaths = rawSpecPaths.filter(
+    absPath => preferredByCanonical.get(canonicalBySpecPath.get(absPath) ?? absPath) === absPath,
+  );
+  const activeSpecCanonicalPaths = new Set<string>(preferredByCanonical.keys());
   const fileHashes = new Map<string, SpecCheckFileState>();
   // Contexts Map links resolve to canonical paths while `fileHashes` is keyed by discovered
   // (possibly symlinked) paths; keep a canonical -> discovered key map so status checks still run.
@@ -1273,7 +1285,7 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
               continue;
             }
             if (rowContextName) knownContextNames.add(rowContextName);
-            const fileBase = path.basename(targetRel, '.md').toLowerCase();
+            const fileBase = stripMdExtension(path.basename(targetRel)).toLowerCase();
             knownContextNames.add(fileBase);
             knownContextNames.add(fileBase.replace(/^\d+-/, ''));
             if (statusCol >= 0 && cells.length > statusCol) {
@@ -1286,7 +1298,7 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
         }
       }
     } else {
-      const slug = path.basename(absPath, '.md').replace(/^\d+-/, '');
+      const slug = stripMdExtension(path.basename(absPath)).replace(/^\d+-/, '');
       const extSection = findSection(sections, 'extensions', /Layer 3\s*[—–-]\s*Extensions/i);
       const parsedScope = parseScopeTableRows(extSection, false);
       // An empty Layer 3 section is legitimate (no extension points); only flag content that is not a table.
@@ -1861,7 +1873,8 @@ function validateFrontmatterGraph(context: FrontmatterGraphContext): void {
 
     // Validate supersedes targets on both retired specs and active replacements (documented direction).
     for (const targetId of fm.supersedes) {
-      if (targetId === id || !frontmatterGraph.has(targetId)) {
+      const target = frontmatterGraph.get(targetId);
+      if (targetId === id || !target) {
         const line = ownerContent ? findFrontmatterFieldLine(ownerContent, 'supersedes', targetId) : undefined;
         findings.push({
           level: 'fail',
@@ -1870,6 +1883,16 @@ function validateFrontmatterGraph(context: FrontmatterGraphContext): void {
           id,
           code: 'spec-invalid-supersedes',
           message: `Spec "${id}" supersedes invalid/unknown target "${targetId}".`,
+        });
+      } else if (fm.status?.toLowerCase() !== 'superseded' && target.status?.toLowerCase() !== 'superseded') {
+        const line = ownerContent ? findFrontmatterFieldLine(ownerContent, 'supersedes', targetId) : undefined;
+        findings.push({
+          level: 'fail',
+          ...ownerFileProp,
+          ...(line !== undefined ? { line } : {}),
+          id,
+          code: 'spec-invalid-supersedes',
+          message: `Spec "${id}" supersedes "${targetId}", which does not have status: superseded.`,
         });
       }
     }
@@ -1912,7 +1935,7 @@ function validateAcceptanceCriteriaOwnership(context: AcOwnershipContext): void 
     const fileContextId = ac.file === overviewRel
       ? 'app'
       : (overviewContextFileToId.get(path.basename(ac.file).toLowerCase()) ??
-          path.basename(ac.file, '.md').replace(/^\d+-/, '')).toLowerCase();
+          stripMdExtension(path.basename(ac.file)).replace(/^\d+-/, '')).toLowerCase();
     const acContextId = ac.acId.replace(/^SPEC-/, '').replace(/-AC-\d+$/, '').toLowerCase();
     if (acContextId === fileContextId) continue;
     const acContent = fileHashes.get(ac.file)?.content ?? '';
@@ -2177,7 +2200,7 @@ function checkContextMilestoneOrder(context: ContextMilestoneOrderContext): void
     }
     const aliases = new Set<string>([
       fm.id.replace(/^spec-/i, '').toLowerCase(),
-      path.basename(rel, '.md').replace(/^\d+-/, '').toLowerCase(),
+      stripMdExtension(path.basename(rel)).replace(/^\d+-/, '').toLowerCase(),
     ]);
     const mapped = contextFileToId.get(path.basename(rel).toLowerCase());
     if (mapped) aliases.add(mapped.toLowerCase());
@@ -2351,7 +2374,7 @@ function checkContextLayerExtensions(context: ContextLayerExtensionsContext): Ma
         if (overviewCap.contextName) {
           const expectedContextNames = new Set<string>();
           if (meta.id) expectedContextNames.add(meta.id.replace(/^SPEC-/i, '').toLowerCase());
-          expectedContextNames.add(path.basename(rel, '.md').replace(/^\d+-/, '').toLowerCase());
+          expectedContextNames.add(stripMdExtension(path.basename(rel)).replace(/^\d+-/, '').toLowerCase());
           const mappedContextId = contextFileToId.get(path.basename(rel).toLowerCase());
           if (mappedContextId) expectedContextNames.add(mappedContextId.toLowerCase());
           if (!expectedContextNames.has(overviewCap.contextName.toLowerCase())) {

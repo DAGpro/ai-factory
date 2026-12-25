@@ -691,6 +691,11 @@ Covers SPEC-AUTH-REQ-002 and SPEC-AUTH-AC-002.
     const authPins = symlinkPin.pinned.filter(p => p.file.includes('01-auth') || p.file.includes('04-auth-alias'));
     assert.equal(authPins.length, 1, 'In-project symlinked spec passed alongside its target must deduplicate to 1 pinned entry');
     assert.equal(authPins[0].file, '.ai-factory/specs/01-auth.md');
+    const symlinkCheck = await checkSpecs(scopedDir);
+    assert.ok(
+      !symlinkCheck.findings.some(f => f.code === 'spec-duplicate-artifact-id' || f.code === 'spec-duplicate-id'),
+      `In-project symlink alias in specsDir must not trigger duplicate ID findings, got: ${JSON.stringify(symlinkCheck.findings)}`,
+    );
   }
 
   // Re-pinning scoped plan without flags preserves scope boundary when placeholder '—' is present,

@@ -965,8 +965,8 @@ export async function collectActivePlanFiles(canonicalRoot: string, paths: SpecP
           logDebug('Skipping escaping plan symlink in plansDir', { file: entry.name });
           continue;
         }
-        const stat = await fs.stat(canonicalPlan);
-        if (!stat.isFile()) continue;
+        const stat = await fs.stat(canonicalPlan).catch(() => null);
+        if (!stat?.isFile()) continue;
         // Apply the same canonical entrypoint shapes as spec pin: configured plan/fix plan,
         // a direct child plan, or a valid ultra bundle index. Raw filename membership alone
         // would let a plans-dir alias smuggle a phase file (or arbitrary markdown) into discovery.
@@ -1001,8 +1001,8 @@ export async function collectActivePlanFiles(canonicalRoot: string, paths: SpecP
         // Directory aliases may point anywhere inside the project: the bundle-shape check below
         // (index.md as a direct child with exactly one ultra marker) is what decides whether the
         // target is a plan bundle, so `plans/x -> docs/` cannot smuggle a non-bundle directory in.
-        const dirStat = await fs.stat(canonicalDir);
-        if (!dirStat.isDirectory()) continue;
+        const dirStat = await fs.stat(canonicalDir).catch(() => null);
+        if (!dirStat?.isDirectory()) continue;
 
         const indexPath = path.join(canonicalDir, 'index.md');
         if (await fs.pathExists(indexPath)) {

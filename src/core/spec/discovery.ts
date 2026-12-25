@@ -321,8 +321,8 @@ export async function discoverSpecFiles(
       escapedFiles.push(absPath);
       continue;
     }
-    const stat = await fs.stat(canonicalFile);
-    if (!stat.isFile()) continue;
+    const stat = await fs.stat(canonicalFile).catch(() => null);
+    if (!stat?.isFile()) continue;
 
     const content = await readTextFile(canonicalFile);
     if (content === null) {

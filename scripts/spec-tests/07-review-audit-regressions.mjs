@@ -3088,6 +3088,72 @@ version: 1.0.0
   assert.equal((bomNoteOut.match(/01-auth\.md/g) ?? []).length, 1, 'Pinned spec with trailing .md note must not be duplicated');
   assert.ok(bomNoteOut.includes('see notes.md'), 'Trailing non-pin note must be preserved');
 
+  // 71. spec pin CLI output strips ANSI escapes from skipped[].file (WARN [spec-pin-skipped]).
+  const escChar = String.fromCharCode(27);
+  const pinSkippedAnsiPlanAbs = writePlanFile(
+    isolatedExtDir,
+    'pin-skipped-ansi.md',
+    `# Pin ANSI\n\n## Spec Context\nSpecs:\n- \`.ai-factory/specs/01-auth.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n- \`.ai-factory/specs/missing${escChar}[31mred.md\` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n\n## Tasks\n- [ ] Task 1\n`,
+  );
+  const pinSkippedRes = await ctx.runSpecCliInProcess(
+    isolatedExtDir,
+    ['pin', path.relative(isolatedExtDir, pinSkippedAnsiPlanAbs), '--prune', '--dry-run'],
+  );
+  assert.equal(pinSkippedRes.status, 0, `spec pin --prune --dry-run failed: ${pinSkippedRes.stderr}`);
+  assert.ok(pinSkippedRes.stdout.includes('WARN [spec-pin-skipped]'), 'Expected skipped warning in CLI output');
+  assert.ok(
+    !pinSkippedRes.stdout.includes(escChar),
+    `spec pin skipped output must strip ANSI escape bytes: ${JSON.stringify(pinSkippedRes.stdout)}`,
+  );
+
+  // 72. Uppercase .MD extension in context spec filenames derives normalized slugs consistently.
+  const upperMdDir = path.join(TEMP_DIR, 'upper-md-slug');
+  ensureSpecProject(upperMdDir);
+  writeSpecFile(upperMdDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [core]
+---
+<!-- aif:spec-mode:modular -->
+## 4. Bounded Contexts Map
+<!-- aif:section:contexts-map -->
+| # | Context ID | Spec File | Responsibility | Chosen Preset (Layer 1) | Status |
+|---|---|---|---|---|---|
+| 01 | \`AUTH\` | [01-Auth.MD](01-Auth.MD) | Auth | Standard | \`accepted\` |
+
+## 5. Master Scope Register
+<!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | \`AUTH\` | Login | \`[MVP]\` | \`SPEC-AUTH-REQ-001\`, \`SPEC-AUTH-AC-001\` | — | \`M1\` |
+`);
+  writeSpecFile(upperMdDir, '01-Auth.MD', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+owners: [core]
+depends_on: [spec-overview]
+---
+<!-- aif:spec-mode:modular -->
+## 6. Behavioral Requirements
+- \`SPEC-AUTH-REQ-001\` [MVP]: THE SYSTEM SHALL authenticate users.
+
+## 8. Acceptance Criteria
+<!-- aif:section:acceptance-criteria -->
+| AC ID | Linked Req(s) | Category | Scenario (Given / When / Then) | Verification Method |
+|---|---|---|---|---|
+| \`SPEC-AUTH-AC-001\` | \`SPEC-AUTH-REQ-001\` | Positive | Given user / When login / Then ok | unit |
+`);
+  writeRoadmap(upperMdDir, `# Roadmap\n- [ ] **M1** (Specs: \`SPEC-AUTH-CAP-001\`)\n`);
+  const upperPlanAbs = writePlanFile(upperMdDir, 'upper.md', '# Upper\n\n## Tasks\n- [ ] Task 1\n');
+  const upperCheck = await checkSpecs(upperMdDir);
+  assert.equal(upperCheck.findings.length, 0, `Uppercase .MD context must pass cleanly, got: ${JSON.stringify(upperCheck.findings)}`);
+  const upperPin = await pinPlanSpecContext(upperMdDir, upperPlanAbs, { contexts: ['auth'] });
+  assert.ok(upperPin.pinned.some(p => p.file === '.ai-factory/specs/01-Auth.MD'), 'pin --context auth must match 01-Auth.MD');
+
   await runPart7b(ctx);
   console.log('aif-roadmap ultra spec structural, packaging, CLI spec hash/check, and audit-artifacts regressions passed.');
 }
