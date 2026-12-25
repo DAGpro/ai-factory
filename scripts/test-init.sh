@@ -677,17 +677,23 @@ assert_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" '"AIF\
 
 cat >> "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" << 'EOF'
 
-[mcp_servers.codex-app-smoke.tools.search]
-approval = "never"
-
 [mcp_servers.unrelated.tools.keep]
 approval = "always"
 EOF
 
 (cd "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" extension remove aif-ext-codex-app-mcp > "$TMPDIR/init-codex-app-mcp-extension-remove.log" 2>&1)
 assert_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" '^\[sandbox_workspace_write\]$' "Codex app extension MCP remove must preserve unrelated TOML settings"
-assert_not_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" 'codex-app-smoke' "Codex app extension MCP remove must remove server tables"
+assert_not_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" 'codex-app-smoke' "Codex app extension MCP remove must remove unmodified server and .env tables"
 assert_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" '^\[mcp_servers\.unrelated\.tools\.keep\]$' "Codex app extension MCP remove must preserve unrelated nested TOML tables"
+
+(cd "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" extension add "$CODEX_APP_MCP_EXTENSION_DIR" > "$TMPDIR/init-codex-app-mcp-extension-readd.log" 2>&1)
+cat >> "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" << 'EOF'
+
+[mcp_servers.codex-app-smoke.tools.search]
+approval = "never"
+EOF
+(cd "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" extension remove aif-ext-codex-app-mcp > "$TMPDIR/init-codex-app-mcp-extension-remove-custom.log" 2>&1)
+assert_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" '^\[mcp_servers\.codex-app-smoke\.tools\.search\]$' "Codex app extension MCP remove must preserve user-customized server subtables"
 
 echo "codex app extension MCP smoke tests passed"
 
