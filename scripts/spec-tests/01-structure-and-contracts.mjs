@@ -277,8 +277,11 @@ export async function runPart1(ctx) {
   const verifySkill = read('skills/aif-verify/SKILL.md');
   assertSkillAuthorizesSpecTooling('aif-verify', verifySkill, { readOnly: true });
   assert.ok(
-    verifySkill.includes('Bash(ai-factory spec pin --check *)') && !verifySkill.includes('Bash(ai-factory spec *)'),
-    'aif-verify must authorize read-only spec commands only (pin --check, never pin writes)',
+    verifySkill.includes('Bash(ai-factory spec pin --check *)') &&
+      verifySkill.includes('Bash(ai-factory spec trace *)') &&
+      verifySkill.includes('Bash(ai-factory spec status *)') &&
+      !verifySkill.includes('Bash(ai-factory spec *)'),
+    'aif-verify must authorize read-only spec commands only (check, pin --check, hash, trace, status — never pin writes)',
   );
   const verifyOwnership = read('skills/aif-verify/references/CONTEXT-GATES-AND-OWNERSHIP.md');
   const verifyConsistency = read('skills/aif-verify/references/VERIFY-CONSISTENCY.md');

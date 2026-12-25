@@ -267,7 +267,7 @@ async function resolvePlanEntrypoint(
     if (relFromPlans.length > 1) {
       const validUltraChild =
         relFromPlans.length === 2 &&
-        (relFromPlans[1].toLowerCase() === 'index.md' || planStat.isDirectory());
+        relFromPlans[1].toLowerCase() === 'index.md';
       if (!validUltraChild) {
         throw new Error(
           `Refusing to target nested plan file "${planRel}": target the ultra bundle directory or its index.md entrypoint instead.`,
@@ -740,6 +740,14 @@ export async function pinPlanSpecContext(
       if (slug) allowedContextNames.add(slug);
       const mappedId = contextFileToId.get(base);
       if (mappedId) allowedContextNames.add(mappedId);
+      const fmId = specByRel.get(pinnedEntry.file)?.fm?.id?.replace(/^spec-/i, '').toLowerCase();
+      if (fmId) {
+        allowedContextNames.add(fmId);
+        logDebug('[FIX] Registered frontmatter id for scoped overview row filtering', {
+          file: pinnedEntry.file,
+          fmId,
+        });
+      }
 
       const content = specByRel.get(pinnedEntry.file)?.content;
       if (!content) continue;

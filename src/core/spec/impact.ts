@@ -107,6 +107,23 @@ export async function analyzeSpecImpact(
   const matchedArtifactIds = new Set<string>();
   const matchedPlanSpecFiles = new Set<string>();
 
+  const recordContextEntryImpact = (entry: (typeof entries)[number]): void => {
+    const baseLower = path.basename(entry.rel).toLowerCase();
+    const mappedContextId = contextFileToId.get(baseLower);
+    const fmIdNormalized = entry.fm?.id?.replace(/^spec-/i, '').toLowerCase();
+    if (entry.slug) matchedContextNames.add(entry.slug);
+    if (mappedContextId) matchedContextNames.add(mappedContextId);
+    if (fmIdNormalized) {
+      matchedContextNames.add(fmIdNormalized);
+      logDebug('[FIX] Registered frontmatter id for impact context matching', {
+        file: entry.rel,
+        fmIdNormalized,
+      });
+    }
+    for (const id of entry.declaredIds) matchedIds.add(id);
+    for (const capId of entry.referencedCapIds) matchedIds.add(capId);
+  };
+
   for (const entry of entries) {
     const baseLower = path.basename(entry.rel).toLowerCase();
     const mappedContextId = contextFileToId.get(baseLower);
@@ -150,10 +167,7 @@ export async function analyzeSpecImpact(
         matchedIds.add(needleUpper);
       }
       if (isArtifactSelectorMatch && !entry.isOverview) {
-        if (entry.slug) matchedContextNames.add(entry.slug);
-        if (mappedContextId) matchedContextNames.add(mappedContextId);
-        for (const id of entry.declaredIds) matchedIds.add(id);
-        for (const capId of entry.referencedCapIds) matchedIds.add(capId);
+        recordContextEntryImpact(entry);
       }
     }
   }
@@ -189,12 +203,7 @@ export async function analyzeSpecImpact(
   for (const dep of dependentEntries) {
     matchedPlanSpecFiles.add(dep.rel);
     if (!isSpecIdTarget && !dep.isOverview) {
-      const baseLower = path.basename(dep.rel).toLowerCase();
-      const mappedContextId = contextFileToId.get(baseLower);
-      if (dep.slug) matchedContextNames.add(dep.slug);
-      if (mappedContextId) matchedContextNames.add(mappedContextId);
-      for (const id of dep.declaredIds) matchedIds.add(id);
-      for (const capId of dep.referencedCapIds) matchedIds.add(capId);
+      recordContextEntryImpact(dep);
     }
   }
 

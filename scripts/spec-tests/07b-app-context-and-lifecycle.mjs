@@ -28,7 +28,7 @@ export async function runPart7b(ctx) {
   } = ctx;
   const { writeOverview, writeContext } = createSpecFixtures(ctx);
   const { evaluatePlanSpecPinRef } = await import('../../dist/core/spec/plan-scan.js');
-  const { checkPlanSpecPins, isActiveSpecContent, parseSpecFrontmatter } = await import('../../dist/core/spec.js');
+  const { analyzeSpecImpact, checkPlanSpecPins, isActiveSpecContent, parseSpecFrontmatter } = await import('../../dist/core/spec.js');
 
   // 60. Trailing spaces/tabs are stripped linearly: /[ \t]+$/ restarted at every position of a
   // long run (100k spaces took seconds). Budget is generous for slow CI.
@@ -903,4 +903,286 @@ depends_on: [spec-overview]
   assert.ok(lateMarkerAppendix.includes('SPEC-APP-INV-001'),
     'A marker after section content must not retroactively mark the section reference-only');
 
+  // 78. Indented ### subsections inside a changelog bullet must stay in the normalized hash and fail spec check.
+  const indentedSubChangelogDir = path.join(TEMP_DIR, 'indented-changelog-sub');
+  ensureSpecProject(indentedSubChangelogDir);
+  const changelogBaseOverview = `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 5. Master Scope Register <!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+
+## 8. Spec Changelog <!-- aif:section:changelog -->
+- 1.0.0: Initial release
+  ### Unexpected Subsection
+`;
+  const changelogMutatedOverview = `${changelogBaseOverview}  - extra text under subsection\n`;
+  assert.notEqual(
+    computeSpecHash(changelogBaseOverview),
+    computeSpecHash(changelogMutatedOverview),
+    'An indented ### subsection inside Spec Changelog must keep the section in the normalized SHA-256 hash',
+  );
+  writeSpecFile(indentedSubChangelogDir, '00-overview.md', changelogBaseOverview);
+  const indentedSubCheck = await checkSpecs(indentedSubChangelogDir);
+  assert.ok(
+    indentedSubCheck.findings.some(f => f.code === 'spec-changelog-unexpected-content'),
+    `An indented ### subsection inside Spec Changelog must fail spec check, got: ${JSON.stringify(indentedSubCheck.findings)}`,
+  );
+
+  // 79. Ultra bundle directory whose index.md symlinks to a non-index file must be rejected by pinPlanSpecContext.
+  const indexSymlinkDir = path.join(TEMP_DIR, 'ultra-index-symlink');
+  ensureSpecProject(indexSymlinkDir);
+  writeSpecFile(indexSymlinkDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 5. Master Scope Register <!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+`);
+  const bundleDir = path.join(indexSymlinkDir, '.ai-factory/plans/sample-bundle');
+  fs.mkdirSync(bundleDir, { recursive: true });
+  const phaseTarget = path.join(bundleDir, 'phase-01.md');
+  fs.writeFileSync(phaseTarget, '<!-- aif:plan-mode:ultra -->\n# Phase 1\n');
+  let ultraIndexSymlinkOk = false;
+  try {
+    fs.symlinkSync(phaseTarget, path.join(bundleDir, 'index.md'));
+    ultraIndexSymlinkOk = true;
+  } catch (err) {
+    console.warn(`WARN: symlink unavailable (${err.code ?? err.message}); skipping ultra index symlink pin test`);
+  }
+  if (ultraIndexSymlinkOk) {
+    await assert.rejects(
+      () => pinPlanSpecContext(indexSymlinkDir, '.ai-factory/plans/sample-bundle'),
+      /Refusing to target nested plan file/,
+      'An ultra bundle whose index.md symlinks to a non-index file must be rejected',
+    );
+  }
+
+  // 80. Mixed positive/negative bullet lines must still scan indented sub-bullets, while pure
+  // negative bullets keep suppressing their children and do not mutate task state.
+  const mixedBulletDir = path.join(TEMP_DIR, 'mixed-negative-bullet-sub');
+  ensureSpecProject(mixedBulletDir);
+  writeSpecFile(mixedBulletDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 5. Master Scope Register <!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-CORE-CAP-001\` | Core | Primary flow | \`[MVP]\` | \`SPEC-CORE-REQ-001\` | N/A | M1 |
+| \`SPEC-CORE-CAP-002\` | Core | Forbidden OAuth | \`[Out of Scope]\` | N/A | N/A | Later |
+| \`SPEC-CORE-CAP-003\` | Core | Forbidden SSO | \`[Out of Scope]\` | N/A | N/A | Later |
+`);
+  writeSpecFile(mixedBulletDir, '01-core.md', `---
+id: spec-core
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## Behavioral Requirements <!-- aif:section:requirements -->
+- \`SPEC-CORE-REQ-001\` [MVP]: Validate local password credentials.
+
+## Acceptance Criteria <!-- aif:section:acceptance-criteria -->
+| AC ID | Requirement | Given | When | Then | Priority |
+|---|---|---|---|---|---|
+| \`SPEC-CORE-AC-001\` | \`SPEC-CORE-REQ-001\` | User | Password login | Succeeds | P0 |
+`);
+  const mixedPlanContent = `# Core Feature Plan
+
+## Tasks
+- [x] Task 1: Primary auth (do not implement SPEC-CORE-CAP-002)
+  - Enforce SPEC-CORE-REQ-001 and SPEC-CORE-AC-001
+  - Accidentally keep legacy fallback for SPEC-CORE-CAP-002
+- [x] Do not implement SPEC-CORE-CAP-003
+  - Should remain ignored even on sub-bullet (SPEC-CORE-CAP-003)
+1. Do not implement SPEC-CORE-CAP-003
+   - Numbered pure-negative child stays ignored (SPEC-CORE-CAP-003)
+`;
+  writePlanFile(mixedBulletDir, 'mixed-bullet.md', mixedPlanContent);
+  await pinPlanSpecContext(mixedBulletDir, '.ai-factory/plans/mixed-bullet.md');
+  const mixedTrace = await traceSpecs(mixedBulletDir);
+  const cap001 = mixedTrace.capabilities.find(c => c.capId === 'SPEC-CORE-CAP-001');
+  assert.equal(cap001?.coverage, 'covered', 'Indented sub-bullets under mixed positive/negative task must count toward CAP coverage');
+  assert.equal(cap001?.implementationState, 'done', 'Done mixed task with indented SPEC-CORE-REQ-001/AC-001 must count as done');
+  const mixedCheck = await checkSpecs(mixedBulletDir);
+  assert.ok(
+    mixedCheck.findings.some(f => f.code === 'spec-scope-leak' && f.id === 'SPEC-CORE-CAP-002'),
+    `Indented scope leak under mixed positive/negative bullet must still be flagged, got: ${JSON.stringify(mixedCheck.findings)}`,
+  );
+  assert.ok(
+    !mixedCheck.findings.some(f => f.id === 'SPEC-CORE-CAP-003'),
+    `Indented sub-bullet under pure negative checkbox must stay suppressed, got: ${JSON.stringify(mixedCheck.findings)}`,
+  );
+
+  // 81. Scoped pin --context must match overview rows using normalized frontmatter.id even when
+  // filename differs from the context name and 00-overview.md has no file link in Context.
+  const fmIdPinDir = path.join(TEMP_DIR, 'pin-context-fmid');
+  ensureSpecProject(fmIdPinDir);
+  writeSpecFile(fmIdPinDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 5. Master Scope Register <!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Auth | Token auth | \`[MVP]\` | N/A | N/A | M1 |
+| \`SPEC-BILLING-CAP-001\` | Billing | Invoices | \`[MVP]\` | \`SPEC-BILLING-REQ-001\` | N/A | M2 |
+`);
+  writeSpecFile(fmIdPinDir, '99-custom.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## Behavioral Requirements <!-- aif:section:requirements -->
+- \`SPEC-AUTH-REQ-001\` [MVP]: Require bearer token.
+`);
+  writePlanFile(fmIdPinDir, 'auth-custom.md', `# Auth Custom Plan\n\n## Tasks\n- [ ] Implement SPEC-AUTH-REQ-001\n`);
+  await pinPlanSpecContext(fmIdPinDir, '.ai-factory/plans/auth-custom.md', { contexts: ['spec-auth'] });
+  const pinnedCustomContent = fs.readFileSync(path.join(fmIdPinDir, '.ai-factory/plans/auth-custom.md'), 'utf8');
+  assert.ok(
+    pinnedCustomContent.includes('SPEC-AUTH-CAP-001'),
+    `Scoped pin --context using frontmatter id (spec-auth) must include SPEC-AUTH-CAP-001 from overview, got:\n${pinnedCustomContent}`,
+  );
+  assert.ok(
+    !pinnedCustomContent.includes('SPEC-BILLING-CAP-001'),
+    'Scoped pin --context must still exclude unrelated Billing overview capabilities',
+  );
+
+  // 82. auditArtifacts must pass knownSpecFiles into parsePlanSpecContext so lenient ## Spec Context
+  // references without inline Version/Status/SHA256 metadata satisfy the orphan-spec check.
+  const lenientAuditDir = path.join(TEMP_DIR, 'audit-lenient-known-specs');
+  ensureSpecProject(lenientAuditDir);
+  writeSpecFile(lenientAuditDir, '01-auth.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## Behavioral Requirements <!-- aif:section:requirements -->
+- \`SPEC-AUTH-REQ-001\` [MVP]: Authenticate session tokens.
+`);
+  writePlanFile(lenientAuditDir, 'lenient-plan.md', `# Auth Plan
+
+## Spec Context
+- .ai-factory/specs/01-auth.md
+
+## Tasks
+- [ ] Implement session token auth
+`);
+  const { auditArtifacts } = await import('../../dist/core/artifact-audit.js');
+  const lenientAuditReport = await auditArtifacts(lenientAuditDir);
+  assert.ok(
+    !lenientAuditReport.findings.some(f => f.id === 'spec-auth' && /not referenced|unreferenced|orphan/i.test(f.message)),
+    `Lenient ## Spec Context reference to known spec 01-auth.md must prevent orphan warning, got: ${JSON.stringify(lenientAuditReport.findings)}`,
+  );
+
+  // 83. analyzeSpecImpact must register normalized frontmatter.id for both directly matched specs
+  // and transitive dependents when filename differs from the Context column in 00-overview.md.
+  const fmImpactDir = path.join(TEMP_DIR, 'impact-context-fmid');
+  ensureSpecProject(fmImpactDir);
+  writeSpecFile(fmImpactDir, '00-overview.md', `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 5. Master Scope Register <!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+| \`SPEC-AUTH-CAP-001\` | Auth | Token auth | \`[MVP]\` | N/A | N/A | M1 |
+| \`SPEC-BILLING-CAP-001\` | Billing | Invoices | \`[MVP]\` | N/A | N/A | M2 |
+`);
+  writeSpecFile(fmImpactDir, '99-custom.md', `---
+id: spec-auth
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## Behavioral Requirements <!-- aif:section:requirements -->
+- \`SPEC-AUTH-REQ-001\` [MVP]: Require bearer token.
+`);
+  writeSpecFile(fmImpactDir, '98-dep.md', `---
+id: spec-billing
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+depends_on: [spec-auth]
+---
+<!-- aif:spec-mode:modular -->
+## Behavioral Requirements <!-- aif:section:requirements -->
+- \`SPEC-BILLING-REQ-001\` [MVP]: Record invoices.
+`);
+  const fmImpact = await analyzeSpecImpact(fmImpactDir, 'spec-auth');
+  assert.ok(
+    fmImpact.affectedCapabilities.includes('SPEC-AUTH-CAP-001'),
+    `analyzeSpecImpact(spec-auth) must include SPEC-AUTH-CAP-001 via frontmatter.id, got: ${JSON.stringify(fmImpact)}`,
+  );
+  assert.ok(
+    fmImpact.affectedCapabilities.includes('SPEC-BILLING-CAP-001'),
+    `analyzeSpecImpact(spec-auth) must include transitive dependent SPEC-BILLING-CAP-001 via frontmatter.id, got: ${JSON.stringify(fmImpact)}`,
+  );
+
+  // 84. 4-space indented H1/H2 headings inside a changelog bullet must also keep the section
+  // in the normalized SHA-256 hash and fail spec check.
+  const indentedH2ChangelogDir = path.join(TEMP_DIR, 'indented-changelog-h2');
+  ensureSpecProject(indentedH2ChangelogDir);
+  const changelogH2Overview = `---
+id: spec-overview
+type: spec
+status: accepted
+version: 1.0.0
+owners: [product]
+---
+<!-- aif:spec-mode:modular -->
+## 5. Master Scope Register <!-- aif:section:scope-register -->
+| Cap ID | Context | Item | Status | Linked Reqs | Extension Contract | Target Milestone |
+|---|---|---|---|---|---|---|
+
+## 8. Spec Changelog <!-- aif:section:changelog -->
+- 1.0.0: Initial release
+    ## Unexpected Indented H2
+`;
+  const changelogH2Mutated = `${changelogH2Overview}    - nested change\n`;
+  assert.notEqual(
+    computeSpecHash(changelogH2Overview),
+    computeSpecHash(changelogH2Mutated),
+    'A 4-space indented ## heading inside Spec Changelog must keep the section in the normalized SHA-256 hash',
+  );
+  writeSpecFile(indentedH2ChangelogDir, '00-overview.md', changelogH2Overview);
+  const indentedH2Check = await checkSpecs(indentedH2ChangelogDir);
+  assert.ok(
+    indentedH2Check.findings.some(f => f.code === 'spec-changelog-unexpected-content'),
+    `A 4-space indented ## heading inside Spec Changelog must fail spec check, got: ${JSON.stringify(indentedH2Check.findings)}`,
+  );
 }

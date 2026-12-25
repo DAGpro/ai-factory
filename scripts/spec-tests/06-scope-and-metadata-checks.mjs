@@ -1525,4 +1525,16 @@ version: 1.0.0
     supersedeOrphanCheck.findings.some(f => f.code === 'spec-invalid-supersedes' && f.id === 'spec-old'),
     `A superseded artifact with no supersede link in either direction must fail, got: ${JSON.stringify(supersedeOrphanCheck.findings)}`,
   );
+  writeSpecFile(supersedeDirectionDir, '01-auth.md', replacementSpec.replace('supersedes: [spec-old]', 'supersedes: [spec-old, spec-typo]'));
+  const activeBadSupersedesCheck = await checkSpecs(supersedeDirectionDir);
+  assert.ok(
+    activeBadSupersedesCheck.findings.some(f => f.code === 'spec-invalid-supersedes' && f.id === 'spec-auth'),
+    `An active replacement declaring an unknown supersedes target must fail, got: ${JSON.stringify(activeBadSupersedesCheck.findings)}`,
+  );
+  writeSpecFile(supersedeDirectionDir, '01-auth.md', replacementSpec.replace('supersedes: [spec-old]', 'supersedes: [spec-auth]'));
+  const activeSelfSupersedesCheck = await checkSpecs(supersedeDirectionDir);
+  assert.ok(
+    activeSelfSupersedesCheck.findings.some(f => f.code === 'spec-invalid-supersedes' && f.id === 'spec-auth'),
+    `An active spec declaring self-supersedes must fail, got: ${JSON.stringify(activeSelfSupersedesCheck.findings)}`,
+  );
 }

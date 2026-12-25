@@ -1857,18 +1857,20 @@ function validateFrontmatterGraph(context: FrontmatterGraphContext): void {
           message: `Spec "${id}" has status: superseded but neither it nor any replacement declares a supersedes target.`,
         });
       }
-      for (const targetId of fm.supersedes) {
-        if (targetId === id || !frontmatterGraph.has(targetId)) {
-          const line = ownerContent ? findFrontmatterFieldLine(ownerContent, 'supersedes', targetId) : undefined;
-          findings.push({
-            level: 'fail',
-            ...ownerFileProp,
-            ...(line !== undefined ? { line } : {}),
-            id,
-            code: 'spec-invalid-supersedes',
-            message: `Spec "${id}" supersedes invalid/unknown target "${targetId}".`,
-          });
-        }
+    }
+
+    // Validate supersedes targets on both retired specs and active replacements (documented direction).
+    for (const targetId of fm.supersedes) {
+      if (targetId === id || !frontmatterGraph.has(targetId)) {
+        const line = ownerContent ? findFrontmatterFieldLine(ownerContent, 'supersedes', targetId) : undefined;
+        findings.push({
+          level: 'fail',
+          ...ownerFileProp,
+          ...(line !== undefined ? { line } : {}),
+          id,
+          code: 'spec-invalid-supersedes',
+          message: `Spec "${id}" supersedes invalid/unknown target "${targetId}".`,
+        });
       }
     }
   }

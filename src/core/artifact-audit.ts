@@ -6,8 +6,9 @@ import { inspectFrontmatterObject } from '../utils/frontmatter.js';
 import { compareCodePoints } from './spec/markdown.js';
 import { detectDependencyCycles } from './spec/frontmatter.js';
 import { isInsideProject } from './spec/paths.js';
+import { logDebug } from './spec/log.js';
 import { parsePlanSpecContext } from './spec/plan-scan.js';
-import { resolveSpecPaths, resolveSpecProjectRoot } from './spec/discovery.js';
+import { discoverSpecFiles, resolveSpecPaths, resolveSpecProjectRoot } from './spec/discovery.js';
 
 // Artifact graph audit: reads lightweight YAML frontmatter from markdown artifacts and reports
 // broken relations, duplicate IDs, orphan specs and dependency cycles. Paths come from
@@ -432,6 +433,25 @@ export async function auditArtifacts(
   );
   const artifacts: ArtifactRecord[] = [];
   const implicitSpecRefs = new Set<string>();
+  const knownSpecFiles = new Set<string>();
+  if (specPaths && await fs.pathExists(specPaths.specsDir)) {
+    const discoveredSpecs = await discoverSpecFiles(canonicalProjectDir, specPaths.specsDir).catch(err => {
+      logDebug('[FIX] Failed to discover known spec files during artifact audit', {
+        specsDir: specPaths.specsDir,
+        error: err instanceof Error ? err.message : String(err),
+      });
+      return null;
+    });
+    if (discoveredSpecs) {
+      for (const specAbs of discoveredSpecs.contentsByPath.keys()) {
+        const rel = normalizeRelPath(canonicalProjectDir, specAbs);
+        if (rel) knownSpecFiles.add(rel);
+      }
+      logDebug('[FIX] Loaded known spec files for plan Spec Context resolution', {
+        count: knownSpecFiles.size,
+      });
+    }
+  }
   const frontmatterFindings: ArtifactAuditFinding[] = [];
   let markdownWithoutMetadata = 0;
   const normalizeForCompare = (value: string): string => {
@@ -471,7 +491,7 @@ export async function auditArtifacts(
       artifactType !== 'requirement' &&
       artifactType !== 'requirements'
     ) {
-      for (const ref of parsePlanSpecContext(content)) {
+      for (const ref of parsePlanSpecContext(content, { knownSpecFiles })) {
         const raw = ref.specFile.replaceAll('\\', '/');
         // Refs are conventionally project-root-relative, but a plan may write them relative to
         // its own directory; register both canonical forms so the orphan check is not fooled by

@@ -203,13 +203,16 @@ function splitIntoClauses(line: string): string[] {
   // collapsing, every run is one character and the same regex is linear. Clauses only feed
   // classification and token extraction, so the lost spacing carries no meaning.
   line = line.replace(/\s+/g, ' ');
+  // Do not treat the `.` in a leading numbered list marker (`1. ...`) as a sentence boundary,
+  // otherwise `"1. Do not implement X"` splits into `["1", "Do not implement X"]`.
+  const leadingNumMarkerEnd = line.match(/^\s*\d+\.(?=\s|$)/)?.[0].length ?? 0;
   const clauses: string[] = [];
   let last = 0;
   CLAUSE_SPLIT_RE.lastIndex = 0;
   // Precompute sentence boundaries and modal positions once. The per-separator tail check
   // used to rescan the rest of the line, which is quadratic on crafted ` and ` runs.
   const sentenceBoundaries: number[] = [];
-  for (let i = 0; i < line.length; i += 1) {
+  for (let i = leadingNumMarkerEnd; i < line.length; i += 1) {
     const ch = line[i];
     if (ch === '.' || ch === '!' || ch === '?' || ch === ';') sentenceBoundaries.push(i);
   }
@@ -220,6 +223,7 @@ function splitIntoClauses(line: string): string[] {
   }
   let match: RegExpExecArray | null;
   while ((match = CLAUSE_SPLIT_RE.exec(line)) !== null) {
+    if (match.index < leadingNumMarkerEnd) continue;
     const separator = match[1];
     if (/^(?:,?\s*)(?:and)\s*$/i.test(separator)) {
       const tailStart = match.index + separator.length;
@@ -468,15 +472,27 @@ function scanPositivePlanBodyLine(
   const checkboxMatch = activeLine.match(/^\s*[-*+]\s+\[([ xX])\]/);
   const { isNegative, positivePrefix } = splitPositivePrefixBeforeNegative(activeLine);
   if (isNegative) {
-    if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(activeLine)) {
-      state.negativeBulletIndent = indent;
-    }
-    if (!state.inTaskSection && (state.outOfSectionCheckboxIndent === null || indent <= state.outOfSectionCheckboxIndent)) {
-      state.outOfSectionCheckboxIndent = null;
-    }
-    if (!positivePrefix.trim()) {
+    // Only suppress children and skip task-state updates when no positive content remains after
+    // stripping the list/checkbox prefix; mixed lines like `- [x] Flow (do not implement X)` still
+    // govern their indented sub-bullets.
+    const positiveContent = positivePrefix
+      .replace(/^\s*(?:[-*+]|\d+[.)])(?:\s+\[[ xX]\])?(?:\s+|$)/, '')
+      .trim();
+    if (!positiveContent) {
+      if (/^\s*(?:[-*+]|\d+[.)])\s+/.test(activeLine)) {
+        state.negativeBulletIndent = indent;
+      }
+      if (!state.inTaskSection && (state.outOfSectionCheckboxIndent === null || indent <= state.outOfSectionCheckboxIndent)) {
+        state.outOfSectionCheckboxIndent = null;
+      }
+      logDebug('[FIX] Suppressing pure negative plan bullet and indented children', { lineNo, indent });
       return false;
     }
+    logDebug('[FIX] Keeping positive content and children for mixed negative plan bullet', {
+      lineNo,
+      indent,
+      positiveContent,
+    });
   }
 
   if (checkboxMatch) {

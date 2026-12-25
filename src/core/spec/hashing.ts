@@ -118,7 +118,7 @@ export function isStructuredChangelogLines(lines: string[]): boolean {
       previousWasEntry = true;
       continue;
     }
-    if (previousWasEntry && /^\s+\S/.test(raw)) continue;
+    if (previousWasEntry && /^\s+\S/.test(raw) && !/^#{1,6}\s+/.test(trimmed)) continue;
     return false;
   }
 
