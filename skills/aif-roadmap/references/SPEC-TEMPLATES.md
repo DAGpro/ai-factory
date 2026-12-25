@@ -40,6 +40,7 @@ affects: []
 - **Rejected Legacy Patterns:** [Specific anti-patterns from named competitors/legacy systems explicitly avoided]
 - **Architecture Alignment Note:** [Matches `ARCHITECTURE.md` / Suggests updating `/aif-architecture` for updated contexts]
 - **Early Security Gate Trigger:** [Yes/No — contexts with user input, UI, uploads, or auth requiring `/aif-security-checklist` on first delivery milestones]
+- **Research Sources:** [Relative markdown links to consumed `/aif-explore` research bundles, or `N/A — research declined by user` / `N/A — focused/user-specified scope`]
 
 ### Market Landscape & Competitor Pain-Point Matrix
 <!-- For internal tools, CLIs, or user-supplied specs where competitive analysis does not apply, record "N/A — focused/user-specified scope". -->

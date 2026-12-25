@@ -772,6 +772,7 @@ SKILLS_DOC="$ROOT_DIR/docs/skills.md"
 CONFIGURATION_DOC="$ROOT_DIR/docs/configuration.md"
 RESEARCH_DOC="$ROOT_DIR/docs/research.md"
 PLAN_FILES_DOC="$ROOT_DIR/docs/plan-files.md"
+SPECS_DOC="$ROOT_DIR/docs/specs.md"
 GETTING_STARTED_DOC="$ROOT_DIR/docs/getting-started.md"
 PLAN_POLISHER="$ROOT_DIR/subagents/claude/agents/plan-polisher.md"
 CODEX_PLAN_POLISHER="$ROOT_DIR/subagents/codex/agents/plan-polisher.toml"
@@ -950,6 +951,23 @@ if [[ -f "$AIF_EXPLORE_ULTRA_REF" ]] \
     pass "ultra research stays opt-in, adaptive, discoverable, and drift-compatible"
 else
     fail "ultra research producer/consumer contract missing"
+fi
+
+if grep -Fq 'references/SPEC-RESEARCH-HANDOFF.md' "$AIF_ROADMAP_SKILL" \
+   && grep -Fq 'Research Sources' "$AIF_ROADMAP_SKILL" \
+   && grep -Fq 'Research Completeness Offer' "$SPECS_DOC" \
+   && grep -Fq 'Research delegation (`ultra init`)' "$SKILLS_DOC" \
+   && grep -Fq '## Roadmap Handoff' "$RESEARCH_DOC" \
+   && grep -Fq 'delegated `/aif-roadmap ultra` research briefs' "$WORKFLOW_DOC" \
+   && grep -Fq '## Roadmap Handoff' "$PLAN_FILES_DOC" \
+   && grep -Fq 'delegated `/aif-roadmap` research brief' "$AIF_EXPLORE_SKILL" \
+   && grep -Fq 'user-only `/aif-explore`' "$AIF_ROADMAP_SKILL" \
+   && grep -Fq 'Research for /aif-roadmap ultra (Mode U1).' "$AIF_EXPLORE_SKILL" \
+   && grep -Fq '## Optional Roadmap Handoff' "$AIF_EXPLORE_ULTRA_REF" \
+   && grep -Fq 'If a Roadmap Handoff was requested' "$AIF_EXPLORE_ULTRA_REF"; then
+    pass "roadmap research offer delegates to explore and consumes the Roadmap Handoff contract"
+else
+    fail "roadmap/explore research delegation or Roadmap Handoff docs contract missing"
 fi
 
 RESEARCH_DRIFT_CONSUMERS=(

@@ -69,6 +69,7 @@ const ROADMAP_REFS = [
   'SPEC-EARS-AND-GWT.md',
   'SPEC-TEMPLATES.md',
   'SPEC-UPDATE-AND-AUDIT.md',
+  'SPEC-RESEARCH-HANDOFF.md',
 ];
 
 function read(relPath) {
