@@ -2,6 +2,7 @@ import path from 'path';
 import fs from 'fs-extra';
 import type { SpecFrontmatter, SpecImpactReport } from './types.js';
 import {
+  assertDiscoveredSpecsReadable,
   collectActivePlanFiles,
   compareCodePoints,
   discoverSpecFiles,
@@ -36,10 +37,7 @@ export async function analyzeSpecImpact(
   const paths = await resolveSpecPaths(canonicalRoot, specsDirOverride);
   const specsDirRel = normalizeRelPath(canonicalRoot, paths.specsDir);
   const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
-  if (discovered.escapedFiles.length > 0) {
-    const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
-    throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
-  }
+  assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'analyzeSpecImpact');
 
   const cleanTarget = target.trim();
   const targetAbs = path.resolve(canonicalRoot, cleanTarget);
@@ -299,7 +297,8 @@ export async function analyzeSpecImpact(
     matchedArtifacts.length > 0 ||
     affectedCaps.size > 0 ||
     affectedReqs.size > 0 ||
-    affectedAcs.size > 0;
+    affectedAcs.size > 0 ||
+    affectedPlans.size > 0;
 
   logDebug('Completed spec downstream impact analysis', {
     target: cleanTarget,

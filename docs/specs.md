@@ -32,7 +32,7 @@
 AI Factory 2.x previously documented `paths.specs` as an unused placeholder for archived plans. Before writing to `paths.specs`, `/aif-roadmap ultra` inspects existing files (preferring exact `ai-factory spec check --dir <paths.specs> --json` findings when the CLI is available, with manual inspection as fallback):
 - Active Domain-Driven Specification artifacts require **both** `<!-- aif:spec-mode:modular -->` (once outside fenced code blocks) **and** valid YAML frontmatter `type: spec` (`is_active_spec`), with a valid `status` (`draft`, `accepted`, or `superseded`) and section anchors (`<!-- aif:section:... -->`).
 - `status` governs downstream authority: `accepted` is binding, `draft` triggers `WARN [spec-draft]` (blocking under `workflow.spec_policy: required`), and `superseded` is historical-only.
-- Unmarked markdown files (such as legacy archived plans) trigger a stop in `/aif-roadmap ultra` and ask the user whether to preserve them untouched alongside, relocate/archive them first, or configure a different `paths.specs` directory — `/aif-roadmap ultra` never overwrites or deletes unrecognized files. When `paths.specs` contains only unmarked legacy files with no active specs, `ai-factory spec check` treats the spec suite as inactive (`WARN [spec-inactive-dir]`). A file that carries the modular marker but has invalid or non-spec YAML frontmatter is a broken spec, not a legacy file, and fails as `FAIL [spec-invalid-frontmatter]`.
+- Unmarked markdown files (such as legacy archived plans) trigger a stop in `/aif-roadmap ultra` and ask the user whether to preserve them untouched alongside, relocate/archive them first, or configure a different `paths.specs` directory — `/aif-roadmap ultra` never overwrites or deletes unrecognized files. When `paths.specs` contains only unmarked legacy files with no active specs, `ai-factory spec check` treats the spec suite as inactive (`WARN [spec-inactive-dir]`, or `FAIL` under `workflow.spec_policy: required`). A file that carries the modular marker but has invalid or non-spec YAML frontmatter is a broken spec, not a legacy file, and fails as `FAIL [spec-invalid-frontmatter]`.
 
 ## Pre-Spec Discovery & Three-Layer Methodology
 
@@ -72,13 +72,93 @@ When `paths.specs` is active, specifications feed straight into the standard AI 
 - **Planning (`/aif-plan`, `/aif-improve`)**: Records `## Spec Context` in the plan entrypoint with spec file paths (`00-overview.md` and relevant `<NN>-<context>.md` plus transitive `depends_on`), version, status, normalized `SHA256` (via `ai-factory spec pin`, `ai-factory spec hash`, or the bundled zero-dependency `spec-hash.mjs` helper, excluding `Spec Changelog` / `<!-- aif:section:changelog -->` and volatile metadata; or `SHA256: unverified` when no hash tool is available), `In-Scope Requirements`, `Extension Points Reserved`, `Deferred (Backlog)`, and `Excluded (Out of Scope)` (without duplicating full spec prose). Missing behavioral/data/NFR rules (or `status: draft` under `workflow.spec_policy: required`) trigger `ERROR [spec-gap]` (`blocker: spec-gap` in `HANDOFF_MODE=1`) instead of silent assumptions; `/aif-improve` preserves `## Spec Context` and emits `WARN [spec-drift]` / `WARN [spec-unpinned]` if live specs changed or pins are unverified.
 - **Implementation (`/aif-implement`)**: Treats plan `## Spec Context` as committed scope, reads live `paths.specs` as read-only contract context, emits `WARN [spec-drift]` if normalized spec `SHA256` changed after planning (`WARN [spec-draft]` if still `draft`), and stops on `ERROR [spec-gap]` or `[Backlog]` / `[Out of Scope]` conflicts rather than guessing.
 - **Verification & Review (`/aif-verify`, `/aif-review`)**: `/aif-verify` runs a read-only **Spec Gate** and Spec Traceability Matrix checking `SPEC-*` coverage, extension-point hooks, NFRs (including list pagination), `[Backlog]` deferral, and `[Out of Scope]` leakage; `/aif-review` cross-checks changes against `accepted` `paths.specs` invariants, NFRs, `[Backlog]` deferral, and `[Out of Scope]` exclusions in its context gates. When a gate fails due to a spec gap or drift requiring `/aif-roadmap ultra`, `aif-gate-result` routes `suggested_next.command` to `"/aif-roadmap"` with `/aif-roadmap ultra` details in `suggested_next.reason`. Deterministic CLI helpers `ai-factory spec hash|check|status|trace|pin|impact` resolve the enclosing project root from subdirectories and support `workflow.spec_policy: required` enforcement, `Target Milestone` alignment, and offline plan drift checks:
-  - `spec hash` / `spec status` verify digests and print a read-only coverage summary. `spec hash --json` reports the normalization contract version (`normalization: v1`), and pinned `## Spec Context` lines record it as `Norm: v1` so a future normalization change is distinguishable from a content change.
+  - `spec hash` / `spec status` verify digests and print a read-only coverage summary. `spec hash --json` reports the normalization contract version (`normalization: v2`), and pinned `## Spec Context` lines record it as `Norm: v2` so a future normalization change is distinguishable from a content change.
   - `spec check` audits specifications (structure, SHA-256 pins, AC metadata, orphan requirements and extension contracts, Contexts Map entries/status, scope-register context names, `affects` integrity, frontmatter owners/version/updated, ROADMAP `Specs:` references, plan guardrails); `--format github` emits CI annotations with `line=` when known, `--fail-on` promotes specific finding codes, and `[Backlog]`/`[Out of Scope]` task leaks are reported as `spec-scope-leak`.
-  - `spec trace` builds `CAP`→`REQ`→`AC`→Plan coverage (`--format text|json|markdown|mermaid`, `--milestone <m>`, `--planned-only` for incremental milestone CI gates, milestone aggregates, and `[x]` completion state).
-  - `spec pin` deterministically writes `## Spec Context`; `pin --check` / `--all-plans` verifies it for CI, matching `spec check` policy by exempting standalone `PLAN.md`/`FIX_PLAN.md` and enforcing missing-context checks under `required` or `--strict` (under `recommended`, a missing `## Spec Context` stays a `spec check` warning). It refuses to drop missing, inactive, superseded, or unselected (after an explicit `--specs`/`--context` selection) `## Spec Context` references unless `--prune` is passed, rejects specs without a valid frontmatter `status`, and warns `spec-pin-missing-version` / `spec-scope-leak` instead of silently pinning fallback metadata; `Deferred (Backlog)` and `Excluded (Out of Scope)` stay overview-wide guardrails even under `--context`.
+  - `spec trace` builds `CAP`→`REQ`→`AC`→Plan coverage (`--format text|json|markdown|mermaid`, `--milestone <m>`, `--planned-only` for incremental milestone CI gates, milestone aggregates, and `[x]` completion state; `--strict` exits non-zero on incomplete MVP/EXT coverage or plan leaks). Without `--strict` the report is advisory (exit 0) even under `workflow.spec_policy: required`; `--strict` is the CI gate. `--planned-only` hides MVP capabilities that have no plan yet from the partial-coverage gap count, but still reports unlinked capabilities (no REQ/AC) and scope leaks.
+  - `spec pin` deterministically writes `## Spec Context` (`--dry-run` previews the generated block without writing); `pin --check` / `--all-plans` verifies it for CI, matching `spec check` policy by exempting standalone `PLAN.md`/`FIX_PLAN.md` and enforcing missing-context checks under `required` or `--strict` (under `recommended`, a missing `## Spec Context` stays a `spec check` warning). It refuses to drop missing, inactive, superseded, or unselected (after an explicit `--specs`/`--context` selection) `## Spec Context` references unless `--prune` is passed, rejects specs without a valid frontmatter `status`, and warns `spec-pin-missing-version` / `spec-scope-leak` instead of silently pinning fallback metadata; `Deferred (Backlog)` and `Excluded (Out of Scope)` stay overview-wide guardrails even under `--context`, are regenerated as bare `SPEC-*` lists from the Master Scope Register, and never preserve free-form annotations. Only the canonical pin/scope lines are regenerated: tasks, notes, subsections, and commented-out content inside the section are preserved after the canonical block (`WARN [spec-context-rewritten]`). A pinned spec whose transitive `depends_on` closure is not fully pinned fails `pin --check` with `dependency-pin-missing`, as does a `depends_on` id that resolves to no spec; `--all-plans` with zero active plans is an error rather than a vacuous pass.
   - `spec impact` analyzes the downstream capabilities, ACs, contexts, and plans affected by a `SPEC-*` ID, artifact ID, or context slug.
 
-  `spec check` is an audit: pin findings are graded by `workflow.spec_policy`, and drift stays advisory (`WARN [spec-drift]`). `spec pin --check` is a CI gate: it fails on missing, unpinned, malformed, superseded, or drifted pins; a `draft` pin fails only under `workflow.spec_policy: required`; `--strict` additionally fails on version-stale pins and plans missing `## Spec Context`.
+  `spec check` is an audit: pin findings are graded by `workflow.spec_policy`, and drift stays advisory (`WARN [spec-drift]`). `spec pin --check` is a CI gate: it fails on missing, unpinned, malformed, superseded, drifted, or dependency-incomplete pins; a `draft` pin fails only under `workflow.spec_policy: required`; `--strict` additionally fails on version-stale pins and plans missing `## Spec Context`. An explicit `--dir` must point at an existing directory, and an unknown `--fail-on` code is a CLI error rather than a warning, so a typo can never leave a gate green.
+
+## Finding Codes (`spec check` / `--fail-on`)
+
+`ai-factory spec check --fail-on <code>` accepts any code below (comma-separated or repeated; unknown codes are a CLI error). The machine-readable enum also lives in `schemas/spec-reports.schema.json` (`SpecFindingCode`).
+
+**Files and structure**
+- `spec-missing` - `paths.specs` does not exist.
+- `spec-path-escape` - a spec file or link resolves outside the project.
+- `spec-broken-symlink` - a spec symlink has no target.
+- `spec-unreadable-file` - a spec file exists but cannot be read.
+- `spec-invalid-overview` - `00-overview.md` lacks the modular marker or `type: spec`.
+- `spec-invalid-frontmatter` - marker present but YAML is invalid, not `type: spec`, or the marker is duplicated.
+- `spec-unmarked-file` - markdown in `paths.specs` without the modular marker (legacy or incomplete).
+- `spec-inactive-dir` - no active modular specification exists.
+- `spec-overview-missing` - context files exist without an active `00-overview.md`.
+- `spec-section-missing` - the overview has no Master Scope Register.
+- `spec-malformed-table` - an unparseable scope/extension/AC table or row.
+
+**Metadata and IDs**
+- `spec-missing-id` - frontmatter `id` is missing.
+- `spec-missing-owner` - `owners` is empty.
+- `spec-invalid-metadata` - non-semver `version` or non-ISO `updated`.
+- `spec-invalid-status` - missing or invalid `status`.
+- `spec-invalid-affects` - `affects` references itself or repeats a target.
+- `spec-duplicate-artifact-id` - the same frontmatter `id` is used by several files.
+- `spec-duplicate-id` - the same `SPEC-*` ID is declared more than once.
+- `spec-unknown-link` - a frontmatter, ROADMAP or context link is undeclared.
+- `spec-invalid-supersedes` - `superseded` without a valid supersedes target.
+
+**Changelog and open questions**
+- `spec-changelog-unexpected-content` - multiple/misplaced changelog markers or non-changelog content in the changelog.
+- `spec-accepted-open-questions` - `status: accepted` with unresolved open questions.
+
+**Dependency graph**
+- `spec-unknown-dependency` - `depends_on` names an unknown artifact.
+- `spec-depends-on-superseded` - an active spec depends on a superseded one.
+- `spec-affects-superseded` - an active spec affects a superseded one.
+- `spec-dependency-cycle` - a `depends_on` cycle.
+
+**Contexts map and links**
+- `spec-context-status-mismatch` - Contexts Map status disagrees with frontmatter.
+- `spec-unindexed-context` - a context file is not linked from `00-overview.md`.
+- `spec-broken-link` - a link points to a missing/inactive spec or an undeclared requirement.
+- `spec-superseded-link` - a link points to a superseded ID.
+
+**Scope and acceptance criteria**
+- `spec-orphan-requirement` - a requirement has no acceptance criterion.
+- `spec-orphan-extension` - an extension contract is not referenced by any capability.
+- `spec-invalid-ac-metadata` - an AC lacks or misuses Category / Verification Method.
+- `spec-mvp-missing-links` - an `[MVP]` capability lacks an existing REQ or AC link.
+- `spec-ac-missing-links` - an AC links no requirement.
+- `spec-ext-missing-links` - an extension capability links no `SPEC-*-EXT-*`.
+- `spec-ext-missing-ac` - an extension capability has no Extension-Contract AC.
+- `spec-ext-missing-contract` - an extension capability has no concrete contract.
+- `spec-unknown-cap` - Layer 3 claims a capability absent from the overview register.
+- `spec-cap-status-mismatch` - Layer 3 and overview scope tags disagree.
+- `spec-cap-definition-mismatch` - Layer 3 linked reqs, contract or context disagree with the overview.
+- `spec-duplicate-cap-owner` - one capability is claimed by several contexts.
+
+**Roadmap**
+- `spec-roadmap-mismatch` - a Target Milestone is missing, disagrees with `(Specs: ...)`, is listed twice, or a backlog item sits in an active milestone.
+- `spec-milestone-dependency-order` - a milestone depends on one listed later.
+
+**Plan pins**
+- `spec-context-missing` - a plan lacks `## Spec Context` under the active policy.
+- `spec-context-invalid` - unparseable entries, duplicate sections, malformed metadata, undeclared tokens or missing transitive dependency pins.
+- `spec-ref-missing` - a plan pins a missing or inactive spec.
+- `spec-superseded` - a plan pins a superseded spec.
+- `spec-unpinned` - a pin has no verified `SHA256`.
+- `spec-pin-missing-version` - a pinned spec has no frontmatter `version`.
+- `spec-draft` - a plan pins a `draft` spec.
+- `spec-drift` - the pinned `SHA256` no longer matches the live spec.
+- `spec-scope-leak` - a `[Backlog]` or `[Out of Scope]` item appears positively in a plan.
+
+**Trace warnings (`spec trace`)**
+
+These are advisory warnings in `SpecTraceReport.warnings`, not `spec check` finding codes:
+- `spec-trace-scope-missing` - the overview has no Master Scope Register; capability coverage cannot be traced.
+- `spec-trace-scope-unparseable` - the Master Scope Register has no parseable table.
+- `spec-trace-milestone-empty` - a `--milestone` filter matched no capabilities.
 
 ## See Also
 

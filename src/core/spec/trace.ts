@@ -9,6 +9,7 @@ import type {
   TraceImplementationState,
 } from './types.js';
 import {
+  assertDiscoveredSpecsReadable,
   collectActivePlanFiles,
   collectScopeTokenBuckets,
   compareCodePoints,
@@ -26,6 +27,7 @@ import {
   resolveScopeRowLinks,
   resolveSpecPaths,
 } from './shared.js';
+import { parseRoadmapMilestones, resolveRoadmapMilestone } from './roadmap.js';
 
 /**
  * Build a deterministic CAP -> REQ/INV/NFR/EXT -> AC -> Plan Tasks traceability matrix.
@@ -39,11 +41,7 @@ export async function traceSpecs(
   const paths = await resolveSpecPaths(canonicalRoot, specsDirOverride);
   const specsDirRel = normalizeRelPath(canonicalRoot, paths.specsDir);
   const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
-  if (discovered.escapedFiles.length > 0) {
-    const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
-    logDebug('Escaping spec symlink rejected in traceSpecs', { file: escapedRel });
-    throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
-  }
+  assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'traceSpecs');
 
   const overviewRaw = discovered.overviewPath
     ? (discovered.contentsByPath.get(discovered.overviewPath) ?? await readTextFile(discovered.overviewPath))
@@ -75,6 +73,7 @@ export async function traceSpecs(
         extUnlinked: 0,
         leaked: 0,
       },
+      warnings: [],
     };
   }
 
@@ -152,12 +151,19 @@ export async function traceSpecs(
     }
   }
 
+  const roadmapText = await readTextFile(paths.roadmapPath);
+  const roadmapMilestones = roadmapText ? parseRoadmapMilestones(roadmapText) : [];
   const rawMilestoneFilters = options.milestones
     ?.map(m => m.trim())
     .filter(Boolean) ?? [];
-  const milestoneFilters = rawMilestoneFilters.map(m => m.toLowerCase());
-  const milestoneFilterSet = milestoneFilters.length > 0 ? new Set(milestoneFilters) : null;
-  const matchedMilestoneKeys = new Set<string>();
+  const milestoneFilterEntries = rawMilestoneFilters.map(raw => {
+    const resolved = roadmapMilestones.length > 0 ? resolveRoadmapMilestone(roadmapMilestones, raw) : undefined;
+    return {
+      rawLower: raw.toLowerCase(),
+      resolvedLower: resolved ? resolved.name.toLowerCase() : undefined,
+    };
+  });
+  const matchedFilterIndexes = new Set<number>();
 
   const referencedAcIds = new Set<string>();
   const capabilities: SpecTraceCapabilityEntry[] = [];
@@ -178,10 +184,22 @@ export async function traceSpecs(
 
     const normalizedMilestone = row.targetMilestone.replace(/`/g, '').trim();
     const milestoneKeyLower = normalizedMilestone.toLowerCase();
-    const matchesMilestoneFilter =
-      !milestoneFilterSet || milestoneFilterSet.has(milestoneKeyLower);
-    if (milestoneFilterSet && matchesMilestoneFilter) {
-      matchedMilestoneKeys.add(milestoneKeyLower);
+    const resolvedCapMilestone = roadmapMilestones.length > 0
+      ? resolveRoadmapMilestone(roadmapMilestones, normalizedMilestone)
+      : undefined;
+    const resolvedCapMilestoneLower = resolvedCapMilestone?.name.toLowerCase();
+    let matchesMilestoneFilter = milestoneFilterEntries.length === 0;
+    for (let idx = 0; idx < milestoneFilterEntries.length; idx += 1) {
+      const f = milestoneFilterEntries[idx];
+      const matchesRaw = f.rawLower === milestoneKeyLower;
+      const matchesResolved = Boolean(
+        (f.resolvedLower && (f.resolvedLower === milestoneKeyLower || f.resolvedLower === resolvedCapMilestoneLower)) ||
+        (resolvedCapMilestoneLower && f.rawLower === resolvedCapMilestoneLower),
+      );
+      if (matchesRaw || matchesResolved) {
+        matchesMilestoneFilter = true;
+        matchedFilterIndexes.add(idx);
+      }
     }
 
     if (!hasValidCapId) {
@@ -357,6 +375,7 @@ export async function traceSpecs(
         deferred: 0,
         excluded: 0,
         leaked: 0,
+        unknown: 0,
       };
       milestoneBuckets.set(milestoneBucketKey, bucket);
     }
@@ -368,11 +387,12 @@ export async function traceSpecs(
     else if (cap.coverage === 'deferred') bucket.deferred += 1;
     else if (cap.coverage === 'excluded') bucket.excluded += 1;
     else if (cap.coverage === 'leaked') bucket.leaked += 1;
+    else bucket.unknown += 1;
   }
   const byMilestone = [...milestoneBuckets.values()].sort((a, b) => compareCodePoints(a.milestone, b.milestone));
 
   const unmatchedMilestones = rawMilestoneFilters.filter(
-    m => !matchedMilestoneKeys.has(m.toLowerCase()),
+    (_, idx) => !matchedFilterIndexes.has(idx),
   );
   const warnings: SpecTraceWarning[] = [];
   if (overviewRaw && !scopeSection) {
@@ -441,7 +461,7 @@ export async function traceSpecs(
     specPolicy: paths.specPolicy,
     capabilities,
     orphanAcs,
-    ...(warnings.length > 0 ? { warnings } : {}),
+    warnings,
     summary: {
       ...summary,
       byMilestone,

@@ -34,6 +34,7 @@ export const SPEC_FINDING_CODES = [
   'spec-missing',
   'spec-path-escape',
   'spec-broken-symlink',
+  'spec-unreadable-file',
   'spec-invalid-overview',
   'spec-invalid-frontmatter',
   'spec-unmarked-file',
@@ -128,6 +129,7 @@ export interface ParsedPlanSpecRef {
   pinnedStatus?: string;
   pinnedSha256?: string;
   rawSha256?: string;
+  normalizationVersion?: string;
   hasMetadataBlock: boolean;
 }
 
@@ -190,6 +192,7 @@ export interface SpecTraceMilestoneSummary {
   deferred: number;
   excluded: number;
   leaked: number;
+  unknown: number;
 }
 
 export const SPEC_TRACE_WARNING_CODES = [
@@ -237,7 +240,16 @@ export interface SpecPinCheckIssue {
   planFile: string;
   line?: number;
   specFile?: string;
-  state: 'missing-context' | 'drift' | 'missing' | 'draft' | 'superseded' | 'unpinned' | 'invalid' | 'version-stale';
+  state:
+    | 'missing-context'
+    | 'drift'
+    | 'missing'
+    | 'draft'
+    | 'superseded'
+    | 'unpinned'
+    | 'invalid'
+    | 'version-stale'
+    | 'dependency-pin-missing';
   message: string;
 }
 

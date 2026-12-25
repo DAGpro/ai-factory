@@ -2,13 +2,14 @@ import path from 'path';
 import fs from 'fs-extra';
 import chalk from 'chalk';
 import { readTextFile } from '../../utils/fs.js';
-import { parseFrontmatterObject } from '../../utils/frontmatter.js';
+import { inspectFrontmatterObject } from '../../utils/frontmatter.js';
 import {
   compareCodePoints,
   detectDependencyCycles,
   isInsideProject,
   parsePlanSpecContext,
   resolveSpecPaths,
+  resolveSpecProjectRoot,
 } from '../../core/spec.js';
 
 type RelationField = 'depends_on' | 'affects' | 'implements' | 'verifies' | 'documents' | 'supersedes';
@@ -75,6 +76,18 @@ function normalizeRelPath(projectDir: string, filePath: string): string {
   return path.relative(projectDir, filePath).replaceAll('\\', '/');
 }
 
+// Frontmatter values are printed by the human report and may come from an untrusted repository
+// artifact. YAML double-quoted scalars decode escapes, so `id: "x\nPASS …"` would forge an
+// output line and `\e]52;…` would emit real terminal control sequences (OSC-52 clipboard).
+// Strip ANSI/control characters and collapse line breaks at the boundary.
+function sanitizeFieldText(value: string): string {
+  return value
+    .replace(/\u001B\[[0-9;?]*[ -/]*[@-~]/g, '')
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+    .replace(/[\r\n\u2028\u2029]+/g, ' ')
+    .trim();
+}
+
 function toFieldValues(value: unknown): string[] {
   if (Array.isArray(value)) {
     return value.flatMap(item => toFieldValues(item));
@@ -83,7 +96,7 @@ function toFieldValues(value: unknown): string[] {
     return [];
   }
   if (typeof value === 'string') {
-    const trimmed = value.trim();
+    const trimmed = sanitizeFieldText(value);
     return trimmed ? [trimmed] : [];
   }
   if (typeof value === 'number' || typeof value === 'boolean') {
@@ -92,17 +105,17 @@ function toFieldValues(value: unknown): string[] {
   return [];
 }
 
-function parseFrontmatter(content: string): Record<string, string[]> | null {
-  const parsed = parseFrontmatterObject(content);
-  if (!parsed) {
-    return null;
+function inspectFrontmatter(content: string): { kind: 'none' | 'invalid' } | { kind: 'valid'; fields: Record<string, string[]> } {
+  const inspected = inspectFrontmatterObject(content);
+  if (inspected.kind !== 'valid') {
+    return { kind: inspected.kind };
   }
 
   const fields: Record<string, string[]> = {};
-  for (const [key, value] of Object.entries(parsed)) {
+  for (const [key, value] of Object.entries(inspected.fields)) {
     fields[key] = toFieldValues(value);
   }
-  return fields;
+  return { kind: 'valid', fields };
 }
 
 function first(fields: Record<string, string[]>, key: string): string | undefined {
@@ -144,7 +157,12 @@ async function realpathOrNull(filePath: string): Promise<string | null> {
   }
 }
 
-async function collectMarkdownFiles(projectDir: string, targets: string[], isExplicit: boolean): Promise<CollectResult> {
+async function collectMarkdownFiles(
+  projectDir: string,
+  targets: string[],
+  isExplicit: boolean,
+  targetBase: string = projectDir,
+): Promise<CollectResult> {
   const canonicalProjectDir = await fs.realpath(projectDir);
   const files = new Set<string>();
   const findings: Finding[] = [];
@@ -171,12 +189,13 @@ async function collectMarkdownFiles(projectDir: string, targets: string[], isExp
     }
 
     const stats = await fs.lstat(currentPath);
-    const statTarget = stats.isSymbolicLink() ? canonicalPath : currentPath;
     const targetStats = stats.isSymbolicLink() ? await fs.stat(canonicalPath) : stats;
 
     if (targetStats.isFile()) {
-      if (statTarget.endsWith('.md')) {
-        files.add(statTarget);
+      if (canonicalPath.endsWith('.md')) {
+        // Always record the canonical path: a cwd reached through a symlink must not
+        // leak into artifact.file and break relation matching.
+        files.add(canonicalPath);
       }
       return;
     }
@@ -205,9 +224,12 @@ async function collectMarkdownFiles(projectDir: string, targets: string[], isExp
     }
   }
 
+  const resolvedProjectDir = path.resolve(projectDir);
   for (const target of targets) {
-    const absTarget = path.resolve(projectDir, target);
-    if (!isInsideProject(canonicalProjectDir, absTarget)) {
+    // Explicit targets resolve against the caller's cwd (kept for display as written), while
+    // default targets resolve against the project root.
+    const absTarget = path.resolve(targetBase, target);
+    if (!isInsideProject(canonicalProjectDir, absTarget) && !isInsideProject(resolvedProjectDir, absTarget)) {
       findings.push({
         level: targetFindingLevel(isExplicit),
         file: target,
@@ -381,18 +403,59 @@ function printHumanReport(artifacts: ArtifactRecord[], findings: Finding[], mark
 }
 
 export async function auditArtifactsCommand(paths: string[] = [], options: AuditOptions = {}): Promise<void> {
-  const projectDir = process.cwd();
+  const cwd = process.cwd();
+  // Resolve the enclosing project root so running from a subdirectory still audits the project
+  // (previously cwd was used directly and a subdirectory run silently audited nothing).
+  const projectDir = await resolveSpecProjectRoot(cwd);
   const canonicalProjectDir = await fs.realpath(projectDir);
-  const targets = paths.length > 0 ? paths : DEFAULT_TARGETS;
-  const explicitTargets = paths.length > 0;
-  const { files: markdownFiles, findings: collectionFindings } = await collectMarkdownFiles(projectDir, targets, explicitTargets);
-  const artifacts: ArtifactRecord[] = [];
-  const implicitSpecRefs = new Set<string>();
-  let markdownWithoutMetadata = 0;
+  // Explicit positional targets are relative to the caller's cwd, canonicalized so a cwd
+  // reached through a symlink/junction still resolves inside the project boundary.
+  const canonicalCwd = await fs.realpath(cwd);
 
   // Only real plan artifacts may implicitly reference specs: documentation examples of
   // `## Spec Context` must not suppress orphan-spec warnings for unrelated artifacts.
-  const specPaths = await resolveSpecPaths(canonicalProjectDir).catch(() => null);
+  const configFindings: Finding[] = [];
+  const specPaths = await resolveSpecPaths(canonicalProjectDir).catch(err => {
+    configFindings.push({
+      level: 'fail',
+      file: '.ai-factory/config.yaml',
+      message: err instanceof Error ? err.message : String(err),
+    });
+    return null;
+  });
+
+  const resolvedTargets = [...DEFAULT_TARGETS];
+  if (paths.length === 0 && specPaths) {
+    const defaultTargetAbs = DEFAULT_TARGETS.map(t => path.resolve(canonicalProjectDir, t));
+    const configuredCandidates = [
+      specPaths.specsDir,
+      specPaths.plansDir,
+      specPaths.planPath,
+      specPaths.fixPlanPath,
+      specPaths.roadmapPath,
+    ];
+    for (const candidateAbs of configuredCandidates) {
+      if (!await fs.pathExists(candidateAbs)) continue;
+      const canonicalCandidate = await fs.realpath(candidateAbs).catch(() => candidateAbs);
+      if (defaultTargetAbs.some(base => isInsideProject(base, canonicalCandidate))) continue;
+      const rel = normalizeRelPath(canonicalProjectDir, canonicalCandidate);
+      if (rel && !resolvedTargets.includes(rel)) {
+        resolvedTargets.push(rel);
+      }
+    }
+  }
+  const targets = paths.length > 0 ? paths : resolvedTargets;
+  const explicitTargets = paths.length > 0;
+  const { files: markdownFiles, findings: collectionFindings } = await collectMarkdownFiles(
+    projectDir,
+    targets,
+    explicitTargets,
+    explicitTargets ? canonicalCwd : projectDir,
+  );
+  const artifacts: ArtifactRecord[] = [];
+  const implicitSpecRefs = new Set<string>();
+  const frontmatterFindings: Finding[] = [];
+  let markdownWithoutMetadata = 0;
   const normalizeForCompare = (value: string): string => {
     const resolved = path.resolve(value);
     return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
@@ -411,7 +474,8 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
     const content = await readTextFile(file);
     if (!content) continue;
 
-    const fields = parseFrontmatter(content);
+    const inspected = inspectFrontmatter(content);
+    const fields = inspected.kind === 'valid' ? inspected.fields : null;
     const artifactType = fields ? first(fields, 'type')?.toLowerCase() : undefined;
     if (
       isPlanLikeFile(file) &&
@@ -425,7 +489,15 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
     }
 
     if (!fields) {
-      markdownWithoutMetadata += 1;
+      if (inspected.kind === 'invalid') {
+        frontmatterFindings.push({
+          level: 'fail',
+          file: normalizeRelPath(canonicalProjectDir, file),
+          message: 'Frontmatter is present but is not a valid YAML mapping; the artifact cannot be audited.',
+        });
+      } else {
+        markdownWithoutMetadata += 1;
+      }
       continue;
     }
 
@@ -437,7 +509,12 @@ export async function auditArtifactsCommand(paths: string[] = [], options: Audit
     }
   }
 
-  const findings = [...collectionFindings, ...auditRecords(artifacts, markdownWithoutMetadata, implicitSpecRefs)];
+  const findings = [
+    ...configFindings,
+    ...collectionFindings,
+    ...frontmatterFindings,
+    ...auditRecords(artifacts, markdownWithoutMetadata, implicitSpecRefs),
+  ];
   const failCount = findings.filter(finding => finding.level === 'fail').length;
   const warnCount = findings.filter(finding => finding.level === 'warn').length;
   const shouldFail = options.strict ? failCount + warnCount > 0 : failCount > 0;

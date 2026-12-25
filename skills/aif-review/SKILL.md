@@ -38,7 +38,7 @@ Apply this contract whenever the workflow asks the user to decide:
 - **Paths:** `paths.description`, `paths.architecture`, `paths.specs` (default: `.ai-factory/specs/`), `paths.rules_file`, `paths.roadmap`, and `paths.rules`
 - **Language:** `language.ui` for review summary language
 - **Git:** `git.base_branch` for branch comparison guidance
-- **Workflow:** `workflow.spec_policy` (default: `optional`) for Spec Gate enforcement (`optional` | `recommended` | `required`; unknown/invalid values fall back to `optional`)
+- **Workflow:** `workflow.spec_policy` (default: `optional`) for Spec Gate enforcement (`optional` | `recommended` | `required`; unknown/invalid values fail closed with a configuration error)
 
 If config.yaml doesn't exist, use defaults:
 - Paths: `.ai-factory/` for all artifacts

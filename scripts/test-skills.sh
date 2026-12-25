@@ -2518,7 +2518,9 @@ fi
 
 echo -e "\n${BOLD}=== Domain specification (/aif-roadmap ultra) lifecycle and integration ===${NC}\n"
 
-if node "$ROOT_DIR/scripts/test-aif-spec.mjs"; then
+if [ "${AIF_SKIP_SPEC_TESTS:-0}" = "1" ]; then
+    pass "aif-roadmap ultra spec tests skipped (already executed in dedicated CI step)"
+elif node "$ROOT_DIR/scripts/test-aif-spec.mjs"; then
     pass "aif-roadmap ultra spec methodology, installation, multi-agent rendering, CLI helpers, and traceability contracts"
 else
     fail "aif-roadmap ultra spec methodology, installation, multi-agent rendering, CLI helpers, or traceability contracts"

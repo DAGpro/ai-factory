@@ -37,20 +37,20 @@ export async function runPart1(ctx) {
     'resolveSpecPaths', 'resolveSpecProjectRoot', 'traceSpecs',
   ].sort();
   const expectedSpecSharedExports = [
-    'CAP_ID_RE', 'NFR_SPEC_ID_RE', 'REQ_LIKE_SPEC_ID_RE', 'SHA256_HEX_RE', 'SPEC_ID_EXACT_RE',
+    'NFR_SPEC_ID_RE', 'REQ_LIKE_SPEC_ID_RE', 'SHA256_HEX_RE', 'SPEC_ID_EXACT_RE',
     'SPEC_MODULAR_MARKER', 'TASK_HEADING_RE', 'TRACE_REQ_LIKE_SPEC_ID_RE', 'VALID_SPEC_STATUSES',
-    'assertBoundedPath', 'collectActivePlanFiles', 'collectScopeTokenBuckets', 'compareCodePoints',
+    'assertBoundedPath', 'assertDiscoveredSpecsReadable', 'collectActivePlanFiles', 'collectScopeTokenBuckets', 'compareCodePoints',
     'computeSpecHash', 'countMarkerOccurrences', 'countOpenQuestions', 'countScopeTagsFromRows',
     'detectDependencyCycles', 'discoverSpecFiles', 'evaluatePlanSpecPinRef', 'extractDeclaredSpecIds',
     'extractNormativeSpecBody', 'extractSectionsOutsideFences', 'extractSpecTokens', 'findLineNumber',
     'findMalformedAcceptanceCriteriaRows', 'findPlanGuardrailMismatches', 'findPlanLeakLineInContent',
     'findPlanLeakLocation', 'findPlanScopeLeaks', 'findSection', 'findSpecContextSectionLines',
-    'formatScopeLeakMessage', 'hashSpecFiles', 'isActiveSpecContent', 'isChangelogHeading',
+    'findUnpinnedTransitiveDependencies', 'formatScopeLeakMessage', 'hashSpecFiles', 'isActiveSpecContent', 'isCapId', 'isChangelogHeading',
     'isContextsMapHeading', 'isInsideProject', 'logDebug', 'normalizeRelPath', 'normalizeSpecForHash',
     'parseAcceptanceCriteriaRows', 'parseContextFileToIdMap', 'parseMarkdownTables',
     'parsePlanSpecContext', 'parseScopeTableRows', 'parseSpecFrontmatter', 'readPlanAndPhaseTokens',
     'readTextFilesMap', 'resolveColumnIndex', 'resolveExternalSpecFile', 'resolveScopeRowLinks',
-    'resolveSpecInputPath', 'resolveSpecPaths', 'resolveSpecProjectRoot', 'splitFencedSegments',
+    'resolveSpecInputPath', 'resolveSpecPaths', 'resolveSpecProjectRoot', 'scanMarkdownLines', 'splitFencedSegments',
     'stripBomAndNormalizeLf', 'stripFencedCodeBlocks', 'stripYamlInlineComment',
     'tryResolveExternalSpec',
   ].sort();
@@ -90,9 +90,9 @@ export async function runPart1(ctx) {
   assert.ok(roadmapEntrypoint.includes('Fast-Track Discovery') && roadmapEntrypoint.includes('spec-check') && roadmapEntrypoint.includes('audit') && roadmapEntrypoint.includes('promote') && roadmapEntrypoint.includes('accept') && roadmapEntrypoint.includes('roadmap-sync') && roadmapEntrypoint.includes('.drafts') && roadmapEntrypoint.includes('--dry-run'),
     'aif-roadmap must support adaptive fast-track discovery, spec-check/audit aliases, promote/accept/roadmap-sync subcommands, resumable .drafts checkpoints, --dry-run, and smart spec subcommand routing');
   assert.ok(roadmapEntrypoint.includes('Bash(ai-factory audit-artifacts *)')
-    && roadmapEntrypoint.includes('Bash(ai-factory spec *)')
-    && roadmapEntrypoint.includes('Bash(node *spec-hash.mjs*)'),
-    'aif-roadmap must authorize ai-factory audit-artifacts, spec CLI, and spec-hash.mjs');
+    && roadmapEntrypoint.includes('Bash(ai-factory spec *)'),
+    'aif-roadmap must authorize ai-factory audit-artifacts and spec CLI');
+  assertSkillAuthorizesSpecTooling('aif-roadmap', roadmapEntrypoint);
   assert.ok(roadmapEntrypoint.includes('is_active_spec') && roadmapEntrypoint.includes('Incremental checkpoint'),
     'aif-roadmap must define unified is_active_spec and U1 incremental draft checkpoints');
   assert.ok(roadmapEntrypoint.includes('ROADMAP.md` is the source of truth') && roadmapEntrypoint.includes('## Completed'),
@@ -197,6 +197,8 @@ export async function runPart1(ctx) {
 
   // 4. Cross-skill contracts and gate schema stability
   const planSkill = read('skills/aif-plan/SKILL.md');
+  assertSkillAuthorizesSpecTooling('aif-roadmap', read('skills/aif-roadmap/SKILL.md'));
+  assertSkillAuthorizesSpecTooling('aif-plan', planSkill);
   const planSpecGate = read('skills/aif-plan/references/PLAN-SPEC-GATE.md');
   assert.ok(planSkill.includes('workflow.spec_policy'), 'aif-plan must honor workflow.spec_policy');
   assert.ok(planSkill.includes('ERROR [spec-gap]'), 'aif-plan must enforce No-Silent-Assumptions Gate');
@@ -643,6 +645,24 @@ depends_on:
     assert.deepEqual(refAliases, coreAliases,
       `${aliasName} must stay identical between src/core/spec/hashing.ts and spec-hash.mjs`);
   }
+  const coreNonChangelogRe = coreHashSource.match(/function isKnownNonChangelogHeading[\s\S]*?return \/\^(.*?)\/i\.test\(/);
+  const refNonChangelogRe = refHashSource.match(/function isKnownNonChangelogHeading[\s\S]*?return \/\^(.*?)\/i\.test\(/);
+  assert.ok(coreNonChangelogRe && refNonChangelogRe, 'Both hashing.ts and spec-hash.mjs must define isKnownNonChangelogHeading');
+  assert.equal(refNonChangelogRe[1], coreNonChangelogRe[1],
+    'isKnownNonChangelogHeading regex must stay identical between hashing.ts and spec-hash.mjs');
+  const coreNonChangelogTags = coreHashSource.match(/KNOWN_NON_CHANGELOG_TAGS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
+  const refNonChangelogTags = refHashSource.match(/KNOWN_NON_CHANGELOG_TAGS\s*=\s*new Set\(\[([\s\S]*?)\]\)/);
+  assert.ok(coreNonChangelogTags && refNonChangelogTags, 'Both hashing.ts and spec-hash.mjs must define KNOWN_NON_CHANGELOG_TAGS');
+  assert.deepEqual(
+    [...refNonChangelogTags[1].matchAll(/'([^']*)'/g)].map(m => m[1]),
+    [...coreNonChangelogTags[1].matchAll(/'([^']*)'/g)].map(m => m[1]),
+    'KNOWN_NON_CHANGELOG_TAGS must stay identical between hashing.ts and spec-hash.mjs',
+  );
+  const checkSource = fs.readFileSync(path.join(ROOT_DIR, 'src/core/spec/check.ts'), 'utf8');
+  assert.ok(
+    !checkSource.includes('KNOWN_NON_CHANGELOG_HEADING_RE') && checkSource.includes('isKnownNonChangelogHeading'),
+    'check.ts must reuse isKnownNonChangelogHeading from hashing.ts instead of duplicating the regex',
+  );
 
   // Deterministic differential fuzz: bundled spec-hash.mjs must stay a faithful mirror of shared.ts.
   let parityFuzzSeed = 0x2f6e2b1;
@@ -657,8 +677,10 @@ depends_on:
     'description: >\n  line one\n\n  line two', 'note: "a: b, c" # comment', 'plain: value # comment',
     'block: |\n  code: x\n  ---\n  y',
     '# Heading', '## Section', '## Spec Changelog', '## Bounded Contexts Map',
+    '## Журнал изменений', '## Changelog (History)', '## Bounded Contexts Map (v2)',
+    '## Master Scope Register', '## Extension Points Reserved',
     '<!-- aif:section:changelog -->', '<!-- aif:section:contexts-map -->', '<!-- aif:spec-mode:modular -->',
-    '<!-- comment -->', 'text <!-- inline --> more',
+    '<!-- comment -->', 'text <!-- inline --> more', '<!-- unclosed comment',
     '```', '```js', '~~~',
     '| Cap ID | Status | Linked Reqs |', '|---|---|---|',
     '| `SPEC-A-CAP-001` | [MVP] | `SPEC-A-REQ-001` |', '| `SPEC-A-CAP-002` | draft | x |',
@@ -671,7 +693,8 @@ depends_on:
     for (let i = 0; i < partCount; i += 1) {
       parts.push(parityFuzzFragments[Math.floor(parityFuzzRand() * parityFuzzFragments.length)]);
     }
-    const fuzzed = parts.join(parityFuzzRand() < 0.2 ? '\r\n' : '\n');
+    const joinRoll = parityFuzzRand();
+    const fuzzed = parts.join(joinRoll < 0.15 ? '\r\r\n' : joinRoll < 0.35 ? '\r\n' : '\n');
     assert.equal(normalizeSpecForHash(fuzzed), normalizeRefSpecForHash(fuzzed),
       `spec-hash.mjs and src/core/spec.ts must agree on fuzz case ${caseIdx}`);
     assert.equal(computeSpecHash(fuzzed), computeRefSpecHash(fuzzed),

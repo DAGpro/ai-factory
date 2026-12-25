@@ -71,6 +71,7 @@ If no mode is provided, ask the user which mode to run.
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
 - **Paths:** `paths.description`, `paths.architecture`, `paths.specs` (default: `.ai-factory/specs/`), `paths.qa` (default: `.ai-factory/qa`)
+- **Workflow:** `workflow.spec_policy` (`optional` | `recommended` | `required`; default `optional`; unknown/invalid values fail closed with a configuration error)
 - **Language:**
   - `language.ui` for AskUserQuestion prompts, progress messages, summaries, and next-step guidance
   - `language.artifacts` for the persisted `qa-check.md` artifact
@@ -83,6 +84,7 @@ If config.yaml does not exist, use defaults:
 - DESCRIPTION.md: `.ai-factory/DESCRIPTION.md`
 - ARCHITECTURE.md: `.ai-factory/ARCHITECTURE.md`
 - QA artifacts: `.ai-factory/qa/`
+- `workflow.spec_policy`: `optional`
 - `ui_language`: `en`
 - `artifact_language`: `en`
 - `technical_terms_policy`: `keep`
@@ -116,7 +118,7 @@ Read the resolved description path if it exists.
 
 Read the resolved architecture path if it exists.
 
-Read active specs under `paths.specs` read-only (when `00-overview.md` has `<!-- aif:spec-mode:modular -->` once and `type: spec` frontmatter), if present, to verify `SPEC-<CTX>-AC-*` (`qa-agent` / `qa-manual`) and NFR assertions while keeping `[Out of Scope]` excluded. Treat `status: superseded` specs as historical-only and `status: draft` as provisional (`WARN [spec-draft]`; blocking under `workflow.spec_policy: required`).
+Read active specs under `paths.specs` read-only (when `00-overview.md` has `<!-- aif:spec-mode:modular -->` once outside fenced code blocks and `type: spec` frontmatter), if present, to verify `SPEC-<CTX>-AC-*` (`qa-agent` / `qa-manual`) and NFR assertions while keeping `[Out of Scope]` excluded. Treat `status: superseded` specs as historical-only and `status: draft` as provisional (`WARN [spec-draft]`; blocking under `workflow.spec_policy: required`).
 
 Read `.ai-factory/skill-context/aif-qa-check/SKILL.md` — MANDATORY if the file exists. Treat it as project-level overrides for this skill.
 

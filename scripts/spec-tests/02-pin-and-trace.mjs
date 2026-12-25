@@ -292,6 +292,16 @@ supersedes: [spec-v0]
   const unknownCapTrace = await traceSpecs(tracePinDir);
   const unknownCap = unknownCapTrace.capabilities.find(c => c.capId === 'SPEC-AUTH-CAP-099');
   assert.equal(unknownCap?.coverage, 'unknown', 'Malformed status tag must map to coverage "unknown" rather than "excluded"');
+  const unknownMilestone = unknownCapTrace.summary.byMilestone?.find(m => m.milestone === 'M1');
+  assert.ok(unknownMilestone, 'Trace must aggregate capabilities by milestone');
+  assert.ok((unknownMilestone.unknown ?? 0) >= 1, 'Unknown coverage must have a named milestone counter');
+  assert.equal(
+    unknownMilestone.total,
+    unknownMilestone.covered + unknownMilestone.partial + unknownMilestone.unlinked + unknownMilestone.reserved +
+      unknownMilestone.deferred + unknownMilestone.excluded + unknownMilestone.leaked + unknownMilestone.unknown,
+    'Milestone counters must add up to total (unknown coverage must not be dropped)',
+  );
+  assert.ok(Array.isArray(unknownCapTrace.warnings), 'Trace warnings must always be an array, even when empty');
 
   // 15. Review improvements: top-level checklist negative mention, --context In-Scope scoping, combined selector rejection, and superseded --context skip
   const scopedDir = path.join(TEMP_DIR, 'scoped-pin-fixture');

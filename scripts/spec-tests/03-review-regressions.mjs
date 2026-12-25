@@ -185,15 +185,23 @@ version: 1.0.0
 
   //     (d) CLI --format invalid --json rejects invalid format; already-up-to-date pin reports cleanly
   let badFormatExit = 0;
+  let badFormatStderr = '';
   try {
     execFileSync(process.execPath, [cliPath, 'spec', 'check', '--format', 'invalid', '--json'], {
       cwd: scopedDir,
       encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'pipe'],
     });
   } catch (err) {
     badFormatExit = exitCodeFromError(err);
+    badFormatStderr = String(err.stderr ?? '');
   }
   assert.equal(badFormatExit, 1, 'spec check --format invalid --json must reject invalid --format');
+  assert.match(
+    JSON.parse(badFormatStderr).error,
+    /Unsupported --format "invalid"/,
+    'JSON-mode errors must be reported on stderr',
+  );
 
   const noopPinOut = execFileSync(process.execPath, [
     cliPath, 'spec', 'pin', identityPlanRel,
@@ -246,19 +254,65 @@ Specs:
     }
     if (planSymlinkOk) {
       const symPlanCheck = await checkSpecs(symlinkPlanDir);
+      // A plans-dir alias to arbitrary markdown is not a plan: discovery only accepts canonical
+      // entrypoint shapes. `pinPlanSpecContext` refuses the same target below.
       assert.ok(
-        symPlanCheck.findings.some(f => f.file === 'shared-plans/linked-plan.md' && f.code === 'spec-unpinned'),
-        `In-project symlinked plan must be checked by checkSpecs, got: ${JSON.stringify(symPlanCheck.findings)}`,
+        !symPlanCheck.findings.some(f => f.file === 'shared-plans/linked-plan.md' || (f.file ?? '').includes('linked.md')),
+        `A plans-dir alias to non-plan markdown must not be discovered by checkSpecs, got: ${JSON.stringify(symPlanCheck.findings)}`,
       );
+      // Positive control: a direct child plan with an unverified pin is still checked.
+      const directPlanPath = path.join(symlinkPlanDir, '.ai-factory/plans/unpinned.md');
+      fs.writeFileSync(directPlanPath, '# Unpinned\n## Spec Context\nSpecs:\n- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: unverified)\n');
+      try {
+        const directPlanCheck = await checkSpecs(symlinkPlanDir);
+        assert.ok(
+          directPlanCheck.findings.some(f => f.file === '.ai-factory/plans/unpinned.md' && f.code === 'spec-unpinned'),
+          `A direct child plan with an unverified pin must still be checked, got: ${JSON.stringify(directPlanCheck.findings)}`,
+        );
+      } finally {
+        fs.rmSync(directPlanPath, { force: true });
+      }
       assert.ok(
         !symPlanCheck.findings.some(f => f.file?.includes('outside-plan.md') || f.file?.includes('escaped.md')),
         'Escaping symlinked plan in plansDir must be skipped safely',
       );
-      fs.symlinkSync(path.join(outsidePlanDir, 'outside-plan.md'), path.join(symlinkPlanDir, '.ai-factory/specs/09-escape.md'));
+      // A plans-dir alias authorizes writes only when its canonical target is a configured plan location.
       await assert.rejects(
         pinPlanSpecContext(symlinkPlanDir, 'shared-plans/linked-plan.md'),
+        /Refusing to target/,
+        'pinPlanSpecContext must reject plan files outside configured plan paths',
+      );
+      fs.writeFileSync(path.join(symlinkPlanDir, 'README.md'), '# Readme\n');
+      fs.mkdirSync(path.join(symlinkPlanDir, '.ai-factory/plans/bundle'), { recursive: true });
+      fs.writeFileSync(path.join(symlinkPlanDir, '.ai-factory/plans/bundle/phase-01.md'), '# Phase\n');
+      fs.writeFileSync(path.join(symlinkPlanDir, '.ai-factory/plans/real.md'), '# Real plan\n');
+      fs.symlinkSync(path.join(symlinkPlanDir, 'README.md'), path.join(symlinkPlanDir, '.ai-factory/plans/readme-alias.md'));
+      fs.symlinkSync(path.join(symlinkPlanDir, '.ai-factory/plans/bundle/phase-01.md'), path.join(symlinkPlanDir, '.ai-factory/plans/phase-alias.md'));
+      fs.symlinkSync(path.join(symlinkPlanDir, '.ai-factory/plans/real.md'), path.join(symlinkPlanDir, '.ai-factory/plans/real-alias.md'));
+      const realPin = await pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/real-alias.md');
+      assert.equal(realPin.planFile, '.ai-factory/plans/real.md',
+        'A plans-dir alias to another plan must pin the canonical plan file');
+      await assert.rejects(
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/readme-alias.md'),
+        /Refusing to target/,
+        'A plans-dir alias to a non-plan project file must be rejected',
+      );
+      await assert.rejects(
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/phase-alias.md'),
+        /Refusing to target nested plan file/,
+        'A plans-dir alias must not bypass the ultra phase-file guard',
+      );
+      fs.symlinkSync(path.join(outsidePlanDir, 'outside-plan.md'), path.join(symlinkPlanDir, '.ai-factory/specs/09-escape.md'));
+      fs.writeFileSync(path.join(symlinkPlanDir, '.ai-factory/plans/local.md'), '# Local\n');
+      await assert.rejects(
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/local.md'),
         /resolves via symlink outside project directory/,
         'pinPlanSpecContext must reject escaping symlink in specsDir',
+      );
+      await assert.rejects(
+        pinPlanSpecContext(symlinkPlanDir, '.ai-factory/plans/linked.md'),
+        /Refusing to target/,
+        'pinPlanSpecContext must reject a plans alias whose canonical target leaves configured plan paths',
       );
       await assert.rejects(
         traceSpecs(symlinkPlanDir),
@@ -976,8 +1030,9 @@ Specs:
 `);
   const blockedRefreshRes = await runSpecCliInProcess(scopedDir, ['pin', partialRefreshPlanRel, '--json']);
   assert.equal(blockedRefreshRes.status, 1, 'Flagless spec pin refresh must refuse to drop unresolved refs');
+  const blockedRefreshError = JSON.parse(blockedRefreshRes.stderr.slice(blockedRefreshRes.stderr.indexOf('{')));
   assert.match(
-    JSON.parse(blockedRefreshRes.stdout).error,
+    blockedRefreshError.error,
     /Refusing to drop 2 spec reference\(s\)/,
     'Flagless spec pin refresh must explain the dropped refs and point to --prune',
   );

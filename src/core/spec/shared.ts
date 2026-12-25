@@ -11,14 +11,19 @@ import type {
   SpecPolicy,
 } from './types.js';
 import { computeSpecHash, isContextsMapHeading, SPEC_HASH_NORMALIZATION_VERSION, toScalarString, toStringArray } from './hashing.js';
-import { SPEC_ID_BODY_PATTERN } from './ids.js';
+import { isValidSpecId } from './ids.js';
 import { logDebug } from './log.js';
 import {
   compareCodePoints,
   countMarkerOccurrences,
   findSection,
+  findUnclosedHtmlCommentOpener,
+  isMarkdownSeparatorRow,
   parseMarkdownTables,
-  stripFencedCodeBlocks,
+  scanMarkdownLines,
+  splitMarkdownTableRow,
+  stripHtmlCommentsFromLine,
+  visibleSectionLines,
 } from './markdown.js';
 import { assertBoundedPath, isInsideProject, normalizeRelPath, resolveNearestCanonicalPath } from './paths.js';
 import { resolveColumnIndex } from './scope.js';
@@ -33,18 +38,19 @@ export {
   findLineNumber,
   findSection,
   parseMarkdownTables,
+  scanMarkdownLines,
   splitFencedSegments,
   stripBomAndNormalizeLf,
   stripFencedCodeBlocks,
 } from './markdown.js';
 export {
-  CAP_ID_RE,
   NFR_SPEC_ID_RE,
   REQ_LIKE_SPEC_ID_RE,
   SHA256_HEX_RE,
   SPEC_ID_EXACT_RE,
   TRACE_REQ_LIKE_SPEC_ID_RE,
   extractSpecTokens,
+  isCapId,
 } from './ids.js';
 export { assertBoundedPath, isInsideProject, normalizeRelPath } from './paths.js';
 export {
@@ -85,37 +91,40 @@ export const VALID_SPEC_STATUSES = new Set(['draft', 'accepted', 'superseded']);
 // Section anchors are the language-independent contract; these heading aliases are a best-effort
 // fallback for specs whose human-readable headings were translated and whose anchor was lost.
 // Mirrored byte-for-byte in skills/aif-roadmap/references/spec-hash.mjs (see hash parity tests).
-const DECLARED_SPEC_ID_RE = new RegExp(`^(?:\\s*(?:[-*]|\\d+[.)])|\\|)\\s*\`(${SPEC_ID_BODY_PATTERN})\``, 'gm');
 export function detectDependencyCycles(adjacency: Map<string, string[]>): string[][] {
   const cycles: string[][] = [];
-  const visiting = new Set<string>();
   const visited = new Set<string>();
-  const stack: string[] = [];
 
-  function visit(id: string): void {
-    if (visiting.has(id)) {
-      const start = stack.indexOf(id);
-      if (start >= 0) {
-        cycles.push([...stack.slice(start), id]);
+  // Iterative DFS: a deep `depends_on` chain must not overflow the call stack.
+  for (const root of [...adjacency.keys()].sort(compareCodePoints)) {
+    if (visited.has(root)) continue;
+    const stack: string[] = [root];
+    const frameIndex: number[] = [0];
+    const inStack = new Set<string>([root]);
+    while (stack.length > 0) {
+      const top = stack.length - 1;
+      const id = stack[top];
+      const neighbors = adjacency.get(id) ?? [];
+      if (frameIndex[top] < neighbors.length) {
+        const target = neighbors[frameIndex[top]];
+        frameIndex[top] += 1;
+        if (inStack.has(target)) {
+          const start = stack.indexOf(target);
+          if (start >= 0) {
+            cycles.push([...stack.slice(start), target]);
+          }
+        } else if (!visited.has(target) && adjacency.has(target)) {
+          stack.push(target);
+          frameIndex.push(0);
+          inStack.add(target);
+        }
+        continue;
       }
-      return;
+      stack.pop();
+      frameIndex.pop();
+      inStack.delete(id);
+      visited.add(id);
     }
-    if (visited.has(id)) return;
-    const neighbors = adjacency.get(id);
-    if (!neighbors) return;
-
-    visiting.add(id);
-    stack.push(id);
-    for (const target of neighbors) {
-      visit(target);
-    }
-    stack.pop();
-    visiting.delete(id);
-    visited.add(id);
-  }
-
-  for (const id of [...adjacency.keys()].sort(compareCodePoints)) {
-    visit(id);
   }
   return cycles;
 }
@@ -236,29 +245,47 @@ export async function resolveSpecPaths(projectDir: string, specsDirOverride?: st
     if (parsedRaw !== null && parsedRaw !== undefined && (typeof parsedRaw !== 'object' || Array.isArray(parsedRaw))) {
       throw new Error('Invalid ".ai-factory/config.yaml": root value must be a YAML mapping.');
     }
-    const parsed = parsedRaw as {
-      paths?: Record<string, unknown>;
-      workflow?: Record<string, unknown>;
-    } | null | undefined;
-    const pathsCfg = parsed?.paths;
-    if (pathsCfg && typeof pathsCfg === 'object' && !Array.isArray(pathsCfg)) {
-      if (typeof pathsCfg.specs === 'string' && pathsCfg.specs.trim()) specsRel = pathsCfg.specs.trim();
-      if (typeof pathsCfg.roadmap === 'string' && pathsCfg.roadmap.trim()) roadmapRel = pathsCfg.roadmap.trim();
-      if (typeof pathsCfg.plan === 'string' && pathsCfg.plan.trim()) planRel = pathsCfg.plan.trim();
-      if (typeof pathsCfg.fix_plan === 'string' && pathsCfg.fix_plan.trim()) fixPlanRel = pathsCfg.fix_plan.trim();
-      if (typeof pathsCfg.plans === 'string' && pathsCfg.plans.trim()) plansRel = pathsCfg.plans.trim();
+    const parsed = parsedRaw as Record<string, unknown> | null | undefined;
+    // A section that is present but not a mapping (scalar, list, null) must be a configuration
+    // error: silently falling back to defaults would bypass spec_policy: required.
+    const readSection = (key: string): Record<string, unknown> | undefined => {
+      const value = parsed?.[key];
+      if (value === undefined) return undefined;
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        throw new Error(`Invalid ".ai-factory/config.yaml": ${key} must be a YAML mapping.`);
+      }
+      return value as Record<string, unknown>;
+    };
+    const pathsCfg = readSection('paths');
+    const readPathSetting = (key: string, value: unknown, fallback: string): string => {
+      if (value === undefined) return fallback;
+      if (typeof value !== 'string' || value.trim() === '') {
+        throw new Error(`Invalid ".ai-factory/config.yaml": paths.${key} must be a non-empty string.`);
+      }
+      return value.trim();
+    };
+    if (pathsCfg) {
+      specsRel = readPathSetting('specs', pathsCfg.specs, specsRel);
+      roadmapRel = readPathSetting('roadmap', pathsCfg.roadmap, roadmapRel);
+      planRel = readPathSetting('plan', pathsCfg.plan, planRel);
+      fixPlanRel = readPathSetting('fix_plan', pathsCfg.fix_plan, fixPlanRel);
+      plansRel = readPathSetting('plans', pathsCfg.plans, plansRel);
     }
-    const rawPolicy = parsed?.workflow?.spec_policy;
-    if (rawPolicy !== undefined && rawPolicy !== null) {
+    const workflowCfg = readSection('workflow');
+    if (workflowCfg && 'spec_policy' in workflowCfg) {
+      const rawPolicy = workflowCfg.spec_policy;
       if (typeof rawPolicy !== 'string') {
-        console.error(`WARN [config] invalid workflow.spec_policy (${typeof rawPolicy}); falling back to optional`);
+        throw new Error(
+          `Invalid ".ai-factory/config.yaml": workflow.spec_policy must be one of optional, recommended, or required (got ${rawPolicy === null ? 'null' : typeof rawPolicy}).`,
+        );
+      }
+      const normalizedPolicy = rawPolicy.trim().toLowerCase();
+      if (normalizedPolicy === 'optional' || normalizedPolicy === 'recommended' || normalizedPolicy === 'required') {
+        specPolicy = normalizedPolicy;
       } else {
-        const normalizedPolicy = rawPolicy.trim().toLowerCase();
-        if (normalizedPolicy === 'optional' || normalizedPolicy === 'recommended' || normalizedPolicy === 'required') {
-          specPolicy = normalizedPolicy;
-        } else {
-          console.error(`WARN [config] invalid workflow.spec_policy "${rawPolicy}"; falling back to optional`);
-        }
+        throw new Error(
+          `Invalid ".ai-factory/config.yaml": unknown workflow.spec_policy "${rawPolicy}" (expected optional, recommended, or required).`,
+        );
       }
     }
   }
@@ -275,6 +302,11 @@ export async function resolveSpecPaths(projectDir: string, specsDirOverride?: st
     plansDir: await assertBoundedPath(canonicalRoot, plansRel, 'paths.plans'),
     specPolicy,
   };
+
+  // An explicit --dir pointing nowhere is a typo, not an empty project: never let it PASS.
+  if (specsDirOverride !== undefined && !await fs.pathExists(resolved.specsDir)) {
+    throw new Error(`Specification directory not found: ${chosenSpecs}`);
+  }
 
   // Fail with a clear configuration error instead of a raw ENOTDIR/EISDIR later.
   const assertKind = async (absPath: string, kind: 'file' | 'directory', label: string, raw: string): Promise<void> => {
@@ -302,6 +334,7 @@ export async function discoverSpecFiles(
   unmarkedFiles: string[];
   escapedFiles: string[];
   brokenSymlinks: string[];
+  unreadableFiles: string[];
   nestedMarkdownFiles: string[];
   contentsByPath: Map<string, string>;
 }> {
@@ -311,6 +344,7 @@ export async function discoverSpecFiles(
       unmarkedFiles: [],
       escapedFiles: [],
       brokenSymlinks: [],
+      unreadableFiles: [],
       nestedMarkdownFiles: [],
       contentsByPath: new Map(),
     };
@@ -320,7 +354,7 @@ export async function discoverSpecFiles(
   const mdFiles = entries
     .filter(entry => entry.isFile() || entry.isSymbolicLink())
     .map(entry => entry.name)
-    .filter(name => name.endsWith('.md'))
+    .filter(name => /\.md$/i.test(name))
     .sort(compareCodePoints);
 
   let overviewPath: string | undefined;
@@ -328,6 +362,7 @@ export async function discoverSpecFiles(
   const unmarkedFiles: string[] = [];
   const escapedFiles: string[] = [];
   const brokenSymlinks: string[] = [];
+  const unreadableFiles: string[] = [];
   const nestedMarkdownFiles: string[] = [];
   const contentsByPath = new Map<string, string>();
 
@@ -338,9 +373,19 @@ export async function discoverSpecFiles(
     try {
       canonicalDir = await fs.realpath(dirAbs);
     } catch {
+      const linkStat = await fs.lstat(dirAbs).catch(() => null);
+      if (linkStat?.isSymbolicLink()) brokenSymlinks.push(dirAbs);
+      // A permission error is not a symlink escape: report it as unreadable instead of
+      // silently skipping the directory.
+      else unreadableFiles.push(dirAbs);
       return;
     }
-    if (!isInsideProject(canonicalRoot, canonicalDir) || visitedNestedDirs.has(canonicalDir)) return;
+    if (visitedNestedDirs.has(canonicalDir)) return;
+    if (!isInsideProject(canonicalRoot, canonicalDir)) {
+      // Surface escaping nested links instead of silently ignoring their markdown.
+      escapedFiles.push(dirAbs);
+      return;
+    }
     const dirStat = await fs.stat(canonicalDir).catch(() => null);
     if (!dirStat?.isDirectory()) return;
     visitedNestedDirs.add(canonicalDir);
@@ -354,10 +399,10 @@ export async function discoverSpecFiles(
         const targetStat = await fs.stat(entryAbs).catch(() => null);
         if (targetStat?.isDirectory()) {
           await walkNestedDir(entryAbs);
-        } else if (targetStat?.isFile() && dirEntry.name.endsWith('.md')) {
+        } else if (targetStat?.isFile() && /\.md$/i.test(dirEntry.name)) {
           nestedMarkdownFiles.push(entryAbs);
         }
-      } else if (dirEntry.isFile() && dirEntry.name.endsWith('.md')) {
+      } else if (dirEntry.isFile() && /\.md$/i.test(dirEntry.name)) {
         nestedMarkdownFiles.push(entryAbs);
       }
     }
@@ -378,7 +423,8 @@ export async function discoverSpecFiles(
       if (linkStat?.isSymbolicLink()) {
         brokenSymlinks.push(absPath);
       } else {
-        escapedFiles.push(absPath);
+        // A permission error is not a symlink escape: report it as unreadable.
+        unreadableFiles.push(absPath);
       }
       continue;
     }
@@ -390,7 +436,11 @@ export async function discoverSpecFiles(
     if (!stat.isFile()) continue;
 
     const content = await readTextFile(canonicalFile);
-    if (content === null) continue;
+    if (content === null) {
+      // An existing spec file that cannot be read must never silently disappear from checks.
+      unreadableFiles.push(absPath);
+      continue;
+    }
 
     const active = isActiveSpecContent(content);
     if (name === '00-overview.md') {
@@ -417,9 +467,31 @@ export async function discoverSpecFiles(
     unmarkedFiles,
     escapedFiles,
     brokenSymlinks,
+    unreadableFiles,
     nestedMarkdownFiles: nestedMarkdownFiles.sort(compareCodePoints),
     contentsByPath,
   };
+}
+
+/**
+ * Reject escaping symlinks and unreadable spec files in `discoverSpecFiles` results so
+ * commands that compute hashes, pins, traces, or impacts never silently omit a spec file.
+ */
+export function assertDiscoveredSpecsReadable(
+  canonicalRoot: string,
+  discovered: { escapedFiles: string[]; unreadableFiles: string[] },
+  caller: string,
+): void {
+  if (discovered.escapedFiles.length > 0) {
+    const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
+    logDebug(`Escaping spec symlink rejected in ${caller}`, { file: escapedRel });
+    throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
+  }
+  if (discovered.unreadableFiles.length > 0) {
+    const unreadableRel = normalizeRelPath(canonicalRoot, discovered.unreadableFiles[0]);
+    logDebug(`Unreadable spec file rejected in ${caller}`, { file: unreadableRel });
+    throw new Error(`Unable to read spec file: ${unreadableRel}`);
+  }
 }
 
 /**
@@ -454,11 +526,7 @@ export async function hashSpecFiles(
     }
   } else {
     const discovered = await discoverSpecFiles(canonicalRoot, paths.specsDir);
-    if (discovered.escapedFiles.length > 0) {
-      const escapedRel = normalizeRelPath(canonicalRoot, discovered.escapedFiles[0]);
-      logDebug('Escaping spec symlink rejected in hashSpecFiles', { file: escapedRel });
-      throw new Error(`Spec file "${escapedRel}" resolves via symlink outside project directory.`);
-    }
+    assertDiscoveredSpecsReadable(canonicalRoot, discovered, 'hashSpecFiles');
     if (discovered.overviewPath) targets.push(discovered.overviewPath);
     targets.push(...discovered.contextPaths);
     cachedContents = discovered.contentsByPath;
@@ -490,8 +558,28 @@ export function countOpenQuestions(sections: MarkdownSection[]): number {
   const section = findSection(sections, 'open-questions', /^##\s+(?:\d+\.\s*)?Open Questions\b/i);
   if (!section) return 0;
 
+  // Commented-out questions are not open: strip HTML comments before counting.
+  const bodyText = section.bodyLines.join('\n');
+  const unclosedOpener = findUnclosedHtmlCommentOpener(bodyText);
+  let inHtmlComment = false;
+  const visibleLines: string[] = [];
+  for (let i = 0; i < section.bodyLines.length; i += 1) {
+    const raw = section.bodyLines[i];
+    const literalOpenersFrom =
+      unclosedOpener === null
+        ? undefined
+        : i < unclosedOpener.lineIndex
+          ? undefined
+          : i === unclosedOpener.lineIndex
+            ? unclosedOpener.column
+            : 0;
+    const stripped = stripHtmlCommentsFromLine(raw, inHtmlComment, literalOpenersFrom);
+    inHtmlComment = stripped.inHtmlComment;
+    visibleLines.push(stripped.outside);
+  }
+
   let count = 0;
-  for (const raw of section.bodyLines) {
+  for (const raw of visibleLines) {
     const trimmed = raw.trim();
     if (!trimmed) continue;
     // Ignore Markdown horizontal rules (`---`, `***`).
@@ -511,7 +599,7 @@ export function countOpenQuestions(sections: MarkdownSection[]): number {
 
   // Table-form open questions (`| Question | Owner |`) count too; header and separator
   // rows are already excluded by parseMarkdownTables.
-  for (const table of parseMarkdownTables(section.bodyLines)) {
+  for (const table of parseMarkdownTables(visibleLines)) {
     for (const cells of table.rows) {
       const joined = cells.join(' ').replace(/[`*]/g, '').trim();
       if (!joined) continue;
@@ -523,18 +611,125 @@ export function countOpenQuestions(sections: MarkdownSection[]): number {
   return count;
 }
 
+export interface UnpinnedSpecDependency {
+  /** Declared `depends_on` id that is not pinned. */
+  dependency: string;
+  /** Resolved file of that dependency. */
+  dependencyFile: string;
+  /** Pinned spec file whose dependency closure requires it. */
+  requiredBy: string;
+}
+
+/**
+ * Walk the transitive `depends_on` closure of pinned spec files and report every dependency
+ * that is not itself pinned. `## Spec Context` is only complete when the closure is pinned:
+ * otherwise a change to a dependency's invariants never shows up as pin drift.
+ */
+export function findUnpinnedTransitiveDependencies(
+  pinnedRels: Iterable<string>,
+  specs: Map<string, { id?: string; dependsOn?: string[] }>,
+): UnpinnedSpecDependency[] {
+  const relById = new Map<string, string>();
+  for (const [rel, info] of specs) {
+    if (info.id && !relById.has(info.id)) relById.set(info.id, rel);
+  }
+  const pinned = new Set([...pinnedRels].map(rel => rel.replace(/^\.\//, '')));
+  const visited = new Set(pinned);
+  const queue: Array<{ rel: string; root: string }> = [...pinned].map(rel => ({ rel, root: rel }));
+  const missing: UnpinnedSpecDependency[] = [];
+  const reported = new Set<string>();
+
+  while (queue.length > 0) {
+    const { rel, root } = queue.shift()!;
+    for (const depId of specs.get(rel)?.dependsOn ?? []) {
+      const depRel = relById.get(depId);
+      if (!depRel) continue; // unknown dependencies are reported by the graph checks
+      if (!pinned.has(depRel) && !reported.has(depRel)) {
+        reported.add(depRel);
+        // Attribute to the pinned root so the message never claims an unpinned spec is pinned.
+        missing.push({ dependency: depId, dependencyFile: depRel, requiredBy: root });
+      }
+      if (!visited.has(depRel)) {
+        visited.add(depRel);
+        queue.push({ rel: depRel, root });
+      }
+    }
+  }
+  return missing;
+}
+
+/**
+ * Extract SPEC IDs from declaration sites only: requirement bullets (contexts; NFR/CAP bullets
+ * in the overview) and the first cell of AC/Cap ID tables. References such as overview
+ * cross-context mentions or coverage appendices are not declarations and must not create
+ * duplicate-ID failures.
+ */
 export function extractDeclaredSpecIds(content: string, isOverview: boolean): string[] {
-  const stripped = stripFencedCodeBlocks(content);
+  const scanned = scanMarkdownLines(content);
   const ids: string[] = [];
-  DECLARED_SPEC_ID_RE.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = DECLARED_SPEC_ID_RE.exec(stripped)) !== null) {
-    const id = match[1];
-    const isCap = /^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id);
-    // CAPs are declared canonically in 00-overview.md Master Scope Register and referenced in context Layer 3.
-    if (!isOverview && isCap) {
+  let tableHeader: string[] | null = null;
+  let inTable = false;
+  let currentHeading = '';
+  const isCapKind = (id: string): boolean => /^SPEC-[A-Z0-9-]+-CAP-\d+$/.test(id);
+  const isDeclarationTable = (headers: string[] | null): boolean =>
+    Boolean(headers?.some(header => /^(?:AC|Cap(?:ability)?)\s*ID$/i.test(header.trim())));
+  // Reference-only sections (coverage appendices, trace matrices, changelogs) mention IDs;
+  // they do not declare them - otherwise an appendix bullet both duplicates a declaration and
+  // "resolves" an AC link to a requirement that exists nowhere else.
+  const isReferenceOnlySection = (heading: string): boolean =>
+    /(?:coverage|appendix|references?|trace(?:ability)?|matrix|changelog|open questions|покрыт|приложени|ссылк|трассиров|матриц|журнал|открытые вопросы)/i.test(heading);
+
+  for (let i = 0; i < scanned.length; i += 1) {
+    const entry = scanned[i];
+    if (entry.inFence) {
+      inTable = false;
+      tableHeader = null;
       continue;
     }
+    const line = entry.outside;
+    const trimmed = line.trim();
+
+    const headingMatch = line.match(/^ {0,3}(#{1,6})\s+(.*)$/);
+    if (headingMatch) {
+      inTable = false;
+      tableHeader = null;
+      if (headingMatch[1].length <= 2) {
+        currentHeading = headingMatch[2];
+      }
+      continue;
+    }
+
+    if (trimmed.includes('|')) {
+      const next = scanned[i + 1];
+      if (!inTable && next && !next.inFence && isMarkdownSeparatorRow(next.outside)) {
+        tableHeader = splitMarkdownTableRow(trimmed);
+        inTable = true;
+        continue;
+      }
+      if (inTable) {
+        const firstCell = (splitMarkdownTableRow(trimmed)[0] ?? '').replace(/`/g, '').trim();
+        if (isValidSpecId(firstCell) && isDeclarationTable(tableHeader)) {
+          if (isOverview || !isCapKind(firstCell)) ids.push(firstCell);
+        }
+        continue;
+      }
+    } else {
+      inTable = false;
+      tableHeader = null;
+    }
+
+    if (isReferenceOnlySection(currentHeading)) continue;
+
+    // Only declaration-shaped bullets declare an ID: `- \`ID\` [tag]: statement`. A pure
+    // reference bullet (`- \`ID\` - verified by \`AC\``) in a coverage appendix must not turn
+    // into a second declaration (false duplicate) nor satisfy a broken-link check.
+    const bullet = line.match(/^\s*(?:[-*]|\d+[.)])\s+`([A-Z0-9-]+)`\s*(?:\[[^\]]*\])?\s*:/);
+    if (!bullet) continue;
+    const id = bullet[1];
+    if (!isValidSpecId(id)) continue;
+    if (!isOverview && isCapKind(id)) continue;
+    // 00-overview.md declares CAPs and cross-cutting NFRs; other kinds there are references.
+    if (isOverview && !isCapKind(id) && !/^SPEC-NFR-/.test(id)) continue;
     ids.push(id);
   }
   return ids;
@@ -618,7 +813,7 @@ export async function tryResolveExternalSpec(
   canonicalRoot: string,
   normalizedRef: string,
 ): Promise<
-  | { ok: true; entry: { sha256: string; status?: string; id?: string; version?: string; content: string } }
+  | { ok: true; entry: { sha256: string; status?: string; id?: string; version?: string; dependsOn?: string[]; content: string } }
   | { ok: false; escaped: boolean }
 > {
   const resolved = await resolveExternalSpecFile(canonicalRoot, normalizedRef);
@@ -632,6 +827,7 @@ export async function tryResolveExternalSpec(
       status: resolved.frontmatter?.status,
       id: resolved.frontmatter?.id,
       version: resolved.frontmatter?.version,
+      dependsOn: resolved.frontmatter?.depends_on,
       content: resolved.content,
     },
   };
@@ -643,7 +839,7 @@ export function parseContextFileToIdMap(overviewSections: MarkdownSection[]): Ma
     overviewSections.find(sec => sec.tag === 'contexts-map' || sec.tags?.includes('contexts-map')) ??
     overviewSections.find(sec => isContextsMapHeading(sec.heading));
   if (!contextsSection) return map;
-  const tables = parseMarkdownTables(contextsSection.bodyLines);
+  const tables = parseMarkdownTables(visibleSectionLines(contextsSection.bodyLines));
   if (tables.length === 0) return map;
 
   const table =

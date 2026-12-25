@@ -118,7 +118,11 @@ export function writeConfig(projectDir, content) {
  */
 export function assertSkillAuthorizesSpecTooling(skillName, source) {
   assert.ok(
-    /Bash\(ai-factory spec [^)]*\)/.test(source) && source.includes('Bash(node *spec-hash.mjs*)'),
-    `${skillName} must authorize ai-factory spec and spec-hash.mjs`,
+    /Bash\(ai-factory spec [^)]*\)/.test(source) &&
+      !source.includes('Bash(node *spec-hash.mjs*)') &&
+      (source.includes('Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *)') ||
+        source.includes('Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *)') ||
+        /Bash\(node [^*\n]*spec-hash\.mjs \*\)/.test(source)),
+    `${skillName} must authorize ai-factory spec and path-anchored spec-hash.mjs without leading wildcard`,
   );
 }

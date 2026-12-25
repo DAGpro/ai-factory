@@ -1,11 +1,10 @@
 ---
 name: aif-verify
 description: >-
-  Verify implementation against the plan: tasks completed, code compiles,
-  tests pass, and quality standards met. Use after "/aif-implement", or when
-  user says "verify", "check work", "did we miss anything".
+  Verify: tasks, build, tests, quality.
+  Use after "/aif-implement" or "verify", "check work", "did we miss anything".
 argument-hint: "[--strict]"
-allowed-tools: Read Edit Glob Grep Bash(git *) Bash(npm *) Bash(npx *) Bash(yarn *) Bash(pnpm *) Bash(bun *) Bash(go *) Bash(python *) Bash(php *) Bash(composer *) Bash(cargo *) Bash(make *) Bash(task *) Bash(just *) Bash(mage *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory spec check *) Bash(ai-factory spec pin --check *) Bash(ai-factory spec hash *) Bash(ai-factory spec trace *) Bash(ai-factory spec status *) Bash(ai-factory spec impact *) Bash(node *spec-hash.mjs*) TaskList TaskGet AskUserQuestion Questions
+allowed-tools: Read Edit Glob Grep Bash(git *) Bash(npm *) Bash(npx *) Bash(yarn *) Bash(pnpm *) Bash(bun *) Bash(go *) Bash(python *) Bash(php *) Bash(composer *) Bash(cargo *) Bash(make *) Bash(task *) Bash(just *) Bash(mage *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory spec check *) Bash(ai-factory spec pin --check *) Bash(ai-factory spec hash *) Bash(node "{{skills_dir}}/aif-roadmap/references/spec-hash.mjs" *) Bash(node {{skills_dir}}/aif-roadmap/references/spec-hash.mjs *) Bash(node references/spec-hash.mjs *) TaskList TaskGet AskUserQuestion Questions
 disable-model-invocation: false
 metadata:
   author: AI Factory
@@ -58,7 +57,7 @@ Resolve reference paths beside this installed entrypoint, including flat workflo
 - **Git:** `git.enabled`, `git.base_branch`, `git.create_branches`
 - **Rules hierarchy:** the resolved RULES.md path + `rules.base` + named `rules.<area>` entries
 - **Language:** `language.ui` for prompts, user-visible explanations, verification reports, context-gate summaries, issue remediation prompts, and next-step guidance
-- **Workflow:** `workflow.spec_policy` (default: `optional`) — controls Spec Gate enforcement (`optional` | `recommended` | `required`; unknown/invalid values fall back to `optional`).
+- **Workflow:** `workflow.spec_policy` (default: `optional`) — controls Spec Gate enforcement (`optional` | `recommended` | `required`; unknown/invalid values fail closed with a configuration error).
 - **Workflow:** `workflow.plan_id_format` (default: `slug`) — used by branch-based plan discovery in Step 0.2.
   Active values: `slug` and `sequential`. Discovery treats root `*.md` files as
   full plans except the resolved fast/fix paths, and direct child `*/index.md`

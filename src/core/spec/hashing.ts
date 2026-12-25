@@ -4,20 +4,116 @@ import { logDebug } from './log.js';
 import {
   compareCodePoints,
   extractInlineHeadingSectionTags,
+  findSetextHeadingLines,
+  findUnclosedHtmlCommentOpener,
   isMarkdownSeparatorRow,
   SECTION_MARKER_RE,
   splitFencedSegments,
   splitMarkdownTableRow,
   stripBomAndNormalizeLf,
   stripFencedCodeBlocks,
+  stripHtmlCommentsFromLine,
   stripHtmlCommentsOutsideInlineCode,
+  stripInlineCodeSpans,
 } from './markdown.js';
 
 // Keep these alias lists identical to skills/aif-roadmap/references/spec-hash.mjs (asserted by scripts/spec-tests).
-// Version of the normalized-hash contract. Bump when normalization rules change: existing pins
-// then legitimately report spec-drift, and the version recorded next to them explains why.
+// Version of the normalized-hash contract. `v2` adds comment-aware fence scanning, Setext
+// section boundaries, structured-changelog-only exclusion, and unclosed-comment tail parity.
 // Mirrored as NORMALIZATION_VERSION in spec-hash.mjs.
-export const SPEC_HASH_NORMALIZATION_VERSION = 'v1';
+export const SPEC_HASH_NORMALIZATION_VERSION = 'v2';
+// A changelog section is excluded from the hash, so requirement-shaped text hidden inside one
+// would be invisible to pin drift. Keep such a section in the hash (and fail it in spec check).
+// Covers English modals (SHALL/MUST/SHOULD/NEVER/ALWAYS, case-insensitive) and common Russian
+// obligation words, since artifact language is configurable. Mirrored byte-for-byte in
+// spec-hash.mjs.
+export const NORMATIVE_CHANGELOG_CONTENT_RE = /\bthe\s+system\s+(?:shall|must|will|should)\b|\b(?:shall|must)\s+not\s+(?:be\s+)?(?:implemented|enforced|allowed|permitted|required)\b|\b(?:shall|must|should|never|always)\b|(?:^|[^\p{L}\p{N}_])(?:должен|должна|должно|должны|обязан|обязана|обязано|следует|запрещено|нельзя)(?=$|[^\p{L}\p{N}_])/iu;
+
+// A changelog entry starts with a version or a date (`1.2.3`, `v1.2.3`, `[1.2.3]`,
+// `2026-12-15`, `15.12.2026`). Free-form prose is not a changelog entry and stays in the hash.
+const CHANGELOG_ENTRY_RE =
+  /^(?:\[)?v?\d+(?:\.\d+){0,3}(?:[-\s.:\]]|$)|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}[./]\d{2,4}/i;
+const CHANGELOG_TABLE_HEADER_RE = /(?:version|date|дата|версия|change|изменен|summary|author|автор)/i;
+
+/**
+ * True when every line of a changelog block is a recognized entry: version/date bullets with
+ * continuations, a versioned table, comments/markers, blank lines, or horizontal rules.
+ * Used by both hashing (exclude only structured changelogs) and check (reject free-form prose).
+ */
+export function isStructuredChangelogLines(lines: string[]): boolean {
+  let previousWasEntry = false;
+  let inTable = false;
+  let previousTableRowWasEntry = false;
+
+  // A table row is an entry when one of its cells starts with a version or a date.
+  const tableRowHasEntry = (row: string): boolean =>
+    row.split('|').some(cell => CHANGELOG_ENTRY_RE.test(cell.trim()));
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      previousWasEntry = false;
+      inTable = false;
+      previousTableRowWasEntry = false;
+      continue;
+    }
+    if (/^ {0,3}#{1,2}\s+/.test(raw)) {
+      previousWasEntry = false;
+      inTable = false;
+      previousTableRowWasEntry = false;
+      continue;
+    }
+    if (/^<!--/.test(trimmed) || /-->\s*$/.test(trimmed) || /^<!--[\s\S]*-->$/.test(trimmed)) {
+      previousWasEntry = false;
+      continue;
+    }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      previousWasEntry = false;
+      inTable = false;
+      previousTableRowWasEntry = false;
+      continue;
+    }
+    if (trimmed.startsWith('|')) {
+      if (!inTable) {
+        inTable = true;
+        // A new table: a changelog-shaped header row, or a headerless row that is itself an
+        // entry. Anything else is free-form and could hide a contract change.
+        if (CHANGELOG_TABLE_HEADER_RE.test(trimmed)) {
+          previousTableRowWasEntry = false;
+          previousWasEntry = false;
+          continue;
+        }
+        if (!tableRowHasEntry(trimmed)) return false;
+        previousTableRowWasEntry = true;
+        previousWasEntry = false;
+        continue;
+      }
+      if (isMarkdownSeparatorRow(trimmed)) {
+        previousWasEntry = false;
+        continue;
+      }
+      // Data rows must be entries (or continuation of one): free-form rows could hide a
+      // contract change in a section that is excluded from the hash.
+      const hasEntry = tableRowHasEntry(trimmed);
+      if (!hasEntry && !previousTableRowWasEntry) return false;
+      previousTableRowWasEntry = hasEntry;
+      previousWasEntry = false;
+      continue;
+    }
+    inTable = false;
+    previousTableRowWasEntry = false;
+    const bullet = trimmed.match(/^(?:[-*+]|\d+[.)])\s+(.*)$/);
+    if (bullet) {
+      if (!CHANGELOG_ENTRY_RE.test(bullet[1].trim())) return false;
+      previousWasEntry = true;
+      continue;
+    }
+    if (previousWasEntry && /^\s+\S/.test(raw)) continue;
+    return false;
+  }
+
+  return true;
+}
 const CHANGELOG_HEADING_ALIASES = [
   'spec changelog',
   'changelog',
@@ -59,16 +155,18 @@ const CONTEXTS_MAP_HEADING_ALIASES = [
 ];
 
 function headingMatchesAliases(headingLine: string, aliases: string[]): boolean {
-  if (!/^##\s+/.test(headingLine)) return false;
+  if (!/^ {0,3}##\s+/.test(headingLine)) return false;
   const normalized = headingLine
-    .replace(/^##\s+/, '')
+    .replace(/^ {0,3}##\s+/, '')
     .replace(/^\d+[.)]\s*/, '')
     .trim()
     .toLowerCase();
   return aliases.some(alias => {
     if (!normalized.startsWith(alias)) return false;
     const rest = normalized.slice(alias.length);
-    return rest === '' || /^[\s:：(（\[]/.test(rest);
+    // Only an exact heading, a trailing colon, or a parenthesized/bracketed suffix counts:
+    // `## Changelog Policy` and `## Change log: audit requirements` are normative sections, not changelogs.
+    return rest === '' || /^[:：]\s*$/.test(rest) || /^\s*[(（\[]/.test(rest);
   });
 }
 
@@ -80,6 +178,21 @@ export function isContextsMapHeading(headingLine: string): boolean {
   return headingMatchesAliases(headingLine, CONTEXTS_MAP_HEADING_ALIASES);
 }
 
+export const KNOWN_NON_CHANGELOG_TAGS = new Set([
+  'contexts-map',
+  'scope-register',
+  'extensions',
+  'acceptance-criteria',
+  'open-questions',
+]);
+
+export function isKnownNonChangelogHeading(headingLine: string): boolean {
+  if (isContextsMapHeading(headingLine)) return true;
+  return /^ {0,3}##\s+(?:\d+[.)]\s*)?(?:Product Goal|Domain Glossary|Cross-Context Interactions|Master Scope Register|Cross-Cutting Non-Functional Requirements|Purpose and Boundaries|Layer 1|Layer 2|Layer 3\s*[—–-]\s*Extensions|Entity Lifecycles|Behavioral Requirements|Acceptance Criteria|Open Questions|Цель продукта|Глоссарий|Взаимодействие контекстов|Мастер-реестр границ|Нефункциональные требования|Назначение и границы|Уровень 1|Уровень 2|Уровень 3|Жизненные циклы|Поведенческие требования|Критерии при[её]мки|Открытые вопросы|Produktziel|Domänenglossar|Kontextübergreifende Interaktionen|Master-Scope-Register|Übergreifende nicht-funktionale Anforderungen|Zweck und Grenzen|Ebene 1|Ebene 2|Ebene 3|Entitätslebenszyklen|Verhaltensanforderungen|Akzeptanzkriterien|Offene Fragen|Objectif produit|Glossaire du domaine|Interactions inter-contextes|Registre de portée|Exigences non fonctionnelles|Objectif et limites|Couche 1|Couche 2|Couche 3|Cycles de vie|Exigences comportementales|Critères d['’]acceptation|Questions ouvertes|Objetivo del producto|Glosario del dominio|Interacciones entre contextos|Registro maestro de alcance|Requisitos no funcionales|Propósito y límites|Capa 1|Capa 2|Capa 3|Ciclos de vida|Requisitos de comportamiento|Criterios de aceptación|Preguntas abiertas|产品目标|领域词汇表|跨上下文交互|主范围登记表|非功能性需求|目的与边界|第1层|第2层|第3层|实体生命周期|行为需求|验收标准|未决问题)(?=$|[\s,:(/—–-])/i.test(
+    headingLine.trim(),
+  );
+}
+
 function normalizeContextsMapSectionLines(lines: string[]): string[] {
   const out = [...lines];
   let i = 0;
@@ -89,7 +202,7 @@ function normalizeContextsMapSectionLines(lines: string[]): string[] {
     if (trimmed.includes('|') && i + 1 < out.length && isMarkdownSeparatorRow(out[i + 1])) {
       const headers = splitMarkdownTableRow(trimmed);
       const explicitStatusCol = headers.findIndex(h => /^Status$/i.test(h));
-      const statusCol = explicitStatusCol >= 0 ? explicitStatusCol : headers.length >= 6 ? headers.length - 1 : -1;
+      const statusCol = explicitStatusCol >= 0 ? explicitStatusCol : headers.length >= 6 ? 5 : -1;
       i += 2;
       while (i < out.length && out[i].trim().includes('|')) {
         if (statusCol >= 0) {
@@ -121,36 +234,56 @@ function normalizeContextsMapSectionLines(lines: string[]): string[] {
 
 function stripChangelogSectionsOutsideFences(body: string): string {
   const segments = splitFencedSegments(body);
+  const unclosedOpener = findUnclosedHtmlCommentOpener(body);
   const blocks: Array<{
     headingLine?: string;
     lines: Array<{ text: string; inFence: boolean }>;
     preHeadingLines: string[];
+    hasUnclosedTail: boolean;
   }> = [];
 
   let currentBlock: {
     headingLine?: string;
     lines: Array<{ text: string; inFence: boolean }>;
     preHeadingLines: string[];
-  } = { lines: [], preHeadingLines: [] };
+    hasUnclosedTail: boolean;
+  } = { lines: [], preHeadingLines: [], hasUnclosedTail: false };
 
+  let inHtmlComment = false;
+  // Setext headings are section boundaries too: normalize once and track a line cursor across
+  // fence segments so the text line (not the underline) opens the block.
+  const setextHeadingIndexes = findSetextHeadingLines(body.split('\n'));
+  let lineCursor = -1;
   for (const seg of segments) {
     if (seg.inFence) {
       for (const text of seg.lines) {
+        lineCursor += 1;
+        if (unclosedOpener && lineCursor >= unclosedOpener.lineIndex) currentBlock.hasUnclosedTail = true;
         currentBlock.lines.push({ text, inFence: true });
+        if (inHtmlComment) {
+          inHtmlComment = stripHtmlCommentsFromLine(text, true).inHtmlComment;
+        }
       }
       continue;
     }
     for (const line of seg.lines) {
-      if (/^##\s+/.test(line)) {
+      lineCursor += 1;
+      if (unclosedOpener && lineCursor >= unclosedOpener.lineIndex) currentBlock.hasUnclosedTail = true;
+      // H1 is a section boundary too: text after a changelog `##` block under `# Appendix`
+      // is not changelog and must stay in the hash. Ignore headings inside HTML comments.
+      if (!inHtmlComment && (/^ {0,3}#{1,2}\s+/.test(line) || setextHeadingIndexes.has(lineCursor))) {
         blocks.push(currentBlock);
         currentBlock = {
           headingLine: line,
           lines: [{ text: line, inFence: false }],
           preHeadingLines: [],
+          hasUnclosedTail: false,
         };
+        if (unclosedOpener && lineCursor >= unclosedOpener.lineIndex) currentBlock.hasUnclosedTail = true;
       } else {
         currentBlock.lines.push({ text: line, inFence: false });
       }
+      inHtmlComment = stripHtmlCommentsFromLine(line, inHtmlComment).inHtmlComment;
     }
   }
   blocks.push(currentBlock);
@@ -166,8 +299,23 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     }
     if (idx < 0 || block.lines[idx].inFence) continue;
     const tail = block.lines[idx].text;
-    const match = tail.match(SECTION_MARKER_RE);
-    if (match && (match[1].toLowerCase() === 'changelog' || match[1].toLowerCase() === 'contexts-map')) {
+    const match = stripInlineCodeSpans(tail).match(SECTION_MARKER_RE);
+    // Only a `##` section adopts a trailing marker: carrying it onto an H1 would drop
+    // unrelated top-level content from the hash, and a changelog marker must never hijack
+    // a known normative section.
+    const nextHeading = blocks[i + 1].headingLine ?? '';
+    const nextInlineTags = nextHeading ? extractInlineHeadingSectionTags(nextHeading) : [];
+    const markerTag = match ? match[1].toLowerCase() : '';
+    const nextConflictsWithChangelog =
+      markerTag === 'changelog' &&
+      (isKnownNonChangelogHeading(nextHeading) ||
+        nextInlineTags.some(t => KNOWN_NON_CHANGELOG_TAGS.has(t)));
+    if (
+      match &&
+      (markerTag === 'changelog' || markerTag === 'contexts-map') &&
+      /^ {0,3}##\s+/.test(nextHeading) &&
+      !nextConflictsWithChangelog
+    ) {
       const contentStart = block.headingLine ? 1 : 0;
       const hasBodyContentBeforeTail = block.lines
         .slice(contentStart, idx)
@@ -189,20 +337,91 @@ function stripChangelogSectionsOutsideFences(body: string): string {
     const isChangelogHeadingBlock = Boolean(
       block.headingLine && isChangelogHeading(block.headingLine),
     );
-    const inlineHeadingTags = block.headingLine ? extractInlineHeadingSectionTags(block.headingLine) : [];
+    const inlineHeadingTags =
+      block.headingLine && /^ {0,3}##\s+/.test(block.headingLine)
+        ? extractInlineHeadingSectionTags(block.headingLine)
+        : [];
+    // A standalone section marker tags this `##` block only when it appears right after
+    // `## <Heading>` before any body content (or immediately before `## <Heading>` via
+    // `preHeadingLines`, or inline on the `##` line). Markers after prose or inside `###`
+    // subsections must never strip a normative `##` section from the hash.
+    // Both facts are precomputed per block so each marker check is O(1) instead of rescanning
+    // the whole block (adversarial marker pairs made the old backward scan quadratic).
+    const blockLines = block.lines;
+    const afterStartsSubsection = new Array<boolean>(blockLines.length).fill(false);
+    {
+      let firstRelevantAfter = -1;
+      for (let idx = blockLines.length - 1; idx >= 0; idx -= 1) {
+        if (firstRelevantAfter >= 0) {
+          afterStartsSubsection[idx] =
+            !blockLines[firstRelevantAfter].inFence &&
+            /^#{3,6}\s+/.test(blockLines[firstRelevantAfter].text);
+        }
+        if (blockLines[idx].inFence || blockLines[idx].text.trim() !== '') {
+          firstRelevantAfter = idx;
+        }
+      }
+    }
+    const beforeIsCommentOnly = new Array<boolean>(blockLines.length).fill(false);
+    {
+      let inComment = false;
+      let sawFence = false;
+      let sawContent = false;
+      for (let idx = 1; idx < blockLines.length; idx += 1) {
+        beforeIsCommentOnly[idx] = !sawFence && !sawContent && !inComment;
+        if (blockLines[idx].inFence) {
+          sawFence = true;
+          continue;
+        }
+        const stripped = stripHtmlCommentsFromLine(blockLines[idx].text, inComment);
+        inComment = stripped.inHtmlComment;
+        if (stripped.outside.trim() !== '') sawContent = true;
+      }
+    }
+    const markerBelongsToBlock = (idx: number): boolean => {
+      if (!block.headingLine || !/^ {0,3}##\s+/.test(block.headingLine)) {
+        return false;
+      }
+      if (afterStartsSubsection[idx]) return false;
+      return beforeIsCommentOnly[idx];
+    };
     const hasSectionTag = (tag: string): boolean =>
       inlineHeadingTags.includes(tag) ||
       block.preHeadingLines.some(line => {
-        const m = line.match(SECTION_MARKER_RE);
+        const m = stripInlineCodeSpans(line).match(SECTION_MARKER_RE);
         return Boolean(m && m[1].toLowerCase() === tag);
       }) ||
-      block.lines.some(entry => {
+      block.lines.some((entry, idx) => {
         if (entry.inFence) return false;
-        const m = entry.text.match(SECTION_MARKER_RE);
-        return Boolean(m && m[1].toLowerCase() === tag);
+        const m = stripInlineCodeSpans(entry.text).match(SECTION_MARKER_RE);
+        return Boolean(m && m[1].toLowerCase() === tag && markerBelongsToBlock(idx));
       });
 
-    if (isChangelogHeadingBlock || hasSectionTag('changelog')) {
+    const isKnownNormativeBlock =
+      Boolean(block.headingLine && isKnownNonChangelogHeading(block.headingLine)) ||
+      [...KNOWN_NON_CHANGELOG_TAGS].some(tag => hasSectionTag(tag));
+    // Fail closed: only exclude a changelog-looking section when it does not contain
+    // requirement-shaped text. Otherwise the exclusion would hide normative edits from pins.
+    const hasNormativeChangelogContent =
+      (isChangelogHeadingBlock || hasSectionTag('changelog')) &&
+      NORMATIVE_CHANGELOG_CONTENT_RE.test(block.lines.map(entry => entry.text).join('\n'));
+    if (hasNormativeChangelogContent) {
+      logDebug('[FIX] Keeping normative-looking changelog section in normalized hash', {
+        heading: block.headingLine ?? '(preamble)',
+      });
+    }
+    // Only a structured changelog is excluded: free-form prose (which could hide a normative
+    // rule) stays in the hash. An unclosed comment keeps its tail in the hash so the hash never
+    // hides text that the ID scanners can see.
+    const isStructuredChangelog =
+      (isChangelogHeadingBlock || hasSectionTag('changelog')) &&
+      isStructuredChangelogLines(block.lines.map(entry => entry.text));
+    if (
+      !hasNormativeChangelogContent &&
+      !block.hasUnclosedTail &&
+      isStructuredChangelog &&
+      (isChangelogHeadingBlock || !isKnownNormativeBlock)
+    ) {
       continue;
     }
 
@@ -267,16 +486,16 @@ export function computeSpecHash(content: string): string {
   return createHash('sha256').update(normalized, 'utf8').digest('hex');
 }
 
-/**
- * Walk upward from `startDir` to locate the enclosing AI Factory project root (containing `.ai-factory`),
- * stopping at `.git` boundaries so unrelated parent directories or temp fixtures are never escaped into.
- */
-
 const VOLATILE_FRONTMATTER_KEYS = new Set(['version', 'updated', 'affects', 'owners', 'owner']);
 
 export function toScalarString(value: unknown): string | undefined {
   if (typeof value === 'string') {
-    const trimmed = value.trim();
+    // Metadata is echoed into CLI output and plan markdown: strip ANSI sequences and control
+    // characters at the boundary so every consumer inherits clean values.
+    const trimmed = value
+      .replace(/\u001B\[[0-9;?]*[ -/]*[@-~]/g, '')
+      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '')
+      .trim();
     return trimmed || undefined;
   }
   if (typeof value === 'number' || typeof value === 'boolean') {
@@ -297,12 +516,10 @@ export function toStringArray(value: unknown): string[] {
 }
 
 export function extractFrontmatterSplit(normalizedLf: string): { rawYaml: string; body: string } | null {
-  return splitFrontmatter(normalizedLf);
+  // `normalizedLf` already went through stripBomAndNormalizeLf; do not normalize twice
+  // (line endings or BOM) or the result diverges from the spec-hash mirror.
+  return splitFrontmatter(normalizedLf, { normalizeLineEndings: false, stripBom: false });
 }
-
-/**
- * Parse YAML frontmatter from a markdown specification file.
- */
 
 export function stripYamlInlineComment(value: string): string {
   let quote: '' | '"' | "'" = '';

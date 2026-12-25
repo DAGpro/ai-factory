@@ -31,12 +31,23 @@ interface SpecCommandOptions {
 
 type SpecOutputFormat = 'text' | 'json' | 'github';
 
+// Findings echo spec/plan-controlled paths and IDs: strip terminal escape sequences before
+// they reach a TTY or a GitHub annotation, while leaving chalk's own styling intact.
+function stripControlChars(value: string): string {
+  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F-\u009F]/g, '');
+}
+
+function safeText(value: string | undefined): string {
+  return value === undefined ? '' : stripControlChars(value).replace(/[\r\n]+/g, ' ');
+}
+
 function formatFileLocation(file?: string, line?: number): string | undefined {
-  return file && line !== undefined ? `${file}:${line}` : file;
+  const clean = file ? safeText(file) : undefined;
+  return clean && line !== undefined ? `${clean}:${line}` : clean;
 }
 
 function escapeGithubAnnotation(text: string, isProperty = false): string {
-  const escaped = text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
+  const escaped = stripControlChars(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A');
   return isProperty ? escaped.replace(/:/g, '%3A').replace(/,/g, '%2C') : escaped;
 }
 
@@ -48,11 +59,13 @@ function handleSpecCommandError(
 ): void {
   const message = err instanceof Error ? err.message : String(err);
   if (format === 'json') {
-    console.log(JSON.stringify({ status: 'error', error: message }, null, 2));
+    // Keep stdout reserved for machine-readable reports: the error envelope goes to stderr.
+    console.error(JSON.stringify({ status: 'error', error: message }, null, 2));
   } else if (format === 'github') {
     console.log(`::error title=${escapeGithubAnnotation(githubTitle ?? `${commandLabel.replace(/\s+/g, '-')}-error`, true)}::${escapeGithubAnnotation(message)}`);
   } else {
-    console.error(chalk.red(`[${commandLabel}] ERROR: ${message}`));
+    // Raw errors can carry terminal escapes or CR from spec/plan-controlled text.
+    console.error(chalk.red(`[${commandLabel}] ERROR: ${stripControlChars(message).replace(/\r/g, '')}`));
   }
   process.exitCode = 1;
 }
@@ -108,16 +121,20 @@ async function resolveSpecCliContext(
 }
 
 function formatTraceMarkdown(report: Awaited<ReturnType<typeof traceSpecs>>): string {
-  const escapeMdCell = (value: string): string => value.replace(/\|/g, '\\|');
+  const escapeMdCell = (value: string): string =>
+    stripControlChars(value)
+      .replace(/[\r\n]+/g, ' ')
+      .replace(/\|/g, '\\|')
+      .replace(/`/g, '\\`');
   const lines: string[] = [
     `| Cap ID | Context | Status | Milestone | Coverage | Impl | Reqs | ACs | Plans | Missing |`,
     `|---|---|---|---|---|---|---|---|---|---|`,
   ];
   for (const cap of report.capabilities) {
     const plans = cap.leakedInPlans.length > 0
-      ? `LEAKED: ${cap.leakedInPlans.join(', ')}`
+      ? `LEAKED: ${cap.leakedInPlans.map(safeText).join(', ')}`
       : cap.plans.length > 0
-        ? cap.plans.join(', ')
+        ? cap.plans.map(safeText).join(', ')
         : '—';
     const missing = [...cap.missingReqs, ...cap.missingAcs];
     lines.push(
@@ -135,7 +152,7 @@ function formatTraceMarkdown(report: Awaited<ReturnType<typeof traceSpecs>>): st
     lines.push('');
     lines.push('**Warnings:**');
     for (const warning of report.warnings ?? []) {
-      lines.push(`- \`${warning.code}\`: ${warning.message}`);
+      lines.push(`- \`${warning.code}\`: ${stripControlChars(warning.message)}`);
     }
   }
   return lines.join('\n');
@@ -158,7 +175,15 @@ function formatTraceMermaid(report: Awaited<ReturnType<typeof traceSpecs>>): str
     usedIds.set(candidate, raw);
     return candidate;
   };
-  const safeLabel = (raw: string): string => raw.replace(/"/g, '&quot;');
+  // Labels are rendered as HTML inside `["..."]`: escape entities so a crafted ID or plan path
+  // cannot inject markup or a mermaid entity code, and collapse line breaks.
+  const safeLabel = (raw: string): string =>
+    stripControlChars(raw)
+      .replace(/\r?\n/g, ' ')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
   const lines: string[] = ['flowchart LR'];
   for (let idx = 0; idx < report.capabilities.length; idx += 1) {
     const cap = report.capabilities[idx];
@@ -184,7 +209,7 @@ function formatTraceMermaid(report: Awaited<ReturnType<typeof traceSpecs>>): str
     }
   }
   for (const warning of report.warnings ?? []) {
-    lines.push(`  %% WARN [${warning.code}] ${warning.message.replace(/\r?\n/g, ' ')}`);
+    lines.push(`  %% WARN [${warning.code}] ${stripControlChars(warning.message).replace(/\r?\n/g, ' ')}`);
   }
   return lines.join('\n');
 }
@@ -216,7 +241,7 @@ export function registerSpecCommands(program: Command): void {
           return;
         }
         for (const entry of result.files) {
-          console.log(`${entry.sha256}  ${entry.file}`);
+          console.log(`${entry.sha256}  ${safeText(entry.file)}`);
         }
       } catch (err) {
         handleSpecCommandError('spec hash', options.json ? 'json' : 'text', err);
@@ -251,7 +276,8 @@ export function registerSpecCommands(program: Command): void {
         const knownFindingCodes = new Set<string>(SPEC_FINDING_CODES);
         for (const code of failOnCodes) {
           if (!knownFindingCodes.has(code)) {
-            console.error(chalk.yellow(`WARN [config] unknown --fail-on finding code "${code}"; it will never match.`));
+            // A typo in a CI gate must not silently keep the gate green.
+            throw new Error(`Unknown --fail-on finding code "${code}" (see the Finding Codes section of docs/specs.md for the full list).`);
           }
         }
         const report = await checkSpecs(projectRoot, specsDirOverride);
@@ -261,9 +287,15 @@ export function registerSpecCommands(program: Command): void {
         const shouldFail = options.strict ? failCount + warnCount > 0 : failCount > 0 || failOnHit;
 
         if (format === 'json') {
+          // `status` stays the core audit verdict; strict/--fail-on promotion is exposed separately
+          // so a consumer can tell an actual finding from a gate override.
           console.log(JSON.stringify({
             ...report,
-            status: shouldFail ? 'fail' : warnCount > 0 ? 'warn' : 'pass',
+            gate: {
+              strict: Boolean(options.strict),
+              failOn: [...failOnCodes].sort(),
+              exitCode: shouldFail ? 1 : 0,
+            },
           }, null, 2));
         } else if (format === 'github') {
           for (const f of report.findings) {
@@ -283,15 +315,15 @@ export function registerSpecCommands(program: Command): void {
             );
           }
         } else {
-          console.log(chalk.bold(`Spec Audit (${report.specsDir})`));
-          console.log(`Overview: status=${report.overviewStatus ?? 'missing'} version=${report.overviewVersion ?? 'n/a'}`);
+          console.log(chalk.bold(`Spec Audit (${safeText(report.specsDir)})`));
+          console.log(`Overview: status=${safeText(report.overviewStatus) || 'missing'} version=${safeText(report.overviewVersion) || 'n/a'}`);
           console.log(`Contexts: ${report.contexts.length} | Findings: ${failCount} fail, ${warnCount} warn`);
           for (const f of report.findings) {
             const promoted = options.strict || failOnCodes.has(f.code.toLowerCase());
             const label = f.level === 'fail' || promoted ? chalk.red('FAIL') : chalk.yellow('WARN');
             const fileLoc = formatFileLocation(f.file, f.line);
-            const loc = [fileLoc, f.id].filter(Boolean).join(' ');
-            console.log(`${label} [${f.code}] ${loc ? `${loc}: ` : ''}${f.message}`);
+            const loc = [fileLoc, safeText(f.id)].filter(Boolean).join(' ');
+            console.log(`${label} [${f.code}] ${loc ? `${loc}: ` : ''}${stripControlChars(f.message)}`);
           }
           if (report.findings.length === 0) {
             console.log(chalk.green('PASS No deterministic spec issues found.'));
@@ -319,11 +351,11 @@ export function registerSpecCommands(program: Command): void {
           console.log(JSON.stringify(report, null, 2));
           return;
         }
-        console.log(chalk.bold(`Spec Status (${report.specsDir})`));
-        console.log(`Active: ${report.active ? 'yes' : 'no'} | Overview: ${report.overviewStatus ?? 'n/a'}${report.overviewVersion ? ` v${report.overviewVersion}` : ''}`);
+        console.log(chalk.bold(`Spec Status (${safeText(report.specsDir)})`));
+        console.log(`Active: ${report.active ? 'yes' : 'no'} | Overview: ${safeText(report.overviewStatus) || 'n/a'}${report.overviewVersion ? ` v${safeText(report.overviewVersion)}` : ''}`);
         for (const ctx of report.contexts) {
           console.log(
-            `- ${ctx.slug} (${ctx.status}): MVP=${ctx.mvpCount}, EXT=${ctx.extensionPointCount}, Backlog=${ctx.backlogCount}, OutOfScope=${ctx.outOfScopeCount}, OpenQ=${ctx.openQuestionsCount}`,
+            `- ${safeText(ctx.slug)} (${safeText(ctx.status)}): MVP=${ctx.mvpCount}, EXT=${ctx.extensionPointCount}, Backlog=${ctx.backlogCount}, OutOfScope=${ctx.outOfScopeCount}, OpenQ=${ctx.openQuestionsCount}`,
           );
         }
         if (report.plans.length > 0) {
@@ -332,7 +364,7 @@ export function registerSpecCommands(program: Command): void {
             const verNote = plan.versionStale
               ? ` (version stale: ${plan.pinnedVersion} -> ${plan.currentVersion})`
               : '';
-            console.log(`- ${plan.planFile} -> ${plan.specFile}: ${plan.state}${verNote}`);
+            console.log(`- ${safeText(plan.planFile)} -> ${safeText(plan.specFile)}: ${plan.state}${verNote}`);
           }
         }
       } catch (err) {
@@ -347,8 +379,8 @@ export function registerSpecCommands(program: Command): void {
     .option('--json', 'Print machine-readable JSON')
     .option('--format <format>', 'Output format: text, json, markdown, or mermaid')
     .option('--milestone <milestones>', 'Filter traceability matrix to target milestone(s) (comma-separated or repeatable)', collectMultiOption, [])
-    .option('--planned-only', 'Ignore unplanned MVP capabilities when computing gaps/status (useful with --strict)')
-    .option('--strict', 'Exit non-zero when MVP/EXT coverage is incomplete or scope leaks into plans')
+    .option('--planned-only', 'Ignore MVP capabilities not yet referenced by a plan when computing partial-coverage gaps (unlinked capabilities still count)')
+    .option('--strict', 'Exit non-zero when MVP/EXT coverage is incomplete, scope leaks into plans, or trace warnings are present')
     .action(async (specsDir: string | undefined, options: SpecCommandOptions) => {
       const rawFormat = options.format?.toLowerCase();
       try {
@@ -373,13 +405,13 @@ export function registerSpecCommands(program: Command): void {
         } else if (traceFormat === 'markdown' || traceFormat === 'mermaid') {
           console.log(traceFormat === 'markdown' ? formatTraceMarkdown(report) : formatTraceMermaid(report));
           for (const warning of report.warnings ?? []) {
-            console.error(chalk.yellow(`WARN [${warning.code}] ${warning.message}`));
+            console.error(chalk.yellow(`WARN [${warning.code}] ${stripControlChars(warning.message)}`));
           }
         } else {
-          console.log(chalk.bold(`Spec Traceability Matrix (${report.specsDir})`));
+          console.log(chalk.bold(`Spec Traceability Matrix (${safeText(report.specsDir)})`));
           if (!report.active) {
             if (missingRequiredSpecs) {
-              const label = options.strict ? chalk.red('FAIL') : chalk.yellow('WARN');
+              const label = report.status === 'fail' ? chalk.red('FAIL') : chalk.yellow('WARN');
               console.log(
                 `${label} [spec-missing] Active modular specifications are required by workflow.spec_policy: required.`,
               );
@@ -389,9 +421,9 @@ export function registerSpecCommands(program: Command): void {
           } else {
             for (const cap of report.capabilities) {
               const planInfo = cap.leakedInPlans.length > 0
-                ? `LEAKED(${cap.leakedInPlans.join(', ')})`
+                ? `LEAKED(${cap.leakedInPlans.map(safeText).join(', ')})`
                 : cap.plans.length > 0
-                  ? cap.plans.join(', ')
+                  ? cap.plans.map(safeText).join(', ')
                   : '—';
               const missing = [...cap.missingReqs, ...cap.missingAcs];
               const missingSuffix = cap.coverage === 'partial' && missing.length > 0
@@ -401,7 +433,7 @@ export function registerSpecCommands(program: Command): void {
                 ? ` [${cap.implementationState}]`
                 : '';
               console.log(
-                `- ${cap.capId} [${cap.statusTag ?? 'unknown'}] (${cap.coverage}${implSuffix}): Reqs=${cap.linkedReqs.length}, ACs=${cap.linkedAcs.length}, Plans=${planInfo}${missingSuffix}`,
+                `- ${safeText(cap.capId)} [${cap.statusTag ?? 'unknown'}] (${cap.coverage}${implSuffix}): Reqs=${cap.linkedReqs.length}, ACs=${cap.linkedAcs.length}, Plans=${planInfo}${missingSuffix}`,
               );
             }
             console.log(
@@ -411,7 +443,7 @@ export function registerSpecCommands(program: Command): void {
               console.log('By milestone:');
               for (const m of report.summary.byMilestone) {
                 console.log(
-                  `- ${m.milestone}: total=${m.total}, covered=${m.covered}, partial=${m.partial}, unlinked=${m.unlinked}, reserved=${m.reserved}, deferred=${m.deferred}, excluded=${m.excluded}, leaked=${m.leaked}`,
+                  `- ${safeText(m.milestone)}: total=${m.total}, covered=${m.covered}, partial=${m.partial}, unlinked=${m.unlinked}, reserved=${m.reserved}, deferred=${m.deferred}, excluded=${m.excluded}, leaked=${m.leaked}, unknown=${m.unknown}`,
                 );
               }
             }
@@ -420,13 +452,14 @@ export function registerSpecCommands(program: Command): void {
               console.log(chalk.yellow(`Orphan ACs (global): ${report.orphanAcs.join(', ')}`));
             }
             for (const warning of report.warnings ?? []) {
-              console.log(chalk.yellow(`WARN [${warning.code}] ${warning.message}`));
+              console.log(chalk.yellow(`WARN [${warning.code}] ${stripControlChars(warning.message)}`));
             }
           }
           console.log(`Status: ${report.status}`);
         }
 
-        if (options.strict && (report.hasGaps || (report.warnings?.length ?? 0) > 0)) {
+        // report.status already applies strict semantics in traceSpecs: keep one source of truth.
+        if (report.status === 'fail') {
           process.exitCode = 1;
         }
       } catch (err) {
@@ -448,6 +481,9 @@ export function registerSpecCommands(program: Command): void {
     .option('--json', 'Print machine-readable JSON')
     .action(async (planPath: string | undefined, options: SpecCommandOptions) => {
       try {
+        if (options.strict && !options.check) {
+          throw new Error('--strict is supported only with --check.');
+        }
         const { cwd, projectRoot, specsDirOverride } = await resolveSpecCliContext(options);
         const resolvedPlanPath = planPath ? await resolveSpecInputPath(cwd, projectRoot, planPath) : undefined;
         if (options.check) {
@@ -473,8 +509,8 @@ export function registerSpecCommands(program: Command): void {
             console.log(chalk.green(`PASS ${checkReport.checkedPlans.length} plan(s) have up-to-date ## Spec Context pins.`));
           } else {
             for (const issue of checkReport.issues) {
-              const planLoc = formatFileLocation(issue.planFile, issue.line) ?? issue.planFile;
-              console.log(chalk.red(`FAIL [${issue.state}] ${planLoc}${issue.specFile ? ` (${issue.specFile})` : ''}: ${issue.message}`));
+              const planLoc = formatFileLocation(issue.planFile, issue.line) ?? safeText(issue.planFile);
+              console.log(chalk.red(`FAIL [${issue.state}] ${planLoc}${issue.specFile ? ` (${stripControlChars(issue.specFile)})` : ''}: ${stripControlChars(issue.message)}`));
             }
           }
           if (checkReport.status === 'fail') {
@@ -509,17 +545,17 @@ export function registerSpecCommands(program: Command): void {
             ? 'Pinned'
             : 'Already up to date:';
         console.log(
-          chalk.green(`${actionLabel} ${report.pinned.length} spec(s) in ${report.planFile}:`),
+          chalk.green(`${actionLabel} ${report.pinned.length} spec(s) in ${safeText(report.planFile)}:`),
         );
         for (const p of report.pinned) {
-          console.log(`- ${p.file} (${p.version}, ${p.status}, ${p.sha256.slice(0, 12)}...)`);
+          console.log(`- ${safeText(p.file)} (${safeText(p.version)}, ${safeText(p.status)}, ${p.sha256.slice(0, 12)}...)`);
         }
         for (const item of report.skipped) {
           console.log(chalk.yellow(`WARN [spec-pin-skipped] Skipped "${item.file}" (${item.reason}).`));
         }
         for (const warning of report.warnings ?? []) {
           const fileLoc = formatFileLocation(warning.file, warning.line);
-          console.log(chalk.yellow(`WARN [${warning.code}] ${fileLoc ? `${fileLoc}: ` : ''}${warning.message}`));
+          console.log(chalk.yellow(`WARN [${warning.code}] ${fileLoc ? `${fileLoc}: ` : ''}${stripControlChars(warning.message)}`));
         }
       } catch (err) {
         handleSpecCommandError('spec pin', options.json ? 'json' : 'text', err);
@@ -533,29 +569,35 @@ export function registerSpecCommands(program: Command): void {
     .option('--json', 'Print machine-readable JSON')
     .action(async (target: string, options: SpecCommandOptions) => {
       try {
+        const trimmedTarget = target.trim();
+        if (trimmedTarget === '') {
+          throw new Error('Target must be a non-empty SPEC ID, artifact ID, context slug, or file path.');
+        }
         const { cwd, projectRoot, specsDirOverride } = await resolveSpecCliContext(options);
         const normalizedTarget =
-          target.includes('/') || target.includes('\\')
-            ? await resolveSpecInputPath(cwd, projectRoot, target)
-            : target;
+          trimmedTarget.includes('/') || trimmedTarget.includes('\\')
+            ? await resolveSpecInputPath(cwd, projectRoot, trimmedTarget)
+            : trimmedTarget;
         const report = await analyzeSpecImpact(projectRoot, normalizedTarget, specsDirOverride);
         if (options.json) {
           console.log(JSON.stringify(report, null, 2));
           return;
         }
         if (!report.found) {
-          console.log(chalk.yellow(`No matching specification artifact or SPEC ID found for "${report.target}".`));
+          console.log(chalk.yellow(`No matching specification artifact or SPEC ID found for "${safeText(report.target)}".`));
           return;
         }
-        const formatImpactArtifact = (artifact: { file: string; status?: string }): string =>
-          artifact.status?.toLowerCase() === 'superseded' ? `${artifact.file} (superseded)` : artifact.file;
-        console.log(chalk.bold(`Impact Analysis for ${report.target} (${report.specsDir})`));
+        const formatImpactArtifact = (artifact: { file: string; status?: string }): string => {
+          const file = stripControlChars(artifact.file);
+          return artifact.status?.toLowerCase() === 'superseded' ? `${file} (superseded)` : file;
+        };
+        console.log(chalk.bold(`Impact Analysis for ${safeText(report.target)} (${safeText(report.specsDir)})`));
         console.log(`Matched specs: ${report.matchedArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);
         console.log(`Dependent specs: ${report.dependentArtifacts.map(formatImpactArtifact).join(', ') || '—'}`);
-        console.log(`Affected CAPs: ${report.affectedCapabilities.join(', ') || '—'}`);
-        console.log(`Affected Reqs: ${report.affectedRequirements.join(', ') || '—'}`);
-        console.log(`Affected ACs: ${report.affectedAcs.join(', ') || '—'}`);
-        console.log(`Affected Plans: ${report.affectedPlans.join(', ') || '—'}`);
+        console.log(`Affected CAPs: ${report.affectedCapabilities.map(safeText).join(', ') || '—'}`);
+        console.log(`Affected Reqs: ${report.affectedRequirements.map(safeText).join(', ') || '—'}`);
+        console.log(`Affected ACs: ${report.affectedAcs.map(safeText).join(', ') || '—'}`);
+        console.log(`Affected Plans: ${report.affectedPlans.map(safeText).join(', ') || '—'}`);
       } catch (err) {
         handleSpecCommandError('spec impact', options.json ? 'json' : 'text', err);
       }

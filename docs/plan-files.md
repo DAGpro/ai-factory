@@ -225,6 +225,8 @@ Quality commands (`/aif-commit`, `/aif-review`, `/aif-verify`) treat these files
 
 `ai-factory audit-artifacts` reads lightweight YAML frontmatter from markdown artifacts. The schema is intentionally small: it gives teams enough traceability to catch broken links and stale downstream artifacts without requiring a full artifact-management system.
 
+A file whose frontmatter block is present but malformed, or that parses to a YAML sequence, is reported as a failure (non-zero exit) instead of being treated as metadata-less markdown, so a broken artifact cannot silently disappear from the audit. A bare scalar block between `---` lines is treated as a thematic-break pair (ordinary markdown), and files without a frontmatter block remain ordinary markdown.
+
 ```markdown
 ---
 id: spec-auth-login
@@ -283,7 +285,7 @@ ai-factory audit-artifacts --json
 
 Default discovery scans `.ai-factory`, `docs`, `README.md`, and `AGENTS.md` when those paths exist. Recursive default discovery skips noisy or generated subdirectories such as `qa`, `evolution`, and `evolutions`; pass those paths explicitly when you want to audit them.
 
-This default is intentionally default-layout first; projects that relocate artifact directories through `config.yaml` should pass those paths explicitly until the command becomes config-aware.
+This default is config-aware: default discovery also scans directories relocated through `config.yaml` (`paths.specs`, `paths.plans`, `paths.plan`, `paths.fix_plan`, and `paths.roadmap`) when they sit outside the default targets; pass explicit paths to override discovery.
 
 Positional paths are explicit audit targets. Missing or outside-project explicit targets are failures so CI cannot pass after a typo or file rename. Missing default targets are skipped because many projects do not have every default file. Symlinked targets are canonicalized with `realpath`; a symlink that resolves outside the project is not scanned. For default targets this is a warning, and for explicit targets it is a failure.
 
@@ -461,14 +463,14 @@ Constraints: Must support existing session middleware
 Decisions: Use JWT for API auth
 Open questions: Do we need refresh tokens?
 
-## Spec Context (optional)
+## Spec Context
 Specs:
-- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>)
-- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>)
+- `.ai-factory/specs/00-overview.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v2)
+- `.ai-factory/specs/01-auth.md` (Version: 1.0.0, Status: accepted, SHA256: <normalized-sha256>, Norm: v2)
 In-Scope Requirements: SPEC-AUTH-CAP-001, SPEC-AUTH-REQ-001, SPEC-AUTH-REQ-002, SPEC-AUTH-INV-001, SPEC-NFR-PAGE-001
 Extension Points Reserved: SPEC-AUTH-EXT-001 (OAuth provider interface)
-Deferred (Backlog): SPEC-AUTH-CAP-003 (Magic link login)
-Excluded (Out of Scope): SPEC-AUTH-CAP-004 (SAML SSO)
+Deferred (Backlog): SPEC-AUTH-CAP-003
+Excluded (Out of Scope): SPEC-AUTH-CAP-004
 
 ## Commit Plan
 - **Commit 1** (tasks 1-3): "feat: add user model and types"
