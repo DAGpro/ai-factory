@@ -33,7 +33,7 @@ These layers customize workflow; they do not replace the project's rules/archite
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
 - **Command default:** `workflow.explore_mode` (`regular` by default; allowed: `regular`, `ultra`). An absent value uses `regular`; an invalid value/type emits `WARN [config] invalid workflow.explore_mode; falling back to regular` and uses `regular`.
-- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`, `paths.plan`, `paths.plans`, and `paths.rules`
+- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.roadmap`, `paths.research`, `paths.specs`, `paths.plan`, `paths.plans`, and `paths.rules`
   - Derive `research_bundles_dir = <parent directory of paths.research>/research/`. This keeps ultra research colocated with a relocated legacy research file without adding a second config key.
 - **Language:**
   - `language.ui` for all user-facing responses: prompts, progress updates, explanations, exploration summaries, and next-step guidance

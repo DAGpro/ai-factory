@@ -1,4 +1,5 @@
 import path from 'path';
+import { isDeepStrictEqual } from 'node:util';
 import { readJsonFile, writeJsonFile, getMcpDir, ensureDir, fileExists, readTextFile, writeTextFile } from '../utils/fs.js';
 import { getAgentConfig } from './agents.js';
 import { removeCodexMcpServersToml, upsertCodexMcpServersToml } from './mcp-toml.js';
@@ -258,6 +259,16 @@ function readServerContainer(
   return isRecord(cursor) ? cursor : undefined;
 }
 
+function renderServerConfig(
+  format: Exclude<McpSettingsFormat, 'codex-toml'>,
+  template: McpServerConfig,
+): unknown {
+  if (format === 'opencode') return toOpenCodeFormat(template);
+  if (format === 'zcode') return toZCodeFormat(template);
+  if (format === 'vscode') return toVsCodeFormat(template);
+  return template;
+}
+
 function applyServerConfig(
   settings: Record<string, unknown>,
   format: Exclude<McpSettingsFormat, 'codex-toml'>,
@@ -265,15 +276,7 @@ function applyServerConfig(
   template: McpServerConfig,
 ): void {
   const container = ensureServerContainer(settings, format);
-  if (format === 'opencode') {
-    container[key] = toOpenCodeFormat(template);
-  } else if (format === 'zcode') {
-    container[key] = toZCodeFormat(template);
-  } else if (format === 'vscode') {
-    container[key] = toVsCodeFormat(template);
-  } else {
-    container[key] = template;
-  }
+  container[key] = renderServerConfig(format, template);
 }
 
 async function writeCodexTomlMcpSettings(
@@ -281,7 +284,14 @@ async function writeCodexTomlMcpSettings(
   servers: { key: string; template: McpServerConfig }[],
 ): Promise<void> {
   try {
+    const exists = await fileExists(settingsPath);
     const currentSettings = await readTextFile(settingsPath);
+    if (exists && currentSettings === null) {
+      // An existing file that cannot be read must never be replaced by a fresh document.
+      throw new Error(
+        `Cannot update MCP settings: "${settingsPath}" exists but could not be read. Fix its permissions or remove the file, then retry.`,
+      );
+    }
     await writeTextFile(settingsPath, upsertCodexMcpServersToml(currentSettings ?? '', servers));
   } catch (error) {
     const keys = servers.map(server => server.key).join(', ');
@@ -379,7 +389,16 @@ export async function configureExtensionMcpServers(
 
   const settings = await loadSettings(settingsPath);
 
+  const container = readServerContainer(settings, format);
   for (const { key, template } of servers) {
+    const rendered = renderServerConfig(format, template);
+    const existing = container?.[key];
+    if (existing !== undefined && !isDeepStrictEqual(existing, rendered)) {
+      // Never overwrite a server the extension did not write: uninstall would delete it.
+      throw new Error(
+        `MCP server key "${key}" already exists in "${settingsPath}" with a different configuration; rename the extension server or remove the existing entry before installing.`,
+      );
+    }
     applyServerConfig(settings, format, key, template);
     configured.push(key);
   }
@@ -394,7 +413,7 @@ export async function configureExtensionMcpServers(
 export async function removeExtensionMcpServers(
   projectDir: string,
   agentId: string,
-  keys: string[],
+  servers: Array<{ key: string; template?: McpServerConfig | string }>,
 ): Promise<void> {
   const agent = getAgentConfig(agentId);
   if (!agent.supportsMcp || !agent.settingsFile) {
@@ -405,7 +424,7 @@ export async function removeExtensionMcpServers(
   const settingsPath = path.join(projectDir, agent.settingsFile);
 
   if (format === 'codex-toml') {
-    await removeCodexTomlMcpSettings(settingsPath, keys);
+    await removeCodexTomlMcpSettings(settingsPath, servers.map(server => server.key));
     return;
   }
 
@@ -415,11 +434,20 @@ export async function removeExtensionMcpServers(
   if (!container) return;
 
   let changed = false;
-  for (const key of keys) {
-    if (key in container) {
-      delete container[key];
-      changed = true;
+  for (const { key, template } of servers) {
+    if (!(key in container)) continue;
+    // Delete only the entry the extension installed: a user-edited or user-created server
+    // under the same key must survive uninstall. A string template (file reference) cannot be
+    // compared here, and a key-only caller keeps the previous delete-by-key behavior.
+    if (
+      template !== undefined &&
+      typeof template !== 'string' &&
+      !isDeepStrictEqual(container[key], renderServerConfig(format, template))
+    ) {
+      continue;
     }
+    delete container[key];
+    changed = true;
   }
 
   if (changed) {

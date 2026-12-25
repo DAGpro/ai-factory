@@ -258,6 +258,13 @@ function classifyClause(clause: string): { isNegative: boolean; positivePrefix: 
   for (const boundary of prefix.matchAll(CLAUSE_BOUNDARY_RE)) {
     boundaryEnd = boundary.index + boundary[0].length;
   }
+  if (boundaryEnd < 0) {
+    // "Implement X while caching must not be implemented": the passive prohibition governs
+    // its own subject clause, so keep what precedes the coordinating word instead of dropping
+    // the whole prefix (the positive mention would otherwise vanish).
+    const coordination = [...prefix.matchAll(/\b(?:while|and|so|but|whereas)\b/gi)].pop();
+    if (coordination?.index !== undefined) boundaryEnd = coordination.index;
+  }
   return { isNegative: true, positivePrefix: boundaryEnd >= 0 ? prefix.slice(0, boundaryEnd) : '' };
 }
 
@@ -840,11 +847,6 @@ export interface PlanScopeLeak {
   statusTag: 'backlog' | 'out_of_scope';
   matchedTokens: string[];
 }
-
-/**
- * Identify `[Backlog]` or `[Out of Scope]` capabilities/requirements/ACs that positively leak into a plan's
- * `In-Scope Requirements` or task/phase sections (ignoring tokens shared with `[MVP]` or `[Backlog + extension point]` caps).
- */
 
 export function findPlanLeakLineInContent(
   planContent: string,

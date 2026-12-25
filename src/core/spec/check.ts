@@ -80,7 +80,7 @@ import {
 import { isInsideProject, normalizeRelPath } from './paths.js';
 import { logDebug } from './log.js';
 import { tryResolveExternalSpec } from './external.js';
-import { loadSpecProject } from './project.js';
+import { loadSpecProject, loadSpecProjectDiscovery } from './project.js';
 import { describeMissingPlanRef, evaluatePlanRefs, findPlanRefLine, PLAN_PIN_FINDING_CODES } from './plan-pin.js';
 import {
   extractRoadmapMilestoneDependencies,
@@ -109,6 +109,77 @@ const VALID_VERIFICATION_METHODS = new Set([
 ]);
 
 const PLACEHOLDER_EXTENSION_CONTRACT_RE = /^(?:\[.*\]|[—–-]+|tbd|todo|n\/?a|none|null|unknown|\.{2,}|…|\?+)$/i;
+
+/** Unmeasurable requirement wording banned by the EARS anti-vagueness rules. */
+const VAGUE_REQUIREMENT_TERMS: Array<{ pattern: RegExp; label: string }> = [
+  { pattern: /\bproperly\b/i, label: 'properly' },
+  { pattern: /\bcorrectly\b/i, label: 'correctly' },
+  { pattern: /\bsecurely\b/i, label: 'securely' },
+  { pattern: /\buser[- ]friendly\b/i, label: 'user-friendly' },
+  { pattern: /\bas needed\b/i, label: 'as needed' },
+  { pattern: /\betc\.?(?=\s|$)/i, label: 'etc.' },
+  { pattern: /\bfast\b/i, label: 'fast' },
+  { pattern: /\bquickly\b/i, label: 'quickly' },
+  { pattern: /\befficiently\b/i, label: 'efficiently' },
+  { pattern: /\breasonable\b/i, label: 'reasonable' },
+  { pattern: /\badequately\b/i, label: 'adequately' },
+  { pattern: /\brobust\b/i, label: 'robust' },
+  { pattern: /\bseamlessly\b/i, label: 'seamlessly' },
+  { pattern: /\band so on\b/i, label: 'and so on' },
+];
+
+const DECLARED_REQ_LINE_RE = /\bSPEC-(?:APP|[A-Z][A-Z0-9]*)-(REQ|INV|NFR|EXT)-(\d+)\b/;
+
+/**
+ * Deterministic EARS quality pass: unmeasurable wording and missing obligation keywords on
+ * declared REQ/INV/NFR/EXT lines. Table rows (scope registers, ACs, changelogs) are catalogs,
+ * not requirement declarations, and template placeholders are not requirements yet.
+ */
+function validateRequirementQuality(context: {
+  content: string;
+  rel: string;
+  findings: SpecFinding[];
+}): void {
+  const { content, rel, findings } = context;
+  for (const entry of scanMarkdownLines(content)) {
+    if (entry.inFence) continue;
+    const line = entry.outside.trim();
+    if (!line || line.startsWith('|') || line.startsWith('#')) continue;
+    const match = line.match(DECLARED_REQ_LINE_RE);
+    if (!match || match.index === undefined) continue;
+    const kind = match[1];
+    const specId = match[0];
+    const remainder = line
+      .slice(match.index + specId.length)
+      .replace(/`/g, '')
+      .replace(/^\s*\[[^\]]*\]/, '')
+      .replace(/^\s*[:\u2014\u2013-]\s*/, '')
+      .trim();
+    const meaningful = remainder.replace(/\[[^\]]*\]/g, '').replace(/[^\p{L}\p{N}]+/gu, '');
+    if (!meaningful) continue;
+    const vague = VAGUE_REQUIREMENT_TERMS.filter(term => term.pattern.test(remainder));
+    if (vague.length > 0) {
+      findings.push({
+        level: 'warn',
+        file: rel,
+        line: entry.lineNo,
+        id: specId,
+        code: 'spec-vague-wording',
+        message: `Requirement ${specId} uses unmeasurable wording (${vague.map(term => `"${term.label}"`).join(', ')}); replace it with an exact observable (status/error code, bound, state transition, event, or persisted field).`,
+      });
+    }
+    if ((kind === 'REQ' || kind === 'INV') && !/\bSHALL\b/.test(remainder)) {
+      findings.push({
+        level: 'warn',
+        file: rel,
+        line: entry.lineNo,
+        id: specId,
+        code: 'spec-invalid-ears',
+        message: `Requirement ${specId} has no EARS obligation keyword (THE SYSTEM SHALL); use one of the five EARS patterns.`,
+      });
+    }
+  }
+}
 
 /** Per-spec-file state assembled while walking discovered specs. */
 interface SpecCheckFileState {
@@ -588,6 +659,19 @@ async function checkSpecsWithContext(
   const hasActiveOverview = Boolean(
     overviewContent && discovered.overviewPath && overviewStatus?.toLowerCase() !== 'superseded',
   );
+  if (hasActiveOverview) {
+    const roadmapText = await readTextFile(paths.roadmapPath);
+    if (roadmapText) {
+      checkContextMilestoneOrder({
+        roadmapText,
+        overviewScopeRows,
+        frontmatterByRel,
+        fileHashes,
+        contextFileToId: overviewContextFileToId,
+        findings,
+      });
+    }
+  }
   // Validate context Layer 3 CAP references against 00-overview.md Master Scope Register.
   const contextCapOwners = checkContextLayerExtensions({
     canonicalRoot,
@@ -744,7 +828,7 @@ function validateChangelogSections(context: {
         ...optionalLineProp(changelogLine),
         id,
         code: 'spec-changelog-unexpected-content',
-        message: 'Spec Changelog contains subsections, SPEC declarations, normative requirement text (EARS/SHALL/MUST), or non-changelog prose excluded from SHA-256 drift checks.',
+        message: 'Spec Changelog contains subsections, SPEC declarations, or non-changelog prose excluded from SHA-256 drift checks.',
       });
     }
   }
@@ -1043,6 +1127,9 @@ async function collectSpecFileStates(context: SpecFileCollectionContext): Promis
       findings,
     });
     validateHashInvisibleInstructions({ content, rel, id: fm?.id, changelogSections, findings });
+    if (normalizedStatus !== 'superseded') {
+      validateRequirementQuality({ content, rel, findings });
+    }
 
     if (isOverview) {
       overviewStatus = normalizedStatus;
@@ -1599,6 +1686,12 @@ function validateFrontmatterGraph(context: FrontmatterGraphContext): void {
   }
 
   const dependencyAdjacency = new Map<string, string[]>();
+  // The documented direction is `supersedes` on the replacement artifact; existing projects
+  // may also declare it on the retired one. Accept either as long as the link is recorded.
+  const supersedesTargets = new Set<string>();
+  for (const fm of frontmatterGraph.values()) {
+    for (const target of fm.supersedes) supersedesTargets.add(target);
+  }
   for (const [id, fm] of frontmatterGraph) {
     dependencyAdjacency.set(id, fm.depends_on);
     const ownerFile = idOwners.get(id)?.[0];
@@ -1679,7 +1772,7 @@ function validateFrontmatterGraph(context: FrontmatterGraphContext): void {
     }
 
     if (fm.status?.toLowerCase() === 'superseded') {
-      if (fm.supersedes.length === 0) {
+      if (fm.supersedes.length === 0 && !supersedesTargets.has(id)) {
         const line = ownerContent
           ? (findFrontmatterFieldLine(ownerContent, 'supersedes') ?? findFrontmatterFieldLine(ownerContent, 'status'))
           : undefined;
@@ -1689,21 +1782,20 @@ function validateFrontmatterGraph(context: FrontmatterGraphContext): void {
           ...(line !== undefined ? { line } : {}),
           id,
           code: 'spec-invalid-supersedes',
-          message: `Spec "${id}" has status: superseded but does not declare supersedes target(s).`,
+          message: `Spec "${id}" has status: superseded but neither it nor any replacement declares a supersedes target.`,
         });
-      } else {
-        for (const targetId of fm.supersedes) {
-          if (targetId === id || !frontmatterGraph.has(targetId)) {
-            const line = ownerContent ? findFrontmatterFieldLine(ownerContent, 'supersedes', targetId) : undefined;
-            findings.push({
-              level: 'fail',
-              ...ownerFileProp,
-              ...(line !== undefined ? { line } : {}),
-              id,
-              code: 'spec-invalid-supersedes',
-              message: `Spec "${id}" supersedes invalid/unknown target "${targetId}".`,
-            });
-          }
+      }
+      for (const targetId of fm.supersedes) {
+        if (targetId === id || !frontmatterGraph.has(targetId)) {
+          const line = ownerContent ? findFrontmatterFieldLine(ownerContent, 'supersedes', targetId) : undefined;
+          findings.push({
+            level: 'fail',
+            ...ownerFileProp,
+            ...(line !== undefined ? { line } : {}),
+            id,
+            code: 'spec-invalid-supersedes',
+            message: `Spec "${id}" supersedes invalid/unknown target "${targetId}".`,
+          });
         }
       }
     }
@@ -1978,6 +2070,76 @@ function checkRoadmapAlignment(
           message: `Capability "${row.capId}" is listed under milestone "${listedMilestone}" in ROADMAP.md but its Target Milestone is "${targetMilestone}".`,
         });
       }
+    }
+  }
+}
+
+interface ContextMilestoneOrderContext {
+  roadmapText: string;
+  overviewScopeRows: ScopeRow[];
+  frontmatterByRel: Map<string, SpecFrontmatter | null>;
+  fileHashes: Map<string, SpecCheckFileState>;
+  contextFileToId: Map<string, string>;
+  findings: SpecFinding[];
+}
+
+/**
+ * Deterministic milestone-ordering check for declared context dependencies: a context scheduled
+ * in an earlier milestone than a context it `depends_on` would invert the delivery order.
+ * Domino effects without a frontmatter dependency stay a manual audit item.
+ */
+function checkContextMilestoneOrder(context: ContextMilestoneOrderContext): void {
+  const { roadmapText, overviewScopeRows, frontmatterByRel, fileHashes, contextFileToId, findings } = context;
+  const milestones = parseRoadmapMilestones(roadmapText);
+  if (milestones.length === 0) return;
+
+  const contextAliases = new Map<string, Set<string>>();
+  const contextIdToRel = new Map<string, string>();
+  for (const [rel, fm] of frontmatterByRel) {
+    if (!fm?.id || isOverviewSpecFile(rel)) continue;
+    const aliases = new Set<string>([
+      fm.id.replace(/^spec-/i, '').toLowerCase(),
+      path.basename(rel, '.md').replace(/^\d+-/, '').toLowerCase(),
+    ]);
+    const mapped = contextFileToId.get(path.basename(rel).toLowerCase());
+    if (mapped) aliases.add(mapped.toLowerCase());
+    contextAliases.set(rel, aliases);
+    contextIdToRel.set(fm.id, rel);
+  }
+
+  const milestoneForRel = (rel: string): RoadmapMilestoneEntry | undefined => {
+    const aliases = contextAliases.get(rel);
+    if (!aliases) return undefined;
+    let earliest: RoadmapMilestoneEntry | undefined;
+    for (const row of overviewScopeRows) {
+      if (row.statusTag !== 'mvp' || !aliases.has(row.contextName.toLowerCase())) continue;
+      const target = row.targetMilestone.replace(/`/g, '').trim();
+      if (!target || /^(TBD|Backlog|Excluded|\[.*\])$/i.test(target)) continue;
+      const resolved = resolveRoadmapMilestone(milestones, target);
+      if (!resolved) continue;
+      if (!earliest || resolved.order < earliest.order) earliest = resolved;
+    }
+    return earliest;
+  };
+
+  for (const [rel, fm] of frontmatterByRel) {
+    if (!fm?.id || isOverviewSpecFile(rel) || fm.status?.toLowerCase() === 'superseded') continue;
+    const ownMilestone = milestoneForRel(rel);
+    if (!ownMilestone || ownMilestone.done) continue;
+    const content = fileHashes.get(rel)?.content ?? '';
+    for (const depId of fm.depends_on) {
+      const depRel = contextIdToRel.get(depId);
+      if (!depRel) continue;
+      const depMilestone = milestoneForRel(depRel);
+      if (!depMilestone || depMilestone.done || depMilestone.order <= ownMilestone.order) continue;
+      findings.push({
+        level: 'warn',
+        file: rel,
+        ...optionalLineProp(findFrontmatterFieldLine(content, 'depends_on', depId)),
+        id: fm.id,
+        code: 'spec-milestone-dependency-order',
+        message: `Context "${fm.id}" is scheduled in milestone "${ownMilestone.name}" but depends_on "${depId}", whose milestone "${depMilestone.name}" is listed later in ROADMAP.md. Reorder milestones or confirm parallel delivery.`,
+      });
     }
   }
 }
@@ -2489,7 +2651,8 @@ async function checkPlanSpecIntegrity(
  * Run deterministic read-only specification consistency, coverage, and plan-drift checks.
  */
 export async function checkSpecs(projectDir: string, specsDirOverride?: string): Promise<SpecCheckReport> {
-  const { canonicalRoot, paths, specsDirExists, discovered } = await loadSpecProject(
+  // Check consumes only the discovery inventory: skip building the parsed project indexes.
+  const { canonicalRoot, paths, specsDirExists, discovered } = await loadSpecProjectDiscovery(
     projectDir,
     specsDirOverride,
   );

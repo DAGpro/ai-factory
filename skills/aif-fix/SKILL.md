@@ -103,7 +103,7 @@ When creating a new FIX_PLAN.md: if there is no existing annotation and no Hando
 
 **FIRST:** Read `.ai-factory/config.yaml` if it exists to resolve:
 
-- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.rules`, `paths.research`, `paths.fix_plan`, and `paths.patches`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
+- **Paths:** `paths.description`, `paths.architecture`, `paths.rules_file`, `paths.rules`, `paths.research`, `paths.fix_plan`, `paths.specs`, and `paths.patches`; derive `research_bundles_dir = <parent directory of paths.research>/research/`
 - **Language:** `language.ui` for prompts and summaries, `language.artifacts` for `FIX_PLAN.md` and patch artifacts, and `language.technical_terms` for human-readable technical terminology in artifacts
 - **Rules:** `rules.base` plus any named `rules.<area>` entries
 - **Fix defaults:** `workflow.fix_mode` (`ask`, `now`, `plan`; default `ask`) and `workflow.fix_patch` (YAML boolean; default `true`). Invalid values/types emit `WARN [config]` and fall back independently to those defaults; quoted booleans are invalid. Preserve `false`, never resolve the patch policy with `value || true`.
@@ -118,6 +118,7 @@ If config.yaml doesn't exist, use defaults:
 - rules/: `.ai-factory/rules/`
 - RESEARCH.md: `.ai-factory/RESEARCH.md`
 - FIX_PLAN.md: `.ai-factory/FIX_PLAN.md`
+- specs/: `.ai-factory/specs/`
 - patches/: `.ai-factory/patches/`
 - `ui_language`: `en`
 - `artifact_language`: `en`
@@ -179,7 +180,7 @@ Templates and examples define structure, not fixed English output. If `artifact_
 - Project architecture
 - Coding conventions
 
-**Also read `.ai-factory/ARCHITECTURE.md`** (use path from config), the resolved RULES.md path, and the configured rules hierarchy when present to avoid fixes that violate project structure or local conventions.
+**Also read `.ai-factory/ARCHITECTURE.md`** (use path from config), the resolved RULES.md path, and the configured rules hierarchy when present to avoid fixes that violate project structure or local conventions. **Domain specifications (read-only):** when active specs exist in `paths.specs` (modular marker + `type: spec` frontmatter) or the fix plan has `## Spec Context`, read the overview and touched contexts (plus transitive `depends_on`). `accepted` `SPEC-*` rules, invariants, NFRs, and allowed/forbidden transitions are hard bounds; `[Out of Scope]` is excluded and `[Backlog]` needs `/aif-roadmap promote` first (only `EXT` seams for `[Backlog + extension point]`). Flag `WARN [spec-draft]` for provisional drafts (`superseded` is historical-only) and `WARN [spec-unpinned]`/`WARN [spec-drift]` for unverifiable or mismatched pins. Never rewrite specs: report affected IDs and route to `/aif-roadmap ultra update <target>`.
 
 **Read `.ai-factory/skill-context/aif-fix/SKILL.md`** — MANDATORY if the file exists.
 
@@ -279,7 +280,7 @@ Read [fix examples](references/FIX-EXAMPLES.md) only when a worked example is ne
 10. **Minimal changes** - Don't refactor unrelated code
 11. **One fix at a time** - Don't scope creep
 12. **Clean up** - Delete only the default fix plan after verified execution; preserve custom/non-default fix plan files
-13. **Ownership boundary** - `/aif-fix` owns `paths.fix_plan` and `paths.patches`; treat `.ai-factory/DESCRIPTION.md`, roadmap, rules, and architecture context artifacts as read-only unless the user explicitly requests otherwise
+13. **Ownership boundary** - `/aif-fix` owns `paths.fix_plan` and `paths.patches`; treat `.ai-factory/DESCRIPTION.md`, roadmap, specs (`paths.specs`), rules, and architecture context artifacts as read-only unless the user explicitly requests otherwise
 14. **Logging scope** - Keep `[FIX]` logging requirements for fixes; context-gate outputs in this command should use `WARN`/`ERROR` and must not change global logging policy in other skills
 
 ## Result format

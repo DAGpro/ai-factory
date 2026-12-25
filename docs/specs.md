@@ -21,6 +21,7 @@
 /aif-roadmap context <name>         # Add/deepen bounded context (auto-routed once 00-overview.md exists; or `ultra context <name>`)
 /aif-roadmap promote                # Interactively promote [Backlog] / [Backlog + extension point] items to active scope + ROADMAP.md
 /aif-roadmap update [target]        # Propose spec amendments via Change Log + revision bump (`--dry-run` previews writes)
+/aif-roadmap supersede <target>     # Retire a context/rule in favor of its replacement, preserving history and active-plan drift
 /aif-roadmap accept [target]        # Confirm draft → accepted lifecycle after review (owner approval; `--dry-run` previews)
 /aif-roadmap roadmap-sync           # Idempotently rebuild ROADMAP.md ordering from specs, preserving [x] history
 /aif-roadmap spec-check             # Audit EARS/GWT format and cross-context consistency (also `ultra check` / `audit`)
@@ -34,18 +35,27 @@ AI Factory 2.x previously documented `paths.specs` as an unused placeholder for 
 - `status` governs downstream authority: `accepted` is binding, `draft` triggers `WARN [spec-draft]` (blocking under `workflow.spec_policy: required`), and `superseded` is historical-only.
 - Unmarked markdown files (such as legacy archived plans) trigger a stop in `/aif-roadmap ultra` and ask the user whether to preserve them untouched alongside, relocate/archive them first, or configure a different `paths.specs` directory — `/aif-roadmap ultra` never overwrites or deletes unrecognized files. When `paths.specs` contains only unmarked legacy files with no active specs, `ai-factory spec check` treats the spec suite as inactive (`WARN [spec-inactive-dir]`, or `FAIL` under `workflow.spec_policy: required`). A file that carries the modular marker but has invalid or non-spec YAML frontmatter is a broken spec, not a legacy file, and fails as `FAIL [spec-invalid-frontmatter]`.
 
+### Supersede Direction
+
+A retired specification keeps history readable through `supersedes` frontmatter. Two directions are accepted by `ai-factory spec check`, but never mix them for one pair:
+
+- **Documented direction:** the replacement declares `supersedes: [<old artifact id>]`, and the retired artifact gets `status: superseded` (see `docs/plan-files.md`).
+- **Legacy inverse:** the retired artifact itself declares `supersedes` naming the artifact it replaces. Existing projects and older fixtures use this form; the CLI validates its targets exactly like the documented direction (they must exist and must not be self-references).
+
+A superseded artifact with no link in either direction fails `spec-invalid-supersedes`.
+
 ### Spec Changelog Contract (`## Spec Changelog`)
 
-The normalized `SHA256` excludes only a **structured** changelog, so pin drift cannot hide a contract change inside it:
+The normalized `SHA256` excludes only a **structured** changelog. The exclusion is structural: contract or normative-looking text written inside a well-formed changelog entry is not separately detected, so keep requirement text out of `## Spec Changelog` - edits to it will not surface as pin drift:
 
 - A line is a changelog entry when it is a bullet starting with a version-like number or a date (`- 1.2.0: ...`, `- v1.2.0 ...`, `- [1.2.0] ...`, `- 2026-12-15 ...`, `- 15.12.2026 ...`) with indented continuation lines, a table whose rows carry a version or a date (a header row followed by a separator is skipped), comments/markers, blank lines, or horizontal rules.
 - Anything else - free-form prose, subsections, or `SPEC-*` declarations - stays inside the normalized hash and is reported by `ai-factory spec check` as `spec-changelog-unexpected-content`.
-- A `<!-- aif:section:changelog -->` marker alone never excludes a section: the heading must itself read as a changelog (`## Changelog`, `## Журнал изменений`, ...), and the marker cannot be attached to a normative section.
+- A `<!-- aif:section:changelog -->` marker alone never excludes a section: recognition is anchor-only (a heading named `## Changelog`, translated or not, is not matched by name), the marker must belong to a `##` section (inline on the heading or immediately around it, never after prose or inside a normative subsection), and the content must still read as a structured changelog. Anything else stays inside the normalized hash and is reported by `ai-factory spec check` as `spec-changelog-unexpected-content`.
 
 ## Pre-Spec Discovery & Three-Layer Methodology
 
 Before creating `00-overview.md` or proposing bounded contexts, `/aif-roadmap ultra init` runs an **Adaptive Domain Discovery, Benchmarking & Clarification** step:
-- Audits `DESCRIPTION.md`, starter scaffolding, and speculative/example folders in `ARCHITECTURE.md` as **unverified hypotheses** rather than fixed product contexts, separating real domain code from setup drafts.
+- Audits `DESCRIPTION.md`, starter scaffolding, and speculative/example folders in `ARCHITECTURE.md` as **unverified hypotheses** rather than fixed product contexts, separating real domain code from setup drafts, while treating the declared architecture pattern, module boundaries, and dependency rules as authoritative constraints the specs must fit.
 - Runs an **Intent & Scope Gate** for broad or benchmark-anchored prompts to clarify product ambition (modern-stack replacement, category-wide next-gen platform, or vertical niche) before deep benchmarking.
 - For broad/greenfield or analog-anchored products, compares 3–4 modern implementation archetypes and competitor classes (using `WebSearch`/`WebFetch` when available, or structured domain analysis offline), capturing a **Market Landscape & Competitor Pain-Point Matrix** and a **System Requirements & Solution Options Matrix** while explicitly rejecting legacy anti-patterns (*Anti-Anchoring rule*). For focused internal tools, CLIs, or user-supplied/pre-researched scopes, **Fast-Track Discovery** skips competitive matrices (`N/A — focused/user-specified scope`) and jumps directly to unresolved boundaries and contexts.
 - Clarifies only unresolved positioning axes — target audience & differentiator, separated **delivery & ownership model** vs. **deployment & scaling topology**, extensibility/isolation boundary, and operational complexity budget — running an explicit **Feasibility Check** before locking bounded contexts.
@@ -82,15 +92,16 @@ When `paths.specs` is active, specifications feed straight into the standard AI 
 
 - **Roadmap (`ROADMAP.md`)**: `/aif-roadmap ultra` creates and updates `ROADMAP.md` milestones directly in delivery sequence from `[MVP]` capabilities, `[Backlog + extension point]` seams, cross-context domino dependencies, and `[Out of Scope]` exclusions (and `regular` `/aif-roadmap` reads `paths.specs` read-only to stay aligned).
 - **Planning (`/aif-plan`, `/aif-improve`)**: Records `## Spec Context` in the plan entrypoint with spec file paths (`00-overview.md` and relevant `<NN>-<context>.md` plus transitive `depends_on`), version, status, normalized `SHA256` (via `ai-factory spec pin` or `ai-factory spec hash`, excluding `Spec Changelog` / `<!-- aif:section:changelog -->` and volatile metadata; or `SHA256: unverified` when hashing cannot run), `In-Scope Requirements`, `Extension Points Reserved`, `Deferred (Backlog)`, `Excluded (Out of Scope)`, and `Overridden Global Requirements` (without duplicating full spec prose). Missing behavioral/data/NFR rules (or `status: draft` under `workflow.spec_policy: required`) trigger `ERROR [spec-gap]` (`blocker: spec-gap` in `HANDOFF_MODE=1`) instead of silent assumptions; `/aif-improve` preserves `## Spec Context` and emits `WARN [spec-drift]` / `WARN [spec-unpinned]` if live specs changed or pins are unverified.
-- **Implementation (`/aif-implement`)**: Treats plan `## Spec Context` as committed scope, reads live `paths.specs` as read-only contract context, emits `WARN [spec-drift]` if normalized spec `SHA256` changed after planning (`WARN [spec-draft]` if still `draft`), and stops on `ERROR [spec-gap]` or `[Backlog]` / `[Out of Scope]` conflicts rather than guessing.
+- **Implementation (`/aif-implement`)**: Treats plan `## Spec Context` as committed scope, reads live `paths.specs` as read-only contract context, emits `WARN [spec-drift]` if normalized spec `SHA256` changed after planning (`WARN [spec-draft]` if still `draft`), and stops on `ERROR [spec-gap]` or `[Backlog]` / `[Out of Scope]` conflicts rather than guessing. At completion it reports spec deltas and recommends `/aif-roadmap ultra update` (spec reconciliation) and `/aif-roadmap roadmap-sync` (milestone sequence) without writing specs.
+- **Fix (`/aif-fix`)**: reads active specs (and a fix plan's `## Spec Context`) read-only and keeps fixes inside accepted invariants, `[Backlog]` deferral, and `[Out of Scope]` exclusions.
 - **Verification & Review (`/aif-verify`, `/aif-review`)**: `/aif-verify` runs a read-only **Spec Gate** and Spec Traceability Matrix checking `SPEC-*` coverage, extension-point hooks, NFRs (including list pagination), `[Backlog]` deferral, and `[Out of Scope]` leakage; `/aif-review` cross-checks changes against `accepted` `paths.specs` invariants, NFRs, `[Backlog]` deferral, and `[Out of Scope]` exclusions in its context gates. When a gate fails due to a spec gap or drift requiring `/aif-roadmap ultra`, `aif-gate-result` routes `suggested_next.command` to `"/aif-roadmap"` with `/aif-roadmap ultra` details in `suggested_next.reason`. Deterministic CLI helpers `ai-factory spec hash|check|status|trace|pin|impact` resolve the enclosing project root from subdirectories and support `workflow.spec_policy: required` enforcement, `Target Milestone` alignment, and offline plan drift checks:
   - `spec hash` / `spec status` verify digests and print a read-only coverage summary. `spec hash --json` reports the normalization contract version (`normalization: v1`), and pinned `## Spec Context` lines record it as `Norm: v1` so a future normalization change is distinguishable from a content change.
-  - `spec check` audits specifications (structure, SHA-256 pins, AC metadata, orphan requirements and extension contracts, Contexts Map entries/status, scope-register context names, `affects` integrity, frontmatter owners/version/updated, ROADMAP `Specs:` references, plan guardrails); `--format github` emits CI annotations with `line=` when known, `--fail-on` promotes specific finding codes, and `[Backlog]`/`[Out of Scope]` task leaks are reported as `spec-scope-leak`.
+  - `spec check` audits specifications (structure, SHA-256 pins, AC metadata, orphan requirements and extension contracts, Contexts Map entries/status, scope-register context names, `affects` integrity, frontmatter owners/version/updated, ROADMAP `Specs:` references, context `depends_on` milestone order, EARS quality such as vague wording and missing `THE SYSTEM SHALL`, plan guardrails); `--format github` emits CI annotations with `line=` when known, `--fail-on` promotes specific finding codes, and `[Backlog]`/`[Out of Scope]` task leaks are reported as `spec-scope-leak`.
   - `spec trace` builds `CAP`→`REQ`→`AC`→Plan coverage (`--format text|json|markdown|mermaid`, `--milestone <m>`, `--planned-only` for incremental milestone CI gates, milestone aggregates, and `[x]` completion state; `--strict` exits non-zero on incomplete MVP/EXT coverage or plan leaks). A `[Backlog + extension point]` capability counts as covered only when a task implements its reserved `EXT` seam or Extension-Contract AC, never from a CAP-only mention; an `[MVP]` AC counts only when it verifies one of the capability's requirements. Without `--strict` the report is advisory (exit 0) even under `workflow.spec_policy: required`; `--strict` is the CI gate. `--planned-only` hides MVP capabilities that have no plan yet from the partial-coverage gap count, but still reports unlinked capabilities (no REQ/AC) and scope leaks.
   - `spec pin` deterministically writes `## Spec Context` (`--dry-run` previews the generated block without writing); `pin --check` / `--all-plans` verifies it for CI, matching `spec check` policy by exempting standalone `PLAN.md`/`FIX_PLAN.md` and enforcing missing-context checks under `required` or `--strict` (under `recommended`, a missing `## Spec Context` stays a `spec check` warning). It refuses to drop missing, inactive, superseded, or unselected (after an explicit `--specs`/`--context` selection) `## Spec Context` references unless `--prune` is passed, rejects specs without a valid frontmatter `status`, and warns `spec-pin-missing-version` / `spec-scope-leak` instead of silently pinning fallback metadata; `Deferred (Backlog)` and `Excluded (Out of Scope)` stay overview-wide guardrails even under `--context`, are regenerated as bare `SPEC-*` lists from the Master Scope Register, and never preserve free-form annotations. Only the canonical pin/scope lines are regenerated: tasks, notes, subsections, and commented-out content inside the section are preserved after the canonical block (`WARN [spec-context-rewritten]`). A pinned spec whose transitive `depends_on` closure is not fully pinned fails `pin --check` with `dependency-pin-missing`, as does a `depends_on` id that resolves to no spec; `--all-plans` with zero active plans is an error rather than a vacuous pass.
   - `spec impact` analyzes the downstream capabilities, ACs, contexts, and plans affected by a `SPEC-*` ID, artifact ID, or context slug.
 
-  `spec check` is an audit: pin findings are graded by `workflow.spec_policy`, and drift stays advisory (`WARN [spec-drift]`). `spec pin --check` is a CI gate: it fails on missing, unpinned, malformed, superseded, drifted, or dependency-incomplete pins; a `draft` pin fails only under `workflow.spec_policy: required`; `--strict` additionally fails on version-stale pins and plans missing `## Spec Context`. An explicit `--dir` must point at an existing directory, and an unknown `--fail-on` code is a CLI error rather than a warning, so a typo can never leave a gate green.
+  `spec check` is an audit: pin findings are graded by `workflow.spec_policy`, and drift stays advisory (`WARN [spec-drift]`). `spec pin --check` is a CI gate: it fails on missing, unpinned, malformed, superseded, drifted, or dependency-incomplete pins; a `draft` pin fails only under `workflow.spec_policy: required`; `--strict` additionally fails on version-stale pins and plans missing `## Spec Context`. `unverified-pin` (a pin-like bullet preserved outside the `Specs:` region inside `## Spec Context`) is reported as an advisory `WARN` and never fails the gate. An explicit `--dir` must point at an existing directory, and an unknown `--fail-on` code is a CLI error rather than a warning, so a typo can never leave a gate green.
 
 ## Finding Codes (`spec check` / `--fail-on`)
 
@@ -118,7 +129,7 @@ When `paths.specs` is active, specifications feed straight into the standard AI 
 - `spec-duplicate-artifact-id` - the same frontmatter `id` is used by several files.
 - `spec-duplicate-id` - the same `SPEC-*` ID is declared more than once.
 - `spec-unknown-link` - a frontmatter, ROADMAP or context link is undeclared.
-- `spec-invalid-supersedes` - `superseded` without a valid supersedes target.
+- `spec-invalid-supersedes` - `superseded` with no supersede link in either direction (on itself or on the replacement), or a supersedes target that is unknown or self-referential.
 - `spec-invalid-override` - `overrides` references a non-APP, undeclared, or superseded global requirement, repeats a target, or is declared in `00-overview.md`.
 - `spec-reserved-context` - `APP` is reserved as the whole-application context and cannot be declared as a bounded context in the Contexts Map.
 - `spec-ac-context-mismatch` - an acceptance criterion's context segment disagrees with the context of the spec file that declares it.
@@ -127,6 +138,10 @@ When `paths.specs` is active, specifications feed straight into the standard AI 
 - `spec-changelog-unexpected-content` - multiple/misplaced changelog markers or non-changelog content in the changelog.
 - `spec-comment-instruction` - hash-invisible text (HTML comment or excluded changelog entry) contains an agent-directed instruction such as a URL or shell command; pin drift cannot detect later edits. Move it to normative text or remove it.
 - `spec-accepted-open-questions` - `status: accepted` with unresolved open questions.
+
+**Requirement quality (EARS)**
+- `spec-vague-wording` - a requirement uses unmeasurable wording ("properly", "fast", "as needed", "etc.", ...); replace it with an exact observable.
+- `spec-invalid-ears` - a `REQ`/`INV` has no EARS obligation keyword (`THE SYSTEM SHALL`).
 
 **Dependency graph**
 - `spec-unknown-dependency` - `depends_on` names an unknown artifact.
@@ -156,7 +171,7 @@ When `paths.specs` is active, specifications feed straight into the standard AI 
 
 **Roadmap**
 - `spec-roadmap-mismatch` - a Target Milestone is missing, disagrees with `(Specs: ...)`, is listed twice, or a backlog item sits in an active milestone.
-- `spec-milestone-dependency-order` - a milestone depends on one listed later.
+- `spec-milestone-dependency-order` - a milestone depends on one listed later, or a context's earliest `[MVP]` milestone precedes the milestone of a context it `depends_on`.
 
 **Plan pins**
 - `spec-context-missing` - a plan lacks `## Spec Context` under the active policy.

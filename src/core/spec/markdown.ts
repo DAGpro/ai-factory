@@ -76,7 +76,14 @@ export function stripBomAndNormalizeLf(text: string): string {
  * comment cannot hide the rest of the document from section/leak scanners.
  */
 export function findUnclosedHtmlCommentOpener(text: string): { lineIndex: number; column: number } | null {
-  const lines = stripBomAndNormalizeLf(text).split('\n');
+  const normalized = stripBomAndNormalizeLf(text);
+  const lines = normalized.split('\n');
+  // Inline code spans are literal text: a documented `` `<!--` `` must not count as an opener.
+  // Spans may cross lines inside a paragraph, so match them over the whole text like
+  // stripInlineCodeSpansParagraphAware does and remember the absolute end of the open span.
+  const backtickIndex = indexBacktickRuns(normalized);
+  let spanCloseAbs = -1;
+  let lineStart = 0;
   let inFence = false;
   let fenceChar = '';
   let fenceLen = 0;
@@ -85,6 +92,10 @@ export function findUnclosedHtmlCommentOpener(text: string): { lineIndex: number
 
   for (let lineIndex = 0; lineIndex < lines.length; lineIndex += 1) {
     const line = lines[lineIndex];
+    // Advance the absolute offset before any `continue`: fenced lines skip scanning but still
+    // occupy text, and a stale offset desynchronizes span matching from the backtick index.
+    const lineOffset = lineStart;
+    lineStart += line.length + 1;
     if (!inFence) {
       const openMatch = !inComment && line.match(/^ {0,3}(`{3,}|~{3,})/);
       if (openMatch) {
@@ -118,6 +129,20 @@ export function findUnclosedHtmlCommentOpener(text: string): { lineIndex: number
         opener = null;
         continue;
       }
+      const abs = lineOffset + i;
+      if (spanCloseAbs > abs) {
+        // Inside a multi-line inline code span: jump to its end (or the line end).
+        i = Math.min(spanCloseAbs - lineOffset, line.length);
+        continue;
+      }
+      if (line[i] === '`') {
+        let runLen = 0;
+        while (i + runLen < line.length && line[i + runLen] === '`') runLen += 1;
+        const closedAt = findClosingBacktickRunInParagraph(backtickIndex, normalized, abs + runLen, runLen);
+        if (closedAt >= 0) spanCloseAbs = closedAt;
+        i += runLen;
+        continue;
+      }
       if (line.startsWith('<!-->', i)) {
         i += 5;
         continue;
@@ -134,6 +159,12 @@ export function findUnclosedHtmlCommentOpener(text: string): { lineIndex: number
       }
       i += 1;
     }
+  }
+  if (inComment && opener) {
+    logDebug('[FIX] Treating unclosed HTML comment opener as literal text', {
+      line: opener.lineIndex + 1,
+      column: opener.column,
+    });
   }
   return inComment ? opener : null;
 }
@@ -438,10 +469,6 @@ export function stripHtmlCommentsOutsideInlineCode(text: string): string {
   }
   return out;
 }
-
-/**
- * Return specification body outside fenced code blocks, frontmatter, and non-normative Spec Changelog sections.
- */
 
 export function extractInlineHeadingSectionTags(headingLine: string): string[] {
   return [...stripInlineCodeSpans(headingLine).matchAll(INLINE_SECTION_MARKER_RE)].map(m =>

@@ -11,7 +11,7 @@ import type {
 import { loadSpecProject } from './project.js';
 import { compareCodePoints, findSection } from './markdown.js';
 import { logDebug } from './log.js';
-import { isExtId, NFR_SPEC_ID_RE } from './ids.js';
+import { isAppRequirementId, isExtId, NFR_SPEC_ID_RE } from './ids.js';
 import { collectScopeTokenBuckets, parseScopeTableRows, resolveScopeRowLinks } from './scope.js';
 import { collectActivePlanFiles, readPlanAndPhaseTokens, type PlanTokenRecord } from './plan-scan.js';
 import { parseRoadmapMilestones, resolveRoadmapMilestone } from './roadmap.js';
@@ -386,7 +386,13 @@ export async function traceSpecs(
   }
 
   const orphanAcs = [...declaredAcIds]
-    .filter(acId => !referencedAcIds.has(acId))
+    .filter(acId => {
+      if (referencedAcIds.has(acId)) return false;
+      // APP-context ACs verify global requirements that have no capability row: the AC table
+      // itself links them, so they are not orphans.
+      const acRow = allAcRows.find(row => row.acId === acId);
+      return !acRow?.linkedReqIds.some(reqId => isAppRequirementId(reqId) && declaredReqIds.has(reqId));
+    })
     .sort(compareCodePoints);
 
   const milestoneBuckets = new Map<string, SpecTraceMilestoneSummary>();

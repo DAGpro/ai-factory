@@ -424,10 +424,12 @@ interface LoadExtensionManifestOptions {
 }
 
 function isSafeRelativeAssetPath(filePath: string): boolean {
-  const windowsDriveAbsolute = /^[a-zA-Z]:[\\/]/.test(filePath);
+  // Any drive-letter prefix is rejected, including drive-relative `C:evil.js`: it resolves
+  // against the process's per-drive cwd and escapes the extension directory on Windows.
+  const windowsDrivePath = /^[a-zA-Z]:/.test(filePath);
   const windowsUncAbsolute = /^(\\\\|\/\/)/.test(filePath);
 
-  if (!filePath || path.isAbsolute(filePath) || windowsDriveAbsolute || windowsUncAbsolute) {
+  if (!filePath || path.isAbsolute(filePath) || windowsDrivePath || windowsUncAbsolute) {
     return false;
   }
 

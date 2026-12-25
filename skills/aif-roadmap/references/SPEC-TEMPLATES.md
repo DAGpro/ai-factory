@@ -5,7 +5,7 @@ Adapt human-readable headings, table captions, and prose to `language.artifacts`
 **Keep exact compatibility tokens unchanged:**
 - `<!-- aif:spec-mode:modular -->`
 - Section anchors (`<!-- aif:section:contexts-map -->`, `<!-- aif:section:scope-register -->`, `<!-- aif:section:changelog -->`, `<!-- aif:section:extensions -->`, `<!-- aif:section:acceptance-criteria -->`, `<!-- aif:section:open-questions -->`)
-- YAML frontmatter keys (`id`, `type`, `status`, `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`)
+- YAML frontmatter keys (`id`, `type`, `status`, `owners`, `version`, `updated`, `depends_on`, `affects`, `supersedes`, `overrides`)
 - Requirement/AC IDs (`SPEC-*`)
 - Status tags (`[MVP]`, `[Backlog + extension point]`, `[Backlog]`, `[Out of Scope]`)
 - EARS keywords (`THE SYSTEM SHALL`, `WHEN`, `IF`, `THEN`, `WHILE`, `WHERE`) and `Given` / `When` / `Then`

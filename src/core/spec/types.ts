@@ -50,6 +50,8 @@ export const SPEC_FINDING_CODES = [
   'spec-comment-instruction',
   'spec-malformed-table',
   'spec-accepted-open-questions',
+  'spec-vague-wording',
+  'spec-invalid-ears',
   'spec-invalid-ac-metadata',
   'spec-orphan-requirement',
   'spec-orphan-extension',
@@ -258,7 +260,8 @@ export interface SpecPinCheckIssue {
     | 'unpinned'
     | 'invalid'
     | 'version-stale'
-    | 'dependency-pin-missing';
+    | 'dependency-pin-missing'
+    | 'unverified-pin';
   message: string;
 }
 

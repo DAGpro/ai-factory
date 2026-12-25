@@ -154,7 +154,7 @@ depends_on: [spec-overview]
 ## 6. Behavioral Requirements
 - \`SPEC-CORE-REQ-001\` [MVP]: WHEN user logs in, THE SYSTEM SHALL allow \`<!--\` inline tag with cap 10.
 - \`SPEC-CORE-REQ-002\` [MVP]: WHEN next wave runs, THE SYSTEM SHALL handle M2.
-- \`SPEC-CORE-REQ-003\` [Backlog]: Deferred behavior.
+- \`SPEC-CORE-REQ-003\` [Backlog]: THE SYSTEM SHALL defer this behavior.
 
 ## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
@@ -494,8 +494,8 @@ version: 1.0.0
 ---
 <!-- aif:spec-mode:modular -->
 ## 6. Behavioral Requirements
-- \`SPEC-CORE-REQ-001\` [MVP]: Login.
-- \`SPEC-CORE-REQ-002\` [Backlog]: Deferred.
+- \`SPEC-CORE-REQ-001\` [MVP]: THE SYSTEM SHALL log in.
+- \`SPEC-CORE-REQ-002\` [Backlog]: THE SYSTEM SHALL defer this behavior.
 
 ## 7. Acceptance Criteria
 <!-- aif:section:acceptance-criteria -->
@@ -842,7 +842,7 @@ owners: [product]
 ---
 <!-- aif:spec-mode:modular -->
 ## Rules
-- \`SPEC-CORE-REQ-001\` [MVP]: Login.
+- \`SPEC-CORE-REQ-001\` [MVP]: THE SYSTEM SHALL log in.
 
 ## Custom Ext <!-- aif:section:extensions -->
 | Cap ID | Context | Item | Status | Linked Reqs | Extension Contract |

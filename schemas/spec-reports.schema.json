@@ -37,6 +37,8 @@
         "spec-comment-instruction",
         "spec-malformed-table",
         "spec-accepted-open-questions",
+        "spec-vague-wording",
+        "spec-invalid-ears",
         "spec-ac-context-mismatch",
         "spec-invalid-ac-metadata",
         "spec-orphan-requirement",
@@ -372,7 +374,7 @@
         "planFile": { "type": "string" },
         "line": { "type": "integer", "minimum": 1 },
         "specFile": { "type": "string" },
-        "state": { "enum": ["missing-context", "drift", "missing", "draft", "superseded", "unpinned", "invalid", "version-stale", "dependency-pin-missing"] },
+        "state": { "enum": ["missing-context", "drift", "missing", "draft", "superseded", "unpinned", "invalid", "version-stale", "dependency-pin-missing", "unverified-pin"] },
         "message": { "type": "string" }
       }
     },

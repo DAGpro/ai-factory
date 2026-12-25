@@ -1,7 +1,7 @@
 ---
 name: aif-roadmap
 description: Create or update a roadmap with milestones, or build domain-driven specifications and sequence ROADMAP.md. Use when user says "roadmap", "project plan", "milestones", "what to build next", or "specify requirements".
-argument-hint: "[regular | ultra | init | context <slug> | update [<target>] | promote | accept [<target>] | roadmap-sync | spec-check | audit | status | check | vision]"
+argument-hint: "[regular | ultra | init | context <slug> | update [<target>] | supersede <target> | promote | accept [<target>] | roadmap-sync | spec-check | audit | status | check | vision]"
 allowed-tools: Read Write Edit Glob Grep Bash(git *) Bash(mkdir *) Bash(shasum -a 256 *) Bash(sha256sum *) Bash(ai-factory audit-artifacts *) Bash(ai-factory spec *) WebSearch WebFetch AskUserQuestion Questions
 disable-model-invocation: true
 ---
@@ -64,7 +64,7 @@ If `config.yaml` doesn't exist, use defaults: `.ai-factory/` for all artifact pa
 
 **Read context artifacts (read-only) if present:**
 - Resolved `paths.description` — initial product summary and tech stack (treat as a starting draft in `ultra`, not complete behavioral scope)
-- Resolved `paths.architecture` — technical stack, chosen pattern, and module rules (in `ultra`, treat example/template folders in `ARCHITECTURE.md` as **unverified structural hypotheses**, NOT authoritative bounded contexts when no domain code implements them yet)
+- Resolved `paths.architecture` — technical stack, chosen pattern, and module rules. In `ultra`, the declared pattern, variant, module boundaries, and dependency rules are **authoritative structural constraints** for context design; only example/template folders with no implementing domain code are unverified hypotheses (they suggest, but do not dictate, bounded contexts)
 - Resolved rules hierarchy (`paths.rules_file`, `rules.base`, relevant `rules.<area>`)
 - **Optionally read one relevant research source:** the configured `paths.research` file or a clearly topic-matching active direct child bundle. Recognize one as active only when its `INDEX.md` contains `<!-- aif:research-mode:ultra -->` exactly once, declares `Status: active`, and links its `RESEARCH.md` from `## Artifact Index`. Use its Active Summary for strategic context; read optional C4/ADR/dependency artifacts only for rationale.
 
@@ -76,14 +76,16 @@ If `config.yaml` doesn't exist, use defaults: `.ai-factory/` for all artifact pa
 
 Parse leading mode and subcommand from `$ARGUMENTS`:
 
+- First strip a standalone `--dry-run` token and remember it for this run: it is a global flag, never a subcommand, `<target>`, `<slug>`, or notes text. Every writing mode below honors it by stopping before any write (including `.drafts/` checkpoints).
+
 - Leading `regular` token → strip `regular` and enter **Regular Mode** (overrides `workflow.roadmap_mode: ultra` for this run).
 - Leading `ultra` token → strip `ultra` and enter **Ultra Mode** (overrides `workflow.roadmap_mode: regular` for this run).
 - Exact `check` (without leading `ultra`) → enter **Regular Mode 3: Check Progress** (codebase scan against `ROADMAP.md` milestones; when active `paths.specs` exists, note `/aif-roadmap spec-check` if spec audit is also desired).
-- Leading spec subcommand without `ultra` (`context <slug>`, `update`, `promote`, `spec-check`, `audit`, `accept [<target>]`, `roadmap-sync`, `status`) → automatically route into **Ultra Mode** when `is_active_spec` is true (`<paths.specs>/00-overview.md` exists with BOTH `<!-- aif:spec-mode:modular -->` once outside fenced code blocks and frontmatter AND valid YAML frontmatter `type: spec`) or `workflow.roadmap_mode: ultra`. When `is_active_spec` is false and `workflow.roadmap_mode: regular`:
-  - `spec-check`, `audit`, `promote`, `context`, `accept`, `roadmap-sync`, `status` → report that no active specs exist in `paths.specs` and offer `/aif-roadmap ultra init` (or stop without mutating files);
+- Leading spec subcommand without `ultra` (`context <slug>`, `update`, `supersede`, `promote`, `spec-check`, `audit`, `accept [<target>]`, `roadmap-sync`, `status`) → automatically route into **Ultra Mode** when `is_active_spec` is true (`<paths.specs>/00-overview.md` exists with BOTH `<!-- aif:spec-mode:modular -->` once outside fenced code blocks and frontmatter AND valid YAML frontmatter `type: spec`) or `workflow.roadmap_mode: ultra`. When `is_active_spec` is false and `workflow.roadmap_mode: regular`:
+  - `spec-check`, `audit`, `promote`, `supersede`, `context`, `accept`, `roadmap-sync`, `status` → report that no active specs exist in `paths.specs` and offer `/aif-roadmap ultra init` (or stop without mutating files);
   - `update` → fall back to **Regular Mode** (Mode 1 if `paths.roadmap` is missing, Mode 2 otherwise) and treat the remainder as the requested `ROADMAP.md` changes, preserving pre-ultra behavior; ultra updates require `ultra update` or active specs;
   - `init` without leading `ultra` → treat as free-text vision in **Regular Mode** unless `workflow.roadmap_mode: ultra` (or ask if the user meant `/aif-roadmap ultra init`).
-- `--dry-run` on any writing ultra mode (`init`, `context`, `update`, `promote`, `accept`, `roadmap-sync`) → run the read-only analysis and interactive questions, do NOT write or update `.drafts/` checkpoints, then show the exact planned file writes, `SPEC-*` changes, and `ROADMAP.md` diff, and STOP without writing.
+- `--dry-run` on any writing ultra mode (`init`, `context`, `update`, `supersede`, `promote`, `accept`, `roadmap-sync`) → run the read-only analysis and interactive questions, do NOT write or update `.drafts/` checkpoints, then show the exact planned file writes, `SPEC-*` changes, and `ROADMAP.md` diff, and STOP without writing.
 - No leading `regular`, `ultra`, or spec subcommand:
   - Resolve from `workflow.roadmap_mode` (`regular` by default; `ultra` enters **Ultra Mode**).
 
@@ -98,6 +100,7 @@ Parse subcommand from the remainder after optional `ultra`:
 - `init [topic/vision]` → **Mode U1: Initialize Spec Overview, Context Map & Sequenced `ROADMAP.md`**
 - `context <slug> [notes]` → **Mode U2: 3-Layer Context Specification & Sync `ROADMAP.md`**
 - `update <target> [change]` → **Mode U3: Controlled Spec Update & Sync `ROADMAP.md`** (`<target>` is a context slug e.g. `billing`, spec filename `02-billing.md`, `SPEC-*` ID, or `overview`; free text resolves to matching context or asks to disambiguate)
+- `supersede <target> [replacement]` → **Mode U3: Controlled Spec Update & Sync `ROADMAP.md`** using the supersede protocol (§1.4 of the update/audit reference): retire an active context or rule in favor of a replacement, never dropping history
 - `promote [notes]` (or `update` without `<target>` when `[Backlog]` / `[Backlog + extension point]` items exist) → **Mode U6: Interactive Backlog Promotion & Sync `ROADMAP.md`**
 - `update` without `<target>` when no backlog items exist → report that no promotable backlog items remain and ask which `<target>` (`overview` or context slug) to update via Mode U3
 - `check`, `spec-check`, or `audit` → **Mode U4: Read-Only Spec Consistency & Drift Audit**
@@ -109,11 +112,11 @@ Parse subcommand from the remainder after optional `ultra`:
   - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` contains free-text topic/notes → preserve text and ask whether to treat it as `context <slug>`, `update <target>`, `promote`, or a fresh `init` re-baseline.
   - If `<paths.specs>/00-overview.md` exists and remaining `$ARGUMENTS` is empty → ask user which action to perform (`context`, `promote`, `update`, `spec-check`, `audit`, `accept`, `roadmap-sync`, `status`).
 
-- Every Ultra subcommand that reads specifications (`update`, `promote`, `accept`, `roadmap-sync`, `check`/`spec-check`/`audit`, `status`) requires `<paths.specs>/00-overview.md`; when it is missing, offer `/aif-roadmap ultra init` and STOP instead of reading a nonexistent overview.
+- Every Ultra subcommand that reads specifications (`update`, `supersede`, `promote`, `accept`, `roadmap-sync`, `check`/`spec-check`/`audit`, `status`) requires `<paths.specs>/00-overview.md`; when it is missing, offer `/aif-roadmap ultra init` and STOP instead of reading a nonexistent overview.
 
 In `HANDOFF_MODE=1` or subagent runs:
 - Ultra `check`/`spec-check`/`audit`, `status`, and `roadmap-sync --dry-run` may run read-only.
-- Ultra `init`, `context`, `update`, `promote`, `accept`, and writing `roadmap-sync` require interactive user product decisions or explicit approval — never invent product scope, presets, `[MVP]`/`[Out of Scope]` choices, or lifecycle acceptance autonomously. Stop and return unresolved material decisions to the caller.
+- Ultra `init`, `context`, `update`, `supersede`, `promote`, `accept`, and writing `roadmap-sync` require interactive user product decisions or explicit approval — never invent product scope, presets, `[MVP]`/`[Out of Scope]` choices, or lifecycle acceptance autonomously. Stop and return unresolved material decisions to the caller.
 
 ---
 
@@ -142,7 +145,9 @@ Read in full before starting:
 3. [Spec file templates](references/SPEC-TEMPLATES.md)
 
 Workflow:
+0. **Resume check:** if `<paths.specs>/.drafts/overview.json` exists from an interrupted session, show its confirmed decisions and ask whether to resume from the first unresolved decision, restart, or discard it. `.drafts/` stores internal `.json` checkpoint state only.
 1. Run the Legacy `paths.specs` Safety Check.
+   **Re-baseline guard:** when `00-overview.md` already exists and is active, `init` is a re-baseline, not a fresh start. Read the existing overview and contexts first, present an impact summary (contexts kept/added/removed, `[MVP]`/`[Backlog]`/`[Out of Scope]` changes, `accepted → draft` reopenings, roadmap milestones preserved or reordered), and require explicit confirmation. Prefer `update` for incremental changes. On approval, preserve `[x]` roadmap history and accepted contracts unless the owner explicitly reopens them, bump `version`/`updated` on every rewritten file, and add `Spec Changelog` entries. Never overwrite accepted specification content without explicit confirmation.
 2. **Evidence & Hypothesis Audit:** Read `$ARGUMENTS`, `DESCRIPTION.md`, `ARCHITECTURE.md`, and `RESEARCH.md` (if present); inspect existing code if not greenfield. Separate **verified domain code** from **setup drafts/starter boilerplate** so early guesses never lock product design.
 3. **Intent & Scope Gate (when the topic is broad or benchmark-anchored, e.g., "competitor to X"):**
    - Before running deep market benchmarking, ask 1 focused question to clarify product ambition: (a) modern-stack replacement preserving incumbent ergonomics, (b) category-wide next-gen platform, or (c) focused vertical/niche solution.
@@ -150,10 +155,12 @@ Workflow:
    - **Full Benchmarking (broad/greenfield or analog-anchored products):** Investigate modern architectural paradigms, best practices, and leading solutions (`WebSearch`/`WebFetch` when exposed and online; otherwise structured comparative analysis noting external search was skipped). **Privacy rule:** never include confidential product secrets, internal URLs, or proprietary user data in external `WebSearch` queries. Apply the **Anti-Anchoring Rule** (never clone one analog 1-to-1; compare **3–4 modern archetypes** and build a **System Requirements & Solution Options Matrix**).
    - **Fast-Track Discovery (when scope/positioning is already clear):** When the user supplies detailed requirements, `RESEARCH.md` already settled system choices, or the project is a focused internal tool / CLI / library without market competition, skip external competitor matrices (record `N/A — focused/user-specified scope` in `00-overview.md`) and jump directly to confirming remaining boundaries and topology.
    - Ask only unresolved **positioning questions** along separated axes — audience & differentiator, **delivery & tenancy model**, **deployment & scaling topology**, extensibility boundary, and **operational complexity budget** (reuse answers already present in `$ARGUMENTS`/`RESEARCH.md`; batch independent axes only if the active question tool supports it per `Runtime-aware questions`). Flag incompatible expectations immediately and propose compromises.
-5. **Propose Bounded Contexts & Glossary:** Derive contexts from confirmed positioning, paradigm, system decisions, and verified codebase; confirm boundaries + glossary one decision at a time. **Incremental checkpoint:** once positioning, glossary, and contexts are confirmed, save a `status: draft` checkpoint of `<paths.specs>/00-overview.md` so session interruption cannot lose confirmed decisions. If agreed contexts diverge from `ARCHITECTURE.md` example folders/pattern, flag the mismatch and recommend updating `/aif-architecture`.
+5. **Propose Bounded Contexts & Glossary:** Derive contexts from confirmed positioning, paradigm, system decisions, verified codebase, and the declared architecture; confirm boundaries + glossary one decision at a time. **Incremental checkpoint:** once positioning, glossary, and contexts are confirmed, save a `status: draft` checkpoint of `<paths.specs>/00-overview.md` so session interruption cannot lose confirmed decisions. Example folders with no implementing domain code never override the declared pattern. If agreed contexts diverge from the declared `ARCHITECTURE.md` pattern or module rules, do not rewrite architecture from this skill: present the conflict and ask the user to either fit the specification to the architecture or explicitly re-run `/aif-architecture` first; if they choose the architecture change, STOP before writing specs.
 6. **Cross-Cutting Requirements:** Confirm concrete rules for auth/sessions, authorization, security/validation, rate limiting, **pagination & limits in all list endpoints/views**, deletion/archiving/snapshot policies, concurrency/idempotency, and observability (applying domain-relevant system profiles such as CLI, SaaS, distributed, content, or financial). NFR is the baseline kind; global invariants or other app-wide rules use the same `SPEC-APP-<KIND>-NNN` section.
 7. Finalize `<paths.specs>/00-overview.md` (`<!-- aif:spec-mode:modular -->`, `status: draft` until user accepts) AND generate or update `paths.roadmap` (`ROADMAP.md`, reading existing `ROADMAP.md` first and using the canonical template in `SPEC-TEMPLATES.md`) in dependency order from `[MVP]` capabilities, cross-context domino ordering, `[Backlog + extension point]` seams, and early `/aif-security-checklist` notes (excluding `[Out of Scope]` and `[Backlog]` items).
 8. Offer to immediately specify the first context via Mode U2 (`/aif-roadmap ultra context <slug>`) or stop so the user can review `00-overview.md` and `ROADMAP.md`.
+
+**Session checkpoint:** after each confirmed block (positioning, glossary + contexts, cross-cutting requirements), write `<paths.specs>/.drafts/overview.json` with `layer`, `decisions`, `open_questions`, and `updated`. With `--dry-run`, never write or delete checkpoints. Delete the checkpoint only after `00-overview.md` and `ROADMAP.md` are written successfully.
 
 ### Mode U2: 3-Layer Context Specification (`ultra context <slug>`)
 Read in full before starting:
@@ -172,7 +179,7 @@ Workflow:
 6. **Formalize:** Author EARS requirements (`SPEC-<CTX>-REQ-*`, `SPEC-<CTX>-INV-*`, `SPEC-<CTX>-NFR-*`) and `Given / When / Then` acceptance criteria (`SPEC-<CTX>-AC-*`) with verification methods.
 7. Keep the written status as `draft`; acceptance is a separate owner-approved step (`/aif-roadmap accept`, Mode U7). Write `<paths.specs>/<NN>-<slug>.md`, synchronize `00-overview.md` (context table, domino matrix, scope register, glossary, `affects` links), update `paths.roadmap` (`ROADMAP.md`) so milestones follow the confirmed delivery sequence, `[MVP]` scope, extension seams, and `SPEC-*` references, then delete the session checkpoint. With `--dry-run`, show the exact planned file contents and roadmap diff, and stop without writing or deleting the checkpoint.
 
-### Mode U3: Controlled Spec Update (`ultra update <target>`)
+### Mode U3: Controlled Spec Update (`ultra update <target>` / `supersede <target>`)
 Read in full before starting:
 1. [Update and audit protocol](references/SPEC-UPDATE-AND-AUDIT.md)
 2. [EARS and GWT specification guide](references/SPEC-EARS-AND-GWT.md)
@@ -182,6 +189,7 @@ Workflow:
 2. Perform cross-context domino & contradiction analysis for the requested change.
 3. Present exact proposed changes, affected `SPEC-*` IDs, roadmap milestone impacts, and active plans that will hit `WARN [spec-drift]`; require **explicit user approval** before any write. With `--dry-run`, stop after this presentation and write nothing.
 4. Update every modified `<NN>-<context>.md` (`version`, `updated`), `00-overview.md` (`version`, `updated`, `Spec Changelog`), and `paths.roadmap` (only if milestone sequence or `[MVP]` scope changed, reading `ROADMAP.md` first and preserving completed `[x]` history and `## Completed` table) using the transactional write/recovery flow in `SPEC-UPDATE-AND-AUDIT.md`. Never silently rewrite active plans — instruct the user to rebase via `/aif-improve` or `/aif-plan`.
+5. For an explicit `supersede <target>`, follow §1.4 of `SPEC-UPDATE-AND-AUDIT.md` in addition to steps 1–4: resolve the retired artifact and its replacement, record the supersede links in frontmatter, mirror the lifecycle in `00-overview.md` and `ROADMAP.md`, and never leave the old contract active or the replacement unlinked.
 
 ### Mode U4 & U5: Read-Only Audit (`spec-check` / `audit` / `ultra check`) & Summary (`status`)
 Read in full before starting:
@@ -208,7 +216,7 @@ Workflow:
 2. Verify the target is active and `draft` (already `accepted` → report and stop; `superseded` → refuse). Run `ai-factory spec check` (or the Mode U4 manual audit) and list every remaining `Open Questions`, blocking `FAIL`, and `WARN` finding for the target.
 3. Do not accept while blocking findings or open questions remain: route the user to `update <target>` first unless they explicitly override with a documented rationale.
 4. Present the exact status transition(s), affected files, `version` bump, and the `Spec Changelog` entry (author/session, date, rationale). Require explicit user/owner confirmation; never infer approval from completeness.
-5. On approval: set `status: accepted`, bump `version`/`updated`, append the changelog entry, and mirror the status in the `00-overview.md` Bounded Contexts Map when a context changes. Acceptance never changes scope or milestone order (use `roadmap-sync` if it did).
+5. On approval: set `status: accepted`, bump `version`/`updated`, append the changelog entry, and mirror the status in the `00-overview.md` Bounded Contexts Map when a context changes. Acceptance never changes scope or milestone order (use `roadmap-sync` if it did). Because `status` is part of the normalized spec hash, the final report must list active plans pinned to the target that will now hit `WARN [spec-drift]` and recommend re-pinning them (`/aif-improve` or the plan's pin step) before implementation continues.
 6. In `HANDOFF_MODE=1` or subagent runs, never accept autonomously: return the proposed transition as a blocker for the owner. With `--dry-run`, stop after step 4.
 
 ### Mode U8: Idempotent `ROADMAP.md` Regeneration (`roadmap-sync`)

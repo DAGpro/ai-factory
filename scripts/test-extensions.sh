@@ -119,6 +119,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const { loadAllExtensions } = await import(pathToFileURL(path.join(process.env.ROOT_DIR, 'dist/core/extensions.js')).href);
+const { installExtensionSkills } = await import(pathToFileURL(path.join(process.env.ROOT_DIR, 'dist/core/installer.js')).href);
 
 const project = await fs.mkdtemp(path.join(os.tmpdir(), 'aif-ext-manifest-'));
 const extDir = path.join(project, '.ai-factory', 'extensions', 'aif-ext-evil');
@@ -130,6 +131,13 @@ const writeManifest = manifest =>
 await writeManifest({ ...base, commands: [{ name: 'evil', description: '', module: '../../evil.js' }] });
 await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /unsafe module path/,
   'command modules must be confined to the extension directory');
+
+// Windows path forms are rejected lexically on every platform, including drive-relative paths.
+for (const unsafeModule of ['C:\\evil.js', '\\\\server\\share\\evil.js', '..\\evil.js', 'C:evil.js']) {
+  await writeManifest({ ...base, commands: [{ name: 'evil', description: '', module: unsafeModule }] });
+  await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /unsafe module path/,
+    `command module ${JSON.stringify(unsafeModule)} must be confined to the extension directory`);
+}
 
 await writeManifest({ ...base, injections: [{ target: 'aif', position: 'append', file: '/etc/passwd' }] });
 await assert.rejects(() => loadAllExtensions(project, ['aif-ext-evil']), /unsafe file path/,
@@ -197,6 +205,22 @@ await writeManifest({ ...base, injections: [{ target: 'aif', position: 'append',
 const loadedInternal = await loadAllExtensions(project, ['aif-ext-evil']);
 assert.equal(loadedInternal.length, 1, 'a symlink that stays inside the extension directory must still load');
 
+// Skill *contents* are validated before any write: a link inside a skill tree must fail the
+// install without creating the target skill directory (renderSkillFiles runs first).
+const linkedSkillDir = path.join(extDir, 'linked-skill');
+await fs.mkdir(linkedSkillDir, { recursive: true });
+await fs.writeFile(path.join(linkedSkillDir, 'SKILL.md'), '# Linked Skill\n');
+await fs.symlink(outsideAssets, path.join(linkedSkillDir, 'leak'), linkType);
+const installedLinked = await installExtensionSkills(
+  project,
+  { id: 'claude', skillsDir: '.claude/skills', installedSkills: [] },
+  extDir,
+  ['linked-skill'],
+);
+assert.deepEqual(installedLinked, [], 'a skill whose contents link outside must not be installed');
+const linkedTargetExists = await fs.access(path.join(project, '.claude', 'skills', 'linked-skill')).then(() => true, () => false);
+assert.equal(linkedTargetExists, false, 'no skill directory may be written when the source tree contains a link');
+
 await fs.rm(outsideAssets, { recursive: true, force: true });
 await fs.rm(project, { recursive: true, force: true });
 console.log('extension manifest confinement tests passed');
@@ -209,7 +233,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const { configureMcp } = await import(pathToFileURL(path.join(process.env.ROOT_DIR, 'dist/core/mcp.js')).href);
+const { configureMcp, configureExtensionMcpServers, removeExtensionMcpServers } = await import(pathToFileURL(path.join(process.env.ROOT_DIR, 'dist/core/mcp.js')).href);
 
 const project = await fs.mkdtemp(path.join(os.tmpdir(), 'aif-mcp-settings-'));
 const settingsPath = path.join(project, '.mcp.json');
@@ -252,6 +276,22 @@ if (process.platform !== 'win32' && typeof process.getuid === 'function' && proc
     await fs.chmod(settingsPath, 0o644);
   }
   assert.equal(await fs.readFile(settingsPath, 'utf8'), guarded, 'unreadable settings JSON must be preserved');
+
+  const codexSettingsPath = path.join(project, '.codex', 'config.toml');
+  await fs.mkdir(path.dirname(codexSettingsPath), { recursive: true });
+  const guardedToml = '[mcp_servers.mine]\ncommand = "keep-me"\n';
+  await fs.writeFile(codexSettingsPath, guardedToml);
+  await fs.chmod(codexSettingsPath, 0o000);
+  try {
+    await assert.rejects(
+      () => configureMcp(project, { filesystem: true }, 'codex-app'),
+      /exists but could not be read/,
+      'an unreadable Codex TOML settings file must be reported, not silently replaced',
+    );
+  } finally {
+    await fs.chmod(codexSettingsPath, 0o644);
+  }
+  assert.equal(await fs.readFile(codexSettingsPath, 'utf8'), guardedToml, 'unreadable Codex TOML settings must be preserved');
 } else {
   console.log('WARN: unreadable settings-file test requires POSIX permissions; skipped');
 }
@@ -261,6 +301,34 @@ await configureMcp(project, { filesystem: true }, 'universal');
 const merged = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
 assert.ok(merged.mcpServers?.mine, 'existing MCP servers must survive configuration');
 assert.ok(merged.mcpServers?.filesystem, 'selected MCP servers must still be added');
+
+// Extension servers never overwrite a user entry, and uninstall never deletes one.
+const extServer = { key: 'shared-server', template: { command: 'ext-cmd', args: [] } };
+await fs.writeFile(settingsPath, '{\n  "mcpServers": { "shared-server": { "command": "user-cmd" } }\n}\n');
+await assert.rejects(
+  () => configureExtensionMcpServers(project, 'universal', [extServer]),
+  /already exists/,
+  'an extension server key colliding with a user entry must be rejected',
+);
+const afterCollision = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+assert.deepEqual(afterCollision.mcpServers['shared-server'], { command: 'user-cmd' }, 'the user entry must be preserved');
+
+await fs.writeFile(settingsPath, '{}\n');
+await configureExtensionMcpServers(project, 'universal', [extServer]);
+await configureExtensionMcpServers(project, 'universal', [extServer]);
+const installedExt = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+assert.deepEqual(installedExt.mcpServers['shared-server'], { command: 'ext-cmd', args: [] }, 're-install must be idempotent');
+await removeExtensionMcpServers(project, 'universal', [extServer]);
+const afterRemoval = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+assert.equal(afterRemoval.mcpServers?.['shared-server'], undefined, 'uninstall removes the extension-owned entry');
+
+await configureExtensionMcpServers(project, 'universal', [extServer]);
+const editedSettings = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+editedSettings.mcpServers['shared-server'].args = ['--user'];
+await fs.writeFile(settingsPath, JSON.stringify(editedSettings, null, 2) + '\n');
+await removeExtensionMcpServers(project, 'universal', [extServer]);
+const afterEditedRemoval = JSON.parse(await fs.readFile(settingsPath, 'utf8'));
+assert.deepEqual(afterEditedRemoval.mcpServers['shared-server'], { command: 'ext-cmd', args: ['--user'] }, 'a user-edited entry must survive uninstall');
 
 await fs.rm(project, { recursive: true, force: true });
 console.log('MCP settings preservation tests passed');
