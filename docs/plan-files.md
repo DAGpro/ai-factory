@@ -356,8 +356,11 @@ Explicit `/aif-explore ultra <topic>` instead uses
 `.ai-factory/research/<english-topic-slug>/INDEX.md` plus a compatible
 `RESEARCH.md`. C4, ADR, and dependency graph files are conditional. The root is
 derived from the parent of configured `paths.research`, so relocating that file
-also relocates ultra bundles without a second config key. See
-[Research and System Analysis](research.md).
+also relocates ultra bundles without a second config key. When `/aif-roadmap
+ultra init` delegates research to `/aif-explore`, the returned `RESEARCH.md` may
+also include a spec-preparation `## Roadmap Handoff` section before `## Sessions`
+(outside the Active Summary and Sessions markers) alongside the Active Summary.
+See [Research and System Analysis](research.md).
 
 When research influences a plan, `/aif-plan` copies the relevant Active Summary from the selected legacy or bundled `RESEARCH.md` into `## Research Context`. The canonical `Source:` line wraps the exact path in backticks so spaces and brackets remain parseable. That embedded copy is the committed requirements snapshot for implementation and verification.
 

@@ -51,8 +51,15 @@ export async function runPart1(ctx) {
   assert.ok(roadmapEntrypoint.includes('<!-- aif:spec-mode:modular -->'), 'aif-roadmap ultra must enforce legacy paths.specs marker check');
   assert.ok(roadmapEntrypoint.includes('<!-- aif:research-mode:ultra -->` exactly once'),
     'aif-roadmap must preserve research ultra bundle validation');
-  assert.ok(roadmapEntrypoint.includes('WebSearch') && roadmapEntrypoint.includes('WebFetch'),
-    'aif-roadmap must declare WebSearch/WebFetch for ultra domain benchmarking');
+  const roadmapAllowedTools = roadmapEntrypoint.split('---')[1] ?? '';
+  assert.ok(roadmapAllowedTools.includes('Skill') && roadmapAllowedTools.includes('AskUserQuestion') && roadmapAllowedTools.includes('Questions'),
+    'aif-roadmap must declare Skill and question tools for delegated research');
+  assert.ok(roadmapEntrypoint.includes('references/SPEC-RESEARCH-HANDOFF.md')
+    && roadmapEntrypoint.includes('Research delegation:')
+    && roadmapEntrypoint.includes('delegate each selected variant to installed `/aif-explore`')
+    && roadmapEntrypoint.includes('## Roadmap Handoff')
+    && roadmapEntrypoint.includes('Research Sources'),
+    'aif-roadmap ultra must delegate research to /aif-explore, consume Roadmap Handoff, and record Research Sources');
   assert.ok(roadmapEntrypoint.includes('Anti-Anchoring Rule') && roadmapEntrypoint.includes('System Requirements & Solution Options Matrix'),
     'aif-roadmap ultra must enforce domain benchmarking, anti-anchoring, and solution options matrix');
   assert.ok(roadmapEntrypoint.includes('Intent & Scope Gate'),
@@ -83,8 +90,71 @@ export async function runPart1(ctx) {
     'SPEC-METHODOLOGY.md must separate delivery from scaling topology and enforce ops feasibility checks');
   const specTemplates = read('skills/aif-roadmap/references/SPEC-TEMPLATES.md');
   assert.ok(specTemplates.includes('Market Landscape & Competitor Pain-Point Matrix')
-    && specTemplates.includes('System Requirements & Solution Options Matrix'),
-    'SPEC-TEMPLATES.md must include market pain-point and system solution options matrices in 00-overview.md');
+    && specTemplates.includes('System Requirements & Solution Options Matrix')
+    && specTemplates.includes('**Research Sources:**'),
+    'SPEC-TEMPLATES.md must include market pain-point, system solution options, and Research Sources fields in 00-overview.md');
+  assert.ok(specMethodology.includes('Research Completeness Offer')
+    && specMethodology.includes('1 to all')
+    && specMethodology.includes('## Roadmap Handoff'),
+    'SPEC-METHODOLOGY.md must document the research offer, 1-to-all variant selection, and Roadmap Handoff consumption');
+  const researchHandoff = read('skills/aif-roadmap/references/SPEC-RESEARCH-HANDOFF.md');
+  for (const heading of [
+    '### Positioning & Boundaries',
+    '### Market Landscape',
+    '### Solution Options',
+    '### Bounded Context Candidates',
+    '### Glossary Candidates',
+    '### Cross-Cutting Constraints',
+    '### Architecture Conflicts',
+    '### Open Questions & Risks',
+  ]) {
+    assert.ok(researchHandoff.includes(heading), `SPEC-RESEARCH-HANDOFF.md must define exact heading ${heading}`);
+  }
+  for (const lens of [
+    'Market & solution archetypes',
+    'Architecture & technology options',
+    'Domain model & context boundaries',
+    'Cross-cutting & operational constraints',
+    'Actors, workflows & presets',
+  ]) {
+    assert.ok(researchHandoff.includes(lens), `SPEC-RESEARCH-HANDOFF.md must define optional research lens ${lens}`);
+  }
+  assert.ok(researchHandoff.includes('3–5 tailored, ready-to-send research prompt variants')
+    && researchHandoff.includes('$ARGUMENTS')
+    && researchHandoff.includes('Evidence & Hypothesis Audit')
+    && researchHandoff.includes('Custom 1:')
+    && researchHandoff.includes('refined prompt')
+    && researchHandoff.includes('original wording')
+    && researchHandoff.includes('Selecting 1 to All Variants')
+    && researchHandoff.includes('--dry-run')
+    && researchHandoff.includes('do not execute `/aif-explore`')
+    && researchHandoff.includes('HANDOFF_MODE=1')
+    && researchHandoff.includes('user-only')
+    && researchHandoff.includes('ask the user to run it')
+    && researchHandoff.includes('keep paths, markers, brief envelope labels (`Research for /aif-roadmap ultra (Mode U1).`, `Research variant:`, `Research topic:`, `Research prompt:`), and the exact headings unchanged')
+    && researchHandoff.includes('**Privacy rule:**')
+    && researchHandoff.includes('never include confidential product secrets, internal URLs, or proprietary user data')
+    && researchHandoff.includes('Research Sources')
+    && researchHandoff.includes('selected_prompts')
+    && researchHandoff.includes('bundles'),
+    'SPEC-RESEARCH-HANDOFF.md must define dynamic prompt generation, custom prompt refinement with confirmation, 1-to-all selection, dry-run/handoff boundaries, privacy rule, untranslated brief envelope, user-only fallback, and checkpoint fields');
+  assert.ok(roadmapEntrypoint.includes('after each confirmed block (delegated research, positioning, glossary + contexts, cross-cutting requirements)'),
+    'aif-roadmap Session checkpoint must include delegated research');
+  const exploreSkill = read('skills/aif-explore/SKILL.md');
+  const exploreUltraFormat = read('skills/aif-explore/references/ULTRA-RESEARCH-FORMAT.md');
+  assert.ok(exploreSkill.includes('Ultra is strictly opt-in.')
+    && exploreSkill.includes('delegated `/aif-roadmap` research brief')
+    && exploreSkill.includes('Research for /aif-roadmap ultra (Mode U1).')
+    && exploreSkill.includes('## Roadmap Handoff')
+    && exploreSkill.includes('WebSearch') && exploreSkill.includes('WebFetch')
+    && exploreSkill.includes('**Privacy rule:** never include confidential product secrets, internal URLs, or proprietary user data in external `WebSearch` or `WebFetch` queries.')
+    && exploreSkill.includes('When the resolved mode is ultra (from the leading token, `workflow.explore_mode: ultra`, or a delegated `/aif-roadmap` research brief)'),
+    'aif-explore must accept delegated /aif-roadmap briefs as explicit ultra opt-in, enforce WebSearch/WebFetch privacy, support Roadmap Handoff, and keep optional web lookup tools');
+  assert.ok(exploreUltraFormat.includes('## Optional Roadmap Handoff')
+    && exploreUltraFormat.includes('delegated `/aif-roadmap` research brief')
+    && exploreUltraFormat.includes('outside both marker blocks')
+    && exploreUltraFormat.includes('If a Roadmap Handoff was requested'),
+    'ULTRA-RESEARCH-FORMAT.md must define the optional Roadmap Handoff placement and integrity gate');
   assert.ok(!specTemplates.includes('00-sequence.md') && !roadmapEntrypoint.includes('00-sequence.md'),
     'aif-roadmap ultra must drive ROADMAP.md directly without maintaining a separate 00-sequence.md');
   assert.ok(specTemplates.includes('Target Milestone') && specTemplates.includes('Linked Reqs') && specTemplates.includes('SPEC-<CTX>-CAP-001'),
