@@ -13,6 +13,7 @@ import {
   type InstalledExtensionManifest,
 } from '../../core/extensions.js';
 import { assertExtensionMcpSettingsRemovable, getConfiguredMcpServerKeys, removeExtensionMcpServers } from '../../core/mcp.js';
+import { sanitizeTerminalLine } from '../../utils/text.js';
 import {
   collectTrackedExtensionAgentFileTargets,
   removeSkillsForAllAgents,
@@ -115,31 +116,32 @@ async function extensionAddLocked(source: string): Promise<void> {
         source,
         resolved,
         log: (level, message) => {
+          const safeMessage = sanitizeTerminalLine(message);
           if (level === 'warn') {
-            console.log(chalk.yellow(`⚠ ${message}`));
+            console.log(chalk.yellow(`⚠ ${safeMessage}`));
           } else {
-            console.log(chalk.green(`✓ ${message}`));
+            console.log(chalk.green(`✓ ${safeMessage}`));
           }
         },
       });
       await saveConfig(projectDir, config);
 
-      console.log(chalk.green(`✓ Extension "${manifest.name}" v${manifest.version} installed`));
+      console.log(chalk.green(`✓ Extension "${sanitizeTerminalLine(manifest.name)}" v${sanitizeTerminalLine(manifest.version)} installed`));
       if (manifest.agents?.length) {
-        console.log(chalk.dim(`  Agents provided: ${manifest.agents.map(agent => agent.displayName).join(', ')}`));
+        console.log(chalk.dim(`  Agents provided: ${manifest.agents.map(agent => sanitizeTerminalLine(agent.displayName)).join(', ')}`));
       }
       if (manifest.commands?.length) {
-        console.log(chalk.dim(`  Commands provided: ${manifest.commands.map(command => command.name).join(', ')}`));
+        console.log(chalk.dim(`  Commands provided: ${manifest.commands.map(command => sanitizeTerminalLine(command.name)).join(', ')}`));
       }
       if (manifest.skills?.length) {
-        console.log(chalk.dim(`  Skills provided: ${manifest.skills.join(', ')}`));
+        console.log(chalk.dim(`  Skills provided: ${manifest.skills.map(skill => sanitizeTerminalLine(skill)).join(', ')}`));
       }
       console.log('');
     } finally {
       await resolved.cleanup();
     }
   } catch (error) {
-    console.log(chalk.red(`Error installing extension: ${(error as Error).message}`));
+    console.log(chalk.red(`Error installing extension: ${sanitizeTerminalLine((error as Error).message)}`));
     process.exit(1);
   }
 }
@@ -158,7 +160,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
   const index = extensions.findIndex(e => e.name === name);
 
   if (index < 0) {
-    console.log(chalk.red(`Extension "${name}" is not installed.`));
+    console.log(chalk.red(`Extension "${sanitizeTerminalLine(name)}" is not installed.`));
     process.exit(1);
   }
 
@@ -168,7 +170,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
   if (manifestError) {
     console.log(
       chalk.yellow(
-        `⚠ Warning: Extension "${name}" has an invalid manifest (${manifestError}); removing recorded state.`,
+        `⚠ Warning: Extension "${sanitizeTerminalLine(name)}" has an invalid manifest (${sanitizeTerminalLine(manifestError)}); removing recorded state.`,
       ),
     );
   }
@@ -208,7 +210,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
       pruneManagedAgentFiles(config.agents, trackedAgentFileTargets);
       for (const [agentId, files] of removedAgentFiles) {
         if (files.length > 0) {
-          console.log(chalk.green(`✓ Agent files removed for ${agentId}: ${files.join(', ')}`));
+          console.log(chalk.green(`✓ Agent files removed for ${agentId}: ${sanitizeTerminalLine(files.join(', '))}`));
         }
       }
     }
@@ -221,7 +223,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
       const removed = await removeSkillsForAllAgents(projectDir, config.agents, extRecord.replacedSkills);
       for (const [agentId, skills] of removed) {
         if (skills.length > 0) {
-          console.log(chalk.green(`✓ Replacement skills removed for ${agentId}: ${skills.join(', ')}`));
+          console.log(chalk.green(`✓ Replacement skills removed for ${agentId}: ${sanitizeTerminalLine(skills.join(', '))}`));
         }
       }
     }
@@ -231,7 +233,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
       const removed = await removeCustomSkillsForAllAgents(projectDir, config.agents, manifest);
       for (const [agentId, skills] of removed) {
         if (skills.length > 0) {
-          console.log(chalk.green(`✓ Skills removed for ${agentId}: ${skills.join(', ')}`));
+          console.log(chalk.green(`✓ Skills removed for ${agentId}: ${sanitizeTerminalLine(skills.join(', '))}`));
         }
       }
     }
@@ -241,7 +243,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
       const stillReplaced = collectReplacedSkills(extensions, name);
       const restored = await restoreBaseSkills(projectDir, config.agents, extRecord.replacedSkills, stillReplaced);
       if (restored.length > 0) {
-        console.log(chalk.green(`✓ Restored base skills: ${restored.join(', ')}`));
+        console.log(chalk.green(`✓ Restored base skills: ${sanitizeTerminalLine(restored.join(', '))}`));
       }
     }
 
@@ -263,7 +265,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
         if (keys.length > 0) {
           console.log(
             chalk.yellow(
-              `⚠ Extension "${name}" has no recorded MCP ownership (legacy install); preserving MCP server(s): ${keys.join(', ')}. Remove unused entries manually if needed.`,
+              `⚠ Extension "${sanitizeTerminalLine(name)}" has no recorded MCP ownership (legacy install); preserving MCP server(s): ${sanitizeTerminalLine(keys.join(', '))}. Remove unused entries manually if needed.`,
             ),
           );
         }
@@ -280,7 +282,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
             await removeExtensionMcpServers(projectDir, agent.id, serversToRemove, {
               onPreserved: key => {
                 agentPreservedKeys.add(key);
-                console.log(chalk.yellow(`⚠ Preserving user-modified MCP server "${key}" for ${agent.id}`));
+                console.log(chalk.yellow(`⚠ Preserving user-modified MCP server "${sanitizeTerminalLine(key)}" for ${agent.id}`));
               },
             });
           }
@@ -301,7 +303,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
           if (leftover.length > 0) {
             console.log(
               chalk.yellow(
-                `⚠ MCP server(s) declared by "${name}" remain configured for ${agent.id} but are not recorded as extension-owned (${leftover.join(', ')}); they may be user-owned. Remove unused entries manually if needed.`,
+                `⚠ MCP server(s) declared by "${sanitizeTerminalLine(name)}" remain configured for ${agent.id} but are not recorded as extension-owned (${sanitizeTerminalLine(leftover.join(', '))}); they may be user-owned. Remove unused entries manually if needed.`,
               ),
             );
           }
@@ -315,7 +317,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
         if (keys.length > 0) {
           console.log(
             chalk.yellow(
-              `⚠ Cannot verify unmodified MCP configuration for ${agent.id} without a valid manifest; preserving MCP server(s): ${keys.join(', ')}. Remove unused entries manually if needed.`,
+              `⚠ Cannot verify unmodified MCP configuration for ${agent.id} without a valid manifest; preserving MCP server(s): ${sanitizeTerminalLine(keys.join(', '))}. Remove unused entries manually if needed.`,
             ),
           );
         }
@@ -338,10 +340,10 @@ async function extensionRemoveLocked(name: string): Promise<void> {
     );
     await saveConfig(projectDir, config);
 
-    console.log(chalk.green(`✓ Extension "${name}" removed`));
+    console.log(chalk.green(`✓ Extension "${sanitizeTerminalLine(name)}" removed`));
     console.log('');
   } catch (error) {
-    console.log(chalk.red(`Error removing extension: ${(error as Error).message}`));
+    console.log(chalk.red(`Error removing extension: ${sanitizeTerminalLine((error as Error).message)}`));
     process.exit(1);
   }
 }
@@ -361,19 +363,19 @@ export async function extensionListCommand(): Promise<void> {
   console.log(chalk.bold('\nInstalled extensions:\n'));
 
   for (const ext of extensions) {
-    console.log(`  ${chalk.bold(ext.name)} ${chalk.dim(`v${ext.version}`)}`);
-    console.log(chalk.dim(`    Source: ${ext.source}`));
+    console.log(`  ${chalk.bold(sanitizeTerminalLine(ext.name))} ${chalk.dim(`v${sanitizeTerminalLine(ext.version)}`)}`);
+    console.log(chalk.dim(`    Source: ${sanitizeTerminalLine(ext.source)}`));
 
     const extensionDir = path.join(getExtensionsDir(projectDir), ext.name);
     let manifest: Awaited<ReturnType<typeof loadInstalledExtensionManifest>> = null;
     try {
       manifest = await loadInstalledExtensionManifest(extensionDir);
     } catch (error) {
-      console.log(chalk.yellow(`    ⚠ Invalid manifest: ${(error as Error).message}`));
+      console.log(chalk.yellow(`    ⚠ Invalid manifest: ${sanitizeTerminalLine((error as Error).message)}`));
     }
     if (manifest) {
       if (manifest.description) {
-        console.log(chalk.dim(`    ${manifest.description}`));
+        console.log(chalk.dim(`    ${sanitizeTerminalLine(manifest.description)}`));
       }
       const features: string[] = [];
       if (manifest.commands?.length) features.push(`${manifest.commands.length} command(s)`);
@@ -421,7 +423,7 @@ async function extensionUpdateLocked(name?: string, options?: { force?: boolean 
   }
 
   if (name && !extensions.find((e) => e.name === name)) {
-    console.log(chalk.red(`Extension "${name}" is not installed.`));
+    console.log(chalk.red(`Extension "${sanitizeTerminalLine(name)}" is not installed.`));
     console.log(chalk.dim(`Installed extensions: ${extensions.map((e) => e.name).join(', ')}`));
     process.exit(1);
   }

@@ -4,6 +4,7 @@ import fs from 'fs-extra';
 import * as semver from 'semver';
 import { validateToolPermission } from './tool-permissions.js';
 import { readJsonFile, removeDirectory, ensureDir, isPathInside } from '../utils/fs.js';
+import { sanitizeTerminalLine } from '../utils/text.js';
 import type { McpServerConfig } from './mcp.js';
 
 type ExtensionLogLevel = 'debug' | 'info' | 'warn';
@@ -83,7 +84,7 @@ export function logExtension(level: ExtensionLogLevel, message: string, context?
   }
 
   const suffix = context ? ` ${JSON.stringify(context)}` : '';
-  const line = `[extensions] ${message}${suffix}`;
+  const line = sanitizeTerminalLine(`[extensions] ${message}${suffix}`);
 
   if (level === 'warn') {
     console.warn(line);

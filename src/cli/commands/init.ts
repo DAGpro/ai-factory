@@ -21,6 +21,7 @@ import {
 } from '../../core/installer.js';
 import { saveConfig, configExists, loadConfig, getCurrentVersion, type AgentInstallation } from '../../core/config.js';
 import { configureMcp, getMcpInstructions, inspectCodexMcpUpsert, inspectMcpSettings } from '../../core/mcp.js';
+import { sanitizeTerminalLine } from '../../utils/text.js';
 import { getAgentConfig, getAvailableAgentIds, hydrateProjectAgentRegistry } from '../../core/agents.js';
 import { cleanupAgentSetup, getAgentOnboarding } from '../../core/transformer.js';
 import { removeFile, copyFile, fileExists, getSkillsDir } from '../../utils/fs.js';
@@ -165,7 +166,7 @@ async function removeAgentSetup(
       } catch (error) {
         console.log(
           chalk.yellow(
-            `Warning: Skipping unsafe managed agent file path "${relPath}" while removing ${agent.id}: ${(error as Error).message}`,
+            `Warning: Skipping unsafe managed agent file path "${sanitizeTerminalLine(relPath)}" while removing ${agent.id}: ${sanitizeTerminalLine((error as Error).message)}`,
           ),
         );
       }
@@ -193,7 +194,7 @@ async function removeAgentSetup(
       ) {
         console.log(
           chalk.yellow(
-            `  [${agent.id}] Preserving modified or untracked config file: ${relPath} (dropping managed ownership)`,
+            `  [${agent.id}] Preserving modified or untracked config file: ${sanitizeTerminalLine(relPath)} (dropping managed ownership)`,
           ),
         );
         continue;
@@ -203,7 +204,7 @@ async function removeAgentSetup(
     } catch (error) {
       console.log(
         chalk.yellow(
-          `Warning: Skipping unsafe managed config file path "${relPath}" while removing ${agent.id}: ${(error as Error).message}`,
+          `Warning: Skipping unsafe managed config file path "${sanitizeTerminalLine(relPath)}" while removing ${agent.id}: ${sanitizeTerminalLine((error as Error).message)}`,
         ),
       );
     }
@@ -397,7 +398,7 @@ async function initLocked(options: InitOptions): Promise<void> {
           survivingAgents,
         );
         for (const skill of removedSkills) {
-          console.log(chalk.dim(`  [${agentConfig.displayName}] Removed deselected skill: ${skill}`));
+          console.log(chalk.dim(`  [${agentConfig.displayName}] Removed deselected skill: ${sanitizeTerminalLine(skill)}`));
         }
       }
 

@@ -1,5 +1,6 @@
 import { captureToolPermissionBases, restoreToolPermissionBases } from '../../core/tool-permissions.js';
 import chalk from 'chalk';
+import { sanitizeTerminalLine } from '../../utils/text.js';
 import path from 'path';
 import {realpathSync} from 'fs';
 import {execSync} from 'child_process';
@@ -262,10 +263,11 @@ async function updateLocked(options: UpdateCommandOptions): Promise<void> {
     const extensionSummary = await refreshExtensions(projectDir, config, {
       force,
       log: (level, message) => {
+        const safeMessage = sanitizeTerminalLine(message);
         if (level === 'warn') {
-          console.log(chalk.yellow(`  ⚠ ${message}`));
+          console.log(chalk.yellow(`  ⚠ ${safeMessage}`));
         } else {
-          console.log(chalk.dim(`  ${message}`));
+          console.log(chalk.dim(`  ${safeMessage}`));
         }
       },
     });
@@ -274,22 +276,22 @@ async function updateLocked(options: UpdateCommandOptions): Promise<void> {
       for (const r of extensionSummary.updated) {
         refreshedExtensions.add(r.name);
         if (r.customSkillInstalls) refreshedCustomSkills.set(r.name, r.customSkillInstalls);
-        console.log(chalk.green(`  ✓ ${r.name}: v${r.oldVersion} → v${r.newVersion}`));
+        console.log(chalk.green(`  ✓ ${sanitizeTerminalLine(r.name)}: v${sanitizeTerminalLine(r.oldVersion ?? undefined)} → v${sanitizeTerminalLine(r.newVersion ?? undefined)}`));
       }
     }
 
     for (const r of extensionSummary.skipped) {
       if (r.failureReason === 'rate-limited') {
-        console.log(chalk.yellow(`  ⚠ ${r.name}: GitHub API rate limited`));
+        console.log(chalk.yellow(`  ⚠ ${sanitizeTerminalLine(r.name)}: GitHub API rate limited`));
       } else if (r.failureReason === 'lookup-failed') {
-        console.log(chalk.yellow(`  ⚠ ${r.name}: extension version check failed`));
+        console.log(chalk.yellow(`  ⚠ ${sanitizeTerminalLine(r.name)}: extension version check failed`));
       } else if (r.failureReason === 'source-type-requires-force') {
-        console.log(chalk.dim(`  - ${r.name}: source type requires --force`));
+        console.log(chalk.dim(`  - ${sanitizeTerminalLine(r.name)}: source type requires --force`));
       }
     }
 
     for (const r of extensionSummary.failed) {
-      console.log(chalk.yellow(`  ⚠ ${r.name}: ${r.failureReason}`));
+      console.log(chalk.yellow(`  ⚠ ${sanitizeTerminalLine(r.name)}: ${sanitizeTerminalLine(r.failureReason)}`));
     }
 
     console.log(

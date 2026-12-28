@@ -778,7 +778,14 @@ async function rollbackFailedExtensionInstall(
       return null;
     });
     if (restoredManifest) {
-      const preservedMcpKeys = new Set((restoredManifest.mcpServers ?? []).map(server => server.key));
+      const declaredKeys = new Set((restoredManifest.mcpServers ?? []).map(server => server.key));
+      const preservedMcpKeys = new Map<string, ReadonlySet<string>>();
+      for (const agent of agents) {
+        preservedMcpKeys.set(agent.id, new Set([
+          ...declaredKeys,
+          ...(context.oldRecord?.ownedMcpServers?.[agent.id] ?? []),
+        ]));
+      }
       try {
         await installExtensionAssetsForAllAgents(projectDir, agents, context.extensionDir, restoredManifest, {
           preserveExistingMcpKeys: preservedMcpKeys,
@@ -834,7 +841,8 @@ export async function removeCustomSkillsForAllAgents(
 }
 
 export interface InstallExtensionAssetsOptions {
-  preserveExistingMcpKeys?: ReadonlySet<string>;
+  /** Per-agent sets of MCP keys the extension may preserve instead of failing on user edits. */
+  preserveExistingMcpKeys?: ReadonlyMap<string, ReadonlySet<string>>;
   onPreservedMcpServer?: (agentId: string, key: string) => void;
   /** When set (during rollback), restore MCP servers only for agents/keys that were previously removed. */
   restoreMcpServersByAgent?: ReadonlyMap<string, readonly string[]>;
@@ -964,7 +972,7 @@ export async function installExtensionAssetsForAllAgents(
             agent.id,
             [{ key: server.key, template }],
             {
-              preserveKeys: options.preserveExistingMcpKeys,
+              preserveKeys: options.preserveExistingMcpKeys?.get(agent.id),
               onPreserved: key => options.onPreservedMcpServer?.(agent.id, key),
               onCreated: key => {
                 const created = partialResult.createdMcpServersByAgent.get(agent.id) ?? [];
@@ -1103,10 +1111,16 @@ async function commitResolvedExtensionLocked(
 
     // Ownership recorded on the install record survives a corrupt/missing old manifest:
     // without it, update would refuse to touch a server the extension provably created.
-    const previouslyOwnedMcpKeys = new Set([
-      ...(oldManifest?.mcpServers ?? []).map(server => server.key),
-      ...Object.values(oldRecord?.ownedMcpServers ?? {}).flat(),
-    ]);
+    // Manifest-declared keys apply to every agent; recorded ownership is per agent, so a
+    // key owned only for one runtime must not preserve a foreign server on another.
+    const declaredMcpKeys = new Set((oldManifest?.mcpServers ?? []).map(server => server.key));
+    const previouslyOwnedMcpKeys = new Map<string, ReadonlySet<string>>();
+    for (const agent of config.agents) {
+      previouslyOwnedMcpKeys.set(agent.id, new Set([
+        ...declaredMcpKeys,
+        ...(oldRecord?.ownedMcpServers?.[agent.id] ?? []),
+      ]));
+    }
     const preservedMcpNotices = new Set<string>();
     assetInstall = await installExtensionAssetsForAllAgents(projectDir, config.agents, extensionDir, manifest, {
       preserveExistingMcpKeys: previouslyOwnedMcpKeys,

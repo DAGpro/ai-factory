@@ -1064,3 +1064,72 @@ console.log('inspectMcpSettings classification and BOM regression tests (section
 
 console.log('inspectCodexMcpUpsert regression tests (section 15) passed.');
 console.log('legacy command name regression tests (section 16) passed.');
+
+// 17. Per-agent MCP ownership on update: recorded ownership for one agent must not
+// preserve a user-modified server on another agent (zai m12). With a corrupt old
+// manifest there are no declared keys to fall back on, so only ownedMcpServers counts.
+{
+  const claudeAgent = {
+    id: 'claude',
+    skillsDir: '.claude/skills',
+    installedSkills: [],
+    mcp: { github: false, filesystem: false, postgres: false, chromeDevtools: false, playwright: false },
+  };
+  const cursorAgent = {
+    id: 'cursor',
+    skillsDir: '.cursor/skills',
+    installedSkills: [],
+    mcp: { github: false, filesystem: false, postgres: false, chromeDevtools: false, playwright: false },
+  };
+  const project = await createMinimalProject('aif-ext-peragent-mcp-', [claudeAgent, cursorAgent]);
+  const extSrc = await fs.mkdtemp(path.join(os.tmpdir(), 'aif-ext-peragent-src-'));
+  try {
+    const template = { command: 'node', args: ['srv.js'] };
+    await fs.writeFile(path.join(extSrc, 'extension.json'), JSON.stringify({
+      name: 'aif-ext-peragent',
+      version: '1.0.1',
+      mcpServers: [{ key: 'shared', template }],
+    }));
+
+    // claude's entry is extension-owned and user-modified (preserve + warn);
+    // cursor's entry is user-owned and user-modified (must fail, not silently preserve).
+    await fs.writeFile(path.join(project, '.mcp.json'), JSON.stringify({
+      mcpServers: { shared: { ...template, env: { TOKEN: 'claude-edit' } } },
+    }, null, 2));
+    await fs.mkdir(path.join(project, '.cursor'), { recursive: true });
+    await fs.writeFile(path.join(project, '.cursor', 'mcp.json'), JSON.stringify({
+      mcpServers: { shared: { command: 'node', args: ['user-cursor.js'] } },
+    }, null, 2));
+
+    const extDir = path.join(project, '.ai-factory', 'extensions', 'aif-ext-peragent');
+    await fs.mkdir(extDir, { recursive: true });
+    await fs.writeFile(path.join(extDir, 'extension.json'), '{ broken');
+    const cfg = await loadConfig(project);
+    cfg.extensions = [{
+      name: 'aif-ext-peragent',
+      source: extSrc,
+      version: '1.0.0',
+      ownedMcpServers: { claude: ['shared'] },
+    }];
+    await saveConfig(project, cfg);
+
+    const updRes = runCli(project, ['extension', 'update', 'aif-ext-peragent', '--force']);
+    assert.notEqual(updRes.status, 0, `update must fail on unowned modified MCP server for cursor: ${updRes.stdout}\n${updRes.stderr}`);
+    assert.match(
+      updRes.stdout + updRes.stderr,
+      /already exists with a different configuration|different configuration/i,
+      `expected MCP conflict error, got: ${updRes.stdout}\n${updRes.stderr}`,
+    );
+    const cursorAfter = JSON.parse(await fs.readFile(path.join(project, '.cursor', 'mcp.json'), 'utf8'));
+    assert.deepEqual(
+      cursorAfter.mcpServers.shared,
+      { command: 'node', args: ['user-cursor.js'] },
+      'user-owned cursor MCP server must remain untouched',
+    );
+  } finally {
+    await fs.rm(project, { recursive: true, force: true });
+    await fs.rm(extSrc, { recursive: true, force: true });
+  }
+}
+
+console.log('Per-agent MCP ownership regression (section 17) passed.');
