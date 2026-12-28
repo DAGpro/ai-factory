@@ -20,7 +20,7 @@ import {
   removeOwnedSkills,
 } from '../../core/installer.js';
 import { saveConfig, configExists, loadConfig, getCurrentVersion, type AgentInstallation } from '../../core/config.js';
-import { configureMcp, getMcpInstructions } from '../../core/mcp.js';
+import { configureMcp, getMcpInstructions, inspectCodexMcpUpsert, inspectMcpSettings } from '../../core/mcp.js';
 import { getAgentConfig, getAvailableAgentIds, hydrateProjectAgentRegistry } from '../../core/agents.js';
 import { cleanupAgentSetup, getAgentOnboarding } from '../../core/transformer.js';
 import { removeFile, copyFile, fileExists, getSkillsDir } from '../../utils/fs.js';
@@ -50,6 +50,15 @@ const VALID_MCP_KEYS: Record<string, string> = {
   filesystem: 'mcpFilesystem',
   'chrome-devtools': 'mcpChromeDevtools',
   playwright: 'mcpPlaywright',
+};
+
+// Wizard flag -> MCP_SERVERS key (differs from VALID_MCP_KEYS for chrome-devtools).
+const MCP_FLAG_TO_SERVER_KEY: Record<string, string> = {
+  mcpGithub: 'github',
+  mcpFilesystem: 'filesystem',
+  mcpPostgres: 'postgres',
+  mcpChromeDevtools: 'chromeDevtools',
+  mcpPlaywright: 'playwright',
 };
 
 function buildAnswersFromFlags(options: InitOptions, availableSkills: string[]): WizardAnswers {
@@ -207,6 +216,75 @@ export async function initCommand(options: InitOptions = {}): Promise<void> {
   return withSkillProjectLock(process.cwd(), () => initLocked(options));
 }
 
+const MCP_PREFLIGHT_FATAL_REASONS: Record<string, string> = {
+  'invalid-json': 'contains invalid JSON',
+  'not-object': 'must contain a JSON object at the root with an object server container',
+  unreadable: 'exists but could not be read',
+};
+
+/**
+ * Read-only MCP settings preflight run before ANY install-phase writes. A
+ * `configureMcp` failure inside the install loop would leave a half-installed
+ * project (skills on disk, no .ai-factory.json). Fatal statuses abort init
+ * here; `jsonc` files are skipped (rewriting would drop user comments and
+ * formatting) while the rest of the setup proceeds.
+ * Returns the set of agent ids whose MCP configuration must be skipped.
+ */
+async function preflightAgentMcpSettings(
+  projectDir: string,
+  agents: WizardAnswers['agents'],
+): Promise<Set<string>> {
+  const skipped = new Set<string>();
+  const fatal: string[] = [];
+
+  for (const selection of agents) {
+    const hasMcpFlags = Object.keys(MCP_FLAG_TO_SERVER_KEY).some(flag => selection[flag as keyof typeof selection]);
+    if (!hasMcpFlags) continue;
+    const agentConfig = getAgentConfig(selection.id);
+    if (!agentConfig.supportsMcp || !agentConfig.settingsFile) continue;
+
+    const inspection = await inspectMcpSettings(projectDir, selection.id);
+    if (inspection.status === 'jsonc') {
+      console.warn(
+        chalk.yellow(
+          `  [${selection.id}] MCP settings contain comments or trailing commas (${inspection.settingsPath}); ` +
+          'skipping MCP configuration to preserve the file. Configure MCP servers manually.',
+        ),
+      );
+      skipped.add(selection.id);
+      continue;
+    }
+    if (inspection.status in MCP_PREFLIGHT_FATAL_REASONS) {
+      fatal.push(`  [${selection.id}] ${inspection.settingsPath}: ${MCP_PREFLIGHT_FATAL_REASONS[inspection.status]}`);
+      continue;
+    }
+    if (inspection.status === 'unsupported-format') {
+      // codex-toml: JSON checks do not apply; verify upsert conflicts for the
+      // selected server keys before configureMcp is allowed to write TOML.
+      const keys = Object.entries(MCP_FLAG_TO_SERVER_KEY)
+        .filter(([flag]) => selection[flag as keyof typeof selection])
+        .map(([, key]) => key);
+      const upsert = await inspectCodexMcpUpsert(projectDir, selection.id, keys);
+      if (upsert.status === 'unreadable') {
+        fatal.push(`  [${selection.id}] ${upsert.settingsPath}: exists but could not be read`);
+      } else if (upsert.status === 'conflicts') {
+        fatal.push(
+          `  [${selection.id}] ${upsert.settingsPath}: MCP server key(s) conflict with existing TOML entries ` +
+          `(${upsert.conflicts.join(', ')}); rename or remove them, then retry`,
+        );
+      }
+    }
+  }
+
+  if (fatal.length > 0) {
+    throw new Error(
+      'Cannot configure MCP servers; fix or remove the listed settings files and retry init:\n' +
+      fatal.join('\n'),
+    );
+  }
+  return skipped;
+}
+
 async function initLocked(options: InitOptions): Promise<void> {
   const projectDir = process.cwd();
   const nonInteractive = !!options.agents;
@@ -246,6 +324,11 @@ async function initLocked(options: InitOptions): Promise<void> {
     }
     answers.selectedSkills = resolvedSkills;
 
+    // MCP preflight before any install-phase writes (skill targets, agent
+    // cleanup, installSkills): a configureMcp failure mid-loop must not leave
+    // a half-installed project behind.
+    const mcpSkippedAgents = await preflightAgentMcpSettings(projectDir, answers.agents);
+
     // A saved sharing choice keeps native paths pinned even after opting out.
     const groups = await resolveSkillTargets(projectDir,
       answers.agents.map(agent => ({
@@ -263,7 +346,7 @@ async function initLocked(options: InitOptions): Promise<void> {
       }, requiredSkills);
     }
     if (existingConfig) await prepareSkillTargets(projectDir, existingConfig, groups);
-    const permissionBases = await captureToolPermissionBases(projectDir, existingConfig?.agents ?? [], existingConfig?.extensions);
+    const permissionBases = await captureToolPermissionBases(projectDir, existingConfig?.agents ?? [], existingConfig?.extensions, { tolerant: true });
 
     const selectedAgentIds = new Set(answers.agents.map(agent => agent.id));
     const removedAgents = (existingConfig?.agents ?? []).filter(agent => !selectedAgentIds.has(agent.id));
@@ -280,7 +363,7 @@ async function initLocked(options: InitOptions): Promise<void> {
     if (removedAgents.length > 0) {
       console.log(chalk.dim('\nRemoving deselected agent setups...\n'));
       const installedExtensions = existingExtensions.length > 0
-        ? await loadAllExtensions(projectDir, existingExtensions.map(extension => extension.name))
+        ? await loadAllExtensions(projectDir, existingExtensions.map(extension => extension.name), { tolerant: true })
         : [];
       const installedExtensionManifests = installedExtensions.map(({ manifest }) => manifest);
 
@@ -347,13 +430,15 @@ async function initLocked(options: InitOptions): Promise<void> {
         })
         : [];
 
-      const configuredMcp = await configureMcp(projectDir, {
-        github: agentSelection.mcpGithub,
-        filesystem: agentSelection.mcpFilesystem,
-        postgres: agentSelection.mcpPostgres,
-        chromeDevtools: agentSelection.mcpChromeDevtools,
-        playwright: agentSelection.mcpPlaywright,
-      }, agentSelection.id);
+      const configuredMcp = mcpSkippedAgents.has(agentSelection.id)
+        ? []
+        : await configureMcp(projectDir, {
+          github: agentSelection.mcpGithub,
+          filesystem: agentSelection.mcpFilesystem,
+          postgres: agentSelection.mcpPostgres,
+          chromeDevtools: agentSelection.mcpChromeDevtools,
+          playwright: agentSelection.mcpPlaywright,
+        }, agentSelection.id);
 
       if (configuredMcp.length > 0) {
         mcpSummary[agentSelection.id] = configuredMcp;
@@ -383,8 +468,11 @@ async function initLocked(options: InitOptions): Promise<void> {
     }
 
     // Re-apply extension injections after skill installation
+    let validExtensionsForReceipts = existingExtensions;
     if (existingExtensions.length > 0) {
-      const loadedExtensions = await loadAllExtensions(projectDir, existingExtensions.map(extension => extension.name));
+      const loadedExtensions = await loadAllExtensions(projectDir, existingExtensions.map(extension => extension.name), { tolerant: true });
+      const validExtensionNames = new Set(loadedExtensions.map(({ manifest }) => manifest.name));
+      validExtensionsForReceipts = existingExtensions.filter(extension => validExtensionNames.has(extension.name));
       const conflictCheckConfig = existingConfig ?? {
         version: getCurrentVersion(),
         agents: installedAgents,
@@ -393,9 +481,9 @@ async function initLocked(options: InitOptions): Promise<void> {
       for (const { dir, manifest } of loadedExtensions) {
         await assertNoAgentFileConflicts(projectDir, {
           ...conflictCheckConfig,
-          extensions: existingExtensions,
+          extensions: validExtensionsForReceipts,
           agents: installedAgents,
-        }, manifest);
+        }, manifest, { tolerant: true });
         const agentFileResults = await installExtensionAgentFilesForAllAgents(projectDir, installedAgents, dir, manifest);
         mergeInstalledAgentFiles(installedAgents, agentFileResults);
         mergeAgentFileSources(installedAgents, buildExtensionAgentFileSources(manifest));
@@ -403,18 +491,18 @@ async function initLocked(options: InitOptions): Promise<void> {
 
       const totalInjections = await composeInstalledExtensionSkills(projectDir, {
         version: getCurrentVersion(), agents: installedAgents, extensions: existingExtensions,
-      });
+      }, { tolerant: true });
       if (totalInjections > 0) {
         console.log(chalk.green(`✓ Re-applied ${totalInjections} extension injection(s)`));
       }
     }
 
-    await restoreToolPermissionBases(projectDir, installedAgents, permissionBases, existingExtensions);
+    await restoreToolPermissionBases(projectDir, installedAgents, permissionBases, validExtensionsForReceipts, { tolerant: true });
 
     for (const agent of installedAgents) {
       const managedBaseSkills = agent.installedSkills.filter(skill => !replacedSkills.has(skill));
       agent.managedSkills = await buildManagedSkillsState(projectDir, agent, managedBaseSkills,
-        groups.find(group => group.targets.some(target => target.id === agent.id))!.context, existingExtensions);
+        groups.find(group => group.targets.some(target => target.id === agent.id))!.context, validExtensionsForReceipts);
       if ((agent.configFiles ?? []).length > 0) {
         agent.managedConfigFiles = await buildManagedConfigFilesState(projectDir, agent, agent.installedConfigFiles ?? []);
       }

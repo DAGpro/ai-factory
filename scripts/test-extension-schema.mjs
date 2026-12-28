@@ -136,6 +136,7 @@ function assertSchemaPacked() {
     cwd: rootDir,
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'pipe'],
+    ...(process.platform === 'win32' && !npmExecPath ? { shell: true } : {}),
   });
   const [packResult] = JSON.parse(output);
   const files = (packResult?.files ?? []).map(file => file.path);

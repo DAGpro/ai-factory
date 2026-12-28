@@ -238,7 +238,7 @@ async function updateLocked(options: UpdateCommandOptions): Promise<void> {
   });
 
   await prepareSkillTargets(projectDir, config);
-  const permissionBases = await captureToolPermissionBases(projectDir, config.agents, config.extensions);
+  const permissionBases = await captureToolPermissionBases(projectDir, config.agents, config.extensions, { tolerant: true });
 
   const currentVersion = getCurrentVersion();
 
@@ -311,7 +311,7 @@ async function updateLocked(options: UpdateCommandOptions): Promise<void> {
     const subagentEntriesByAgent = new Map<string, SubagentUpdateEntry[]>();
     const configFileEntriesByAgent = new Map<string, ConfigFileUpdateEntry[]>();
     const installedExtensions = extensions.length > 0
-      ? await loadAllExtensions(projectDir, extensions.map(extension => extension.name))
+      ? await loadAllExtensions(projectDir, extensions.map(extension => extension.name), { tolerant: true })
       : [];
     const extensionManifests = new Map(
       installedExtensions.map(({ manifest }) => [manifest.name, manifest]),
@@ -466,14 +466,18 @@ async function updateLocked(options: UpdateCommandOptions): Promise<void> {
     // Re-apply extension injections
     if (config.extensions?.length) {
       const totalInjections = await composeInstalledExtensionSkills(projectDir, config, {
-        installReplacements: false, customSkillInstalls: refreshedCustomSkills,
+        installReplacements: false,
+        customSkillInstalls: refreshedCustomSkills,
+        tolerant: true,
       });
       if (totalInjections > 0) {
         console.log(chalk.green(`✓ Re-applied ${totalInjections} extension injection(s)`));
       }
     }
 
-    await restoreToolPermissionBases(projectDir, config.agents, permissionBases, config.extensions);
+    const validExtensionNames = new Set(installedExtensions.map(({ manifest }) => manifest.name));
+    const validExtensions = (config.extensions ?? []).filter(extension => validExtensionNames.has(extension.name));
+    await restoreToolPermissionBases(projectDir, config.agents, permissionBases, validExtensions, { tolerant: true });
 
     // Rebuild managed state after final update + replacement + injection pipeline.
     const finalReplacedSkills = collectReplacedSkills(extensions);
@@ -481,7 +485,7 @@ async function updateLocked(options: UpdateCommandOptions): Promise<void> {
       const { base: baseSkills } = partitionSkills(agent.installedSkills);
       const managedBaseSkills = baseSkills.filter(skill => availableSkills.includes(skill) && !finalReplacedSkills.has(skill));
       const managedSkills = await buildManagedSkillsState(projectDir, agent, managedBaseSkills,
-        groups.find(group => group.targets.some(target => target.id === agent.id))!.context, config.extensions ?? []);
+        groups.find(group => group.targets.some(target => target.id === agent.id))!.context, validExtensions);
       agent.managedSkills = managedSkills;
       if ((agent.configFiles ?? []).length > 0) {
         agent.managedConfigFiles = await buildManagedConfigFilesState(projectDir, agent, agent.installedConfigFiles ?? []);

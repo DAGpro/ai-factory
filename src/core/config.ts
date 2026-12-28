@@ -51,6 +51,8 @@ export interface ExtensionRecord {
   source: string;
   version: string;
   replacedSkills?: string[];
+  /** MCP server keys created by this extension per agent id (excludes pre-existing user servers). */
+  ownedMcpServers?: Record<string, string[]>;
 }
 
 export type DispatchMode = 'manual' | 'auto';
@@ -424,7 +426,7 @@ export async function hydrateAgentFileSources(
   const extensions = config.extensions ?? [];
   const installedExtensions = options.installedExtensions
     ?? (extensions.length > 0
-      ? await loadAllExtensions(projectDir, extensions.map(extension => extension.name))
+      ? await loadAllExtensions(projectDir, extensions.map(extension => extension.name), { tolerant: true })
       : []);
   const extensionSourceIndex = buildExtensionAgentFileSourceIndex(installedExtensions);
 

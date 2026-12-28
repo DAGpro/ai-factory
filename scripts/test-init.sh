@@ -683,17 +683,23 @@ assert_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" '"AIF\
 
 cat >> "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" << 'EOF'
 
-[mcp_servers.codex-app-smoke.tools.search]
-approval = "never"
-
 [mcp_servers.unrelated.tools.keep]
 approval = "always"
 EOF
 
 (cd "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" extension remove aif-ext-codex-app-mcp > "$TMPDIR/init-codex-app-mcp-extension-remove.log" 2>&1)
 assert_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" '^\[sandbox_workspace_write\]$' "Codex app extension MCP remove must preserve unrelated TOML settings"
-assert_not_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" 'codex-app-smoke' "Codex app extension MCP remove must remove server tables"
+assert_not_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" 'codex-app-smoke' "Codex app extension MCP remove must remove unmodified server and .env tables"
 assert_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" '^\[mcp_servers\.unrelated\.tools\.keep\]$' "Codex app extension MCP remove must preserve unrelated nested TOML tables"
+
+(cd "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" extension add "$CODEX_APP_MCP_EXTENSION_DIR" > "$TMPDIR/init-codex-app-mcp-extension-readd.log" 2>&1)
+cat >> "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" << 'EOF'
+
+[mcp_servers.codex-app-smoke.tools.search]
+approval = "never"
+EOF
+(cd "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" extension remove aif-ext-codex-app-mcp > "$TMPDIR/init-codex-app-mcp-extension-remove-custom.log" 2>&1)
+assert_contains "$CODEX_APP_MCP_EXTENSION_PROJECT_DIR/.codex/config.toml" '^\[mcp_servers\.codex-app-smoke\.tools\.search\]$' "Codex app extension MCP remove must preserve user-customized server subtables"
 
 echo "codex app extension MCP smoke tests passed"
 
@@ -1227,3 +1233,82 @@ echo "windows npm resolution smoke tests passed"
 
 node "$ROOT_DIR/scripts/test-codex-skill-targets.mjs" --group=control,targets,core,preflight,ownership,cli
 node "$ROOT_DIR/scripts/test-managed-skill-receipts.mjs"
+
+# -------------------------------------------------------------------
+# MCP settings preflight smoke: init must classify agent MCP settings
+# BEFORE any install-phase writes (audit-findings-merge-blockers Task 6).
+# -------------------------------------------------------------------
+
+# JSONC .vscode/mcp.json (copilot): init succeeds, skills installed, file preserved.
+MCP_JSONC_PROJECT_DIR="$TMPDIR/init-smoke-mcp-jsonc"
+mkdir -p "$MCP_JSONC_PROJECT_DIR/.vscode"
+cat > "$MCP_JSONC_PROJECT_DIR/.vscode/mcp.json" << 'EOF'
+{
+  // user comment must survive init
+  "servers": {},
+}
+EOF
+cp "$MCP_JSONC_PROJECT_DIR/.vscode/mcp.json" "$TMPDIR/mcp-jsonc.before"
+
+(cd "$MCP_JSONC_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" init --agents copilot --skills aif --mcp github > "$TMPDIR/init-mcp-jsonc.log" 2>&1)
+assert_contains "$TMPDIR/init-mcp-jsonc.log" "skipping MCP configuration" "JSONC mcp.json must produce a skip warning"
+assert_exists "$MCP_JSONC_PROJECT_DIR/.github/skills/aif/SKILL.md" "JSONC skip must not block skill installation"
+assert_exists "$MCP_JSONC_PROJECT_DIR/.ai-factory.json" "JSONC skip must still save config"
+cmp -s "$TMPDIR/mcp-jsonc.before" "$MCP_JSONC_PROJECT_DIR/.vscode/mcp.json" || { echo "Assertion failed: JSONC mcp.json must remain byte-identical"; exit 1; }
+node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));const a=c.agents[0];if(a.mcp.github!==true)process.exit(1);" "$MCP_JSONC_PROJECT_DIR/.ai-factory.json"
+
+echo "init JSONC MCP skip smoke tests passed"
+
+# Broken JSON .mcp.json (universal): init fails before any install-phase writes.
+MCP_BAD_PROJECT_DIR="$TMPDIR/init-smoke-mcp-bad-json"
+mkdir -p "$MCP_BAD_PROJECT_DIR"
+echo '{ broken json' > "$MCP_BAD_PROJECT_DIR/.mcp.json"
+
+set +e
+(cd "$MCP_BAD_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" init --agents universal --skills aif --mcp filesystem > "$TMPDIR/init-mcp-bad.log" 2>&1)
+MCP_BAD_STATUS=$?
+set -e
+if [[ "$MCP_BAD_STATUS" -eq 0 ]]; then
+  echo "Assertion failed: init must fail on invalid JSON MCP settings"
+  exit 1
+fi
+assert_contains "$TMPDIR/init-mcp-bad.log" "Cannot configure MCP servers" "invalid JSON must abort init with a clear error"
+assert_not_exists "$MCP_BAD_PROJECT_DIR/.ai-factory.json" "failed init must not write .ai-factory.json"
+assert_not_exists "$MCP_BAD_PROJECT_DIR/.agents/skills" "failed init must not install skills"
+
+echo "init invalid-JSON MCP preflight smoke tests passed"
+
+# BOM-prefixed JSON .mcp.json (universal): init tolerates BOM and configures MCP.
+MCP_BOM_PROJECT_DIR="$TMPDIR/init-smoke-mcp-bom"
+mkdir -p "$MCP_BOM_PROJECT_DIR"
+printf '\xEF\xBB\xBF{"mcpServers":{}}\n' > "$MCP_BOM_PROJECT_DIR/.mcp.json"
+
+(cd "$MCP_BOM_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" init --agents universal --skills aif --mcp filesystem > "$TMPDIR/init-mcp-bom.log" 2>&1)
+assert_exists "$MCP_BOM_PROJECT_DIR/.mcp.json" "BOM MCP init must write .mcp.json"
+node -e "const fs=require('fs');const c=JSON.parse(fs.readFileSync(process.argv[1],'utf8'));if(!c.mcpServers?.filesystem)process.exit(1);" "$MCP_BOM_PROJECT_DIR/.mcp.json"
+
+echo "init BOM MCP smoke tests passed"
+
+# Conflicting .codex/config.toml (codex-app): upsert conflict aborts init before writes.
+MCP_TOML_PROJECT_DIR="$TMPDIR/init-smoke-mcp-toml-conflict"
+mkdir -p "$MCP_TOML_PROJECT_DIR/.codex"
+cat > "$MCP_TOML_PROJECT_DIR/.codex/config.toml" << 'EOF'
+mcp_servers.github.command = "user-owned"
+EOF
+cp "$MCP_TOML_PROJECT_DIR/.codex/config.toml" "$TMPDIR/mcp-toml-conflict.before"
+
+set +e
+(cd "$MCP_TOML_PROJECT_DIR" && node "$ROOT_DIR/dist/cli/index.js" init --agents codex-app --skills aif --mcp github > "$TMPDIR/init-mcp-toml.log" 2>&1)
+MCP_TOML_STATUS=$?
+set -e
+if [[ "$MCP_TOML_STATUS" -eq 0 ]]; then
+  echo "Assertion failed: init must fail on conflicting Codex TOML MCP settings"
+  exit 1
+fi
+assert_contains "$TMPDIR/init-mcp-toml.log" "Cannot configure MCP servers" "TOML conflict must abort init with a clear error"
+assert_contains "$TMPDIR/init-mcp-toml.log" "config.toml" "TOML conflict error must name the settings file"
+assert_not_exists "$MCP_TOML_PROJECT_DIR/.ai-factory.json" "failed TOML preflight must not write .ai-factory.json"
+assert_not_exists "$MCP_TOML_PROJECT_DIR/.agents/skills" "failed TOML preflight must not install skills"
+cmp -s "$TMPDIR/mcp-toml-conflict.before" "$MCP_TOML_PROJECT_DIR/.codex/config.toml" || { echo "Assertion failed: conflicting config.toml must remain untouched"; exit 1; }
+
+echo "init Codex TOML MCP conflict smoke tests passed"

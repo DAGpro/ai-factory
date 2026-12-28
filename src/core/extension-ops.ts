@@ -1,4 +1,6 @@
 import path from 'path';
+import { isDeepStrictEqual } from 'node:util';
+import fs from 'fs-extra';
 import type { AgentFileSource, AgentInstallation, AiFactoryConfig, ExtensionRecord } from './config.js';
 import { findAgentConfig, getBuiltinAgentConfigs, hydrateProjectAgentRegistry } from './agents.js';
 import {
@@ -11,9 +13,11 @@ import {
   getExtensionsDir,
   loadInstalledExtensionManifest,
   loadAllExtensions,
+  logExtension,
   type ResolvedExtension,
 } from './extensions.js';
 import {
+  AgentFileInstallError,
   installSkills,
   getAvailableSkills,
   getAvailableSubagents,
@@ -25,7 +29,7 @@ import {
   rebuildManagedAgentFilesForAgents,
 } from './installer.js';
 import { applyExtensionInjections, applySingleExtensionInjections, stripAllExtensionInjections, stripInjectionsByExtensionName } from './injections.js';
-import { configureExtensionMcpServers, removeExtensionMcpServers, validateMcpTemplate, type McpServerConfig } from './mcp.js';
+import { assertExtensionMcpSettingsRemovable, configureExtensionMcpServers, removeExtensionMcpServers, validateMcpTemplate, type McpServerConfig } from './mcp.js';
 import { copyDirectory, ensureDir, fileExists, readJsonFile, removeDirectory } from '../utils/fs.js';
 import { applyExtensionToolPermissions, captureToolPermissionBases, removeExtensionToolPermissions, restoreToolPermissionBases } from './tool-permissions.js';
 import { logSkillTarget, resolveSkillTargets } from './skill-targets.js';
@@ -45,6 +49,7 @@ export interface ExtensionAssetInstallResult {
   agentFileInstalls: Map<string, string[]>;
   injectionCount: number;
   configuredMcpServers: string[];
+  createdMcpServersByAgent: Map<string, string[]>;
 }
 
 export interface CommitResolvedExtensionOptions {
@@ -61,6 +66,7 @@ interface ExtensionInstallRollbackContext {
   oldManifest: ExtensionManifest | null;
   newManifest: ExtensionManifest;
   partialAssetInstall?: ExtensionAssetInstallResult | null;
+  removedMcpServersByAgent?: Map<string, string[]>;
 }
 
 class ExtensionAssetInstallError extends Error {
@@ -100,9 +106,12 @@ export async function composeInstalledExtensionSkills(
   projectDir: string, config: AiFactoryConfig, options: {
     installReplacements?: boolean;
     customSkillInstalls?: ReadonlyMap<string, ReadonlyMap<string, readonly string[]>>;
+    tolerant?: boolean;
   } = {},
 ): Promise<number> {
-  const installed = await loadAllExtensions(projectDir, (config.extensions ?? []).map(extension => extension.name));
+  const installed = await loadAllExtensions(projectDir, (config.extensions ?? []).map(extension => extension.name), {
+    tolerant: options.tolerant,
+  });
   await collectSkillOwners(installed);
   const groups = await resolveSkillTargets(projectDir, config.agents, { select: false });
   let injections = 0;
@@ -130,7 +139,7 @@ export async function composeInstalledExtensionSkills(
     }
     for (const group of await resolveSkillTargets(projectDir, config.agents, { select: false })) {
       const agent = { ...config.agents.find(candidate => candidate.id === group.targets[0].id)!, skillsDir: group.skillsDir };
-      injections += await applyExtensionInjections(projectDir, agent, config.extensions ?? []);
+      injections += await applyExtensionInjections(projectDir, agent, config.extensions ?? [], { tolerant: options.tolerant });
     }
     await applyExtensionToolPermissions(projectDir, config.agents, installed.map(extension => extension.manifest));
   } finally {
@@ -176,6 +185,87 @@ export async function installExtensionSkillsForAllAgents(
   return results;
 }
 
+async function loadRequiredMcpTemplate(
+  baseDir: string,
+  server: { key: string; template?: McpServerConfig | string },
+): Promise<McpServerConfig> {
+  if (typeof server.template === 'string') {
+    const templatePath = path.join(baseDir, server.template);
+    let raw: string;
+    try {
+      raw = await fs.readFile(templatePath, 'utf-8');
+    } catch (error) {
+      throw new Error(
+        `MCP server "${server.key}" template "${server.template}" could not be read: ${(error as Error).message}`,
+      );
+    }
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      throw new Error(
+        `MCP server "${server.key}" template "${server.template}" is not valid JSON: ${(error as Error).message}`,
+      );
+    }
+    validateMcpTemplate(parsed, server.key);
+    return parsed;
+  }
+  validateMcpTemplate(server.template, server.key);
+  return server.template;
+}
+
+export async function resolveManifestMcpServersForRemoval(
+  extensionDir: string | null | undefined,
+  servers: Array<{ key: string; template?: McpServerConfig | string }>,
+): Promise<Array<{ key: string; template?: McpServerConfig | string }>> {
+  const resolved: Array<{ key: string; template?: McpServerConfig | string }> = [];
+  for (const server of servers) {
+    if (typeof server.template === 'string') {
+      if (!extensionDir) {
+        logExtension('warn', '[FIX] Missing extension directory for MCP server template during removal; skipping to preserve user-owned configuration', {
+          key: server.key,
+          template: server.template,
+        });
+        continue;
+      }
+      const loaded = await readJsonFile<McpServerConfig>(path.join(extensionDir, server.template));
+      if (!loaded) {
+        logExtension('warn', '[FIX] MCP server template file missing or unreadable during removal; skipping to preserve user-owned configuration', {
+          key: server.key,
+          template: server.template,
+          extensionDir,
+        });
+        continue;
+      }
+      try {
+        validateMcpTemplate(loaded, server.key);
+      } catch (error) {
+        logExtension('warn', '[FIX] MCP server template file invalid during removal; skipping to preserve user-owned configuration', {
+          key: server.key,
+          template: server.template,
+          error: (error as Error).message,
+        });
+        continue;
+      }
+      resolved.push({ key: server.key, template: loaded });
+    } else if (server.template !== undefined) {
+      try {
+        validateMcpTemplate(server.template, server.key);
+      } catch (error) {
+        logExtension('warn', '[FIX] Inline MCP server template invalid during removal; skipping to preserve user-owned configuration', {
+          key: server.key,
+          error: (error as Error).message,
+        });
+        continue;
+      }
+      resolved.push({ key: server.key, template: server.template });
+    } else {
+      resolved.push({ key: server.key, template: server.template });
+    }
+  }
+  return resolved;
+}
+
 export async function installExtensionAgentFilesForAllAgents(
   projectDir: string,
   agents: AgentInstallation[],
@@ -194,6 +284,21 @@ export async function installExtensionAgentFilesForAllAgents(
       );
       results.set(agent.id, installed);
     } catch (error) {
+      // Roll back agent files already written for prior agents and for the failing agent
+      // before rethrowing so cleanupPartialExtensionState never leaves partial files behind.
+      if (error instanceof AgentFileInstallError && error.installedTargets.length > 0) {
+        results.set(agent.id, error.installedTargets);
+      }
+      if (results.size > 0) {
+        try {
+          await removeAgentFilesForAllAgentsByTargets(projectDir, agents, results);
+        } catch (rollbackError) {
+          logExtension('warn', '[FIX] Failed to roll back partial agent files after install error', {
+            extension: manifest.name,
+            error: (rollbackError as Error).message,
+          });
+        }
+      }
       throw error;
     }
   }
@@ -378,6 +483,7 @@ export async function assertNoAgentFileConflicts(
   projectDir: string,
   config: AiFactoryConfig,
   manifest: ExtensionManifest,
+  options: { tolerant?: boolean } = {},
 ): Promise<void> {
   const extensionNames = (config.extensions ?? []).map(extension => extension.name);
   await hydrateProjectAgentRegistry(projectDir, {
@@ -410,7 +516,9 @@ export async function assertNoAgentFileConflicts(
 
   const ownership = new Map<string, string>();
   const otherExtensionNames = extensionNames.filter(name => name !== manifest.name);
-  const installedManifests = await loadAllExtensions(projectDir, otherExtensionNames);
+  const installedManifests = await loadAllExtensions(projectDir, otherExtensionNames, {
+    tolerant: options.tolerant,
+  });
 
   for (const { manifest: installedManifest } of installedManifests) {
     for (const agentFile of installedManifest.agentFiles ?? []) {
@@ -505,7 +613,16 @@ export async function removePreviousExtensionState(
   extensionName: string,
   oldRecord?: ExtensionRecord | null,
   oldManifest?: ExtensionManifest | null,
-): Promise<void> {
+  oldExtensionDir?: string | null,
+  options: {
+    allowLegacyTemplateMatch?: boolean;
+    excludedMcpKeys?: ReadonlySet<string>;
+    newManifest?: ExtensionManifest | null;
+    newExtensionDir?: string | null;
+  } = {},
+): Promise<Map<string, string[]>> {
+  const removedMcpServersByAgent = new Map<string, string[]>();
+  const excludedKeys = options.excludedMcpKeys ?? new Set<string>();
   if (oldManifest?.agentFiles?.length) {
     await removeExtensionAgentFilesForAllAgents(projectDir, agents, oldManifest);
   }
@@ -513,9 +630,57 @@ export async function removePreviousExtensionState(
   await stripInjectionsForAllAgents(projectDir, agents, extensionName, oldManifest);
 
   if (oldManifest?.mcpServers?.length) {
-    const mcpKeys = oldManifest.mcpServers.map(server => server.key);
-    for (const agent of agents) {
-      await removeExtensionMcpServers(projectDir, agent.id, mcpKeys);
+    if (!oldRecord?.ownedMcpServers && !options.allowLegacyTemplateMatch) {
+      // Legacy 2.x extension records lack ownership tracking; never infer ownership by template equality on uninstall.
+      logExtension(
+        'warn',
+        `[FIX] Extension "${extensionName}" has no recorded MCP ownership (legacy install); preserving MCP server(s): ${oldManifest.mcpServers.map(s => s.key).join(', ')}. Remove unused entries manually if needed.`,
+        { extension: extensionName, keys: oldManifest.mcpServers.map(s => s.key) },
+      );
+    } else if (!oldRecord?.ownedMcpServers && options.allowLegacyTemplateMatch) {
+      // During `extension update`, replace a legacy 2.x entry only when it is not declared by
+      // another installed extension, its old template resolves from backup and matches the
+      // existing config, and the new manifest actually changes its template (never delete
+      // dropped keys or launder ownership of unchanged pre-existing user servers).
+      const resolvedOld = await resolveManifestMcpServersForRemoval(oldExtensionDir, oldManifest.mcpServers);
+      const resolvedNew = options.newManifest?.mcpServers?.length
+        ? await resolveManifestMcpServersForRemoval(options.newExtensionDir, options.newManifest.mcpServers)
+        : [];
+      const newTemplateByKey = new Map(resolvedNew.map(server => [server.key, server.template]));
+      const verifiableServers = resolvedOld.filter(server => {
+        if (excludedKeys.has(server.key)) return false;
+        if (server.template === undefined || typeof server.template === 'string') return false;
+        const nextTemplate = newTemplateByKey.get(server.key);
+        if (nextTemplate === undefined || typeof nextTemplate === 'string') return false;
+        return !isDeepStrictEqual(server.template, nextTemplate);
+      });
+      for (const agent of agents) {
+        if (verifiableServers.length > 0) {
+          const removedKeys = await removeExtensionMcpServers(projectDir, agent.id, verifiableServers);
+          if (removedKeys.length > 0) {
+            logExtension('debug', '[FIX] Replaced unmodified legacy 2.x MCP server entry during update', {
+              extension: extensionName,
+              agentId: agent.id,
+              removedKeys,
+            });
+            removedMcpServersByAgent.set(agent.id, removedKeys);
+          }
+        }
+      }
+    } else if (oldRecord?.ownedMcpServers) {
+      const resolvedServers = await resolveManifestMcpServersForRemoval(oldExtensionDir, oldManifest.mcpServers);
+      for (const agent of agents) {
+        const ownedKeys = new Set(oldRecord.ownedMcpServers[agent.id] ?? []);
+        const serversToRemove = resolvedServers.filter(
+          server => ownedKeys.has(server.key) && !excludedKeys.has(server.key),
+        );
+        if (serversToRemove.length > 0) {
+          const removedKeys = await removeExtensionMcpServers(projectDir, agent.id, serversToRemove);
+          if (removedKeys.length > 0) {
+            removedMcpServersByAgent.set(agent.id, removedKeys);
+          }
+        }
+      }
     }
   }
 
@@ -527,6 +692,7 @@ export async function removePreviousExtensionState(
   if (oldManifest) {
     await removeCustomSkillsForAllAgents(projectDir, agents, oldManifest);
   }
+  return removedMcpServersByAgent;
 }
 
 async function cleanupPartialExtensionState(
@@ -535,6 +701,7 @@ async function cleanupPartialExtensionState(
   extensionName: string,
   manifest: ExtensionManifest,
   partialAssetInstall?: ExtensionAssetInstallResult | null,
+  extensionDir?: string | null,
 ): Promise<void> {
   if (manifest.agentFiles?.length) {
     for (const agent of agents) {
@@ -547,10 +714,14 @@ async function cleanupPartialExtensionState(
 
   await stripInjectionsForAllAgents(projectDir, agents, extensionName, manifest);
 
-  if (manifest.mcpServers?.length) {
-    const mcpKeys = manifest.mcpServers.map(server => server.key);
+  if (manifest.mcpServers?.length && partialAssetInstall?.createdMcpServersByAgent.size) {
+    const resolvedServers = await resolveManifestMcpServersForRemoval(extensionDir, manifest.mcpServers);
     for (const agent of agents) {
-      await removeExtensionMcpServers(projectDir, agent.id, mcpKeys);
+      const createdKeys = new Set(partialAssetInstall.createdMcpServersByAgent.get(agent.id) ?? []);
+      const serversToRemove = resolvedServers.filter(server => createdKeys.has(server.key));
+      if (serversToRemove.length > 0) {
+        await removeExtensionMcpServers(projectDir, agent.id, serversToRemove);
+      }
     }
   }
 
@@ -576,27 +747,55 @@ async function rollbackFailedExtensionInstall(
   agents: AgentInstallation[],
   context: ExtensionInstallRollbackContext,
 ): Promise<void> {
-  await cleanupPartialExtensionState(
-    projectDir,
-    agents,
-    context.newManifest.name,
-    context.newManifest,
-    context.partialAssetInstall,
-  );
+  const rollbackErrors: Error[] = [];
+  try {
+    await cleanupPartialExtensionState(
+      projectDir,
+      agents,
+      context.newManifest.name,
+      context.newManifest,
+      context.partialAssetInstall,
+      context.extensionDir,
+    );
+  } catch (cleanupError) {
+    logExtension('warn', '[FIX] Partial extension state cleanup failed during rollback; restoring extension files first', {
+      extension: context.newManifest.name,
+      error: (cleanupError as Error).message,
+    });
+    rollbackErrors.push(cleanupError instanceof Error ? cleanupError : new Error(String(cleanupError)));
+  }
 
   if (context.backupDir) {
     await removeDirectory(context.extensionDir);
     await ensureDir(path.dirname(context.extensionDir));
     await copyDirectory(context.backupDir, context.extensionDir);
 
-    const restoredManifest = context.oldManifest ?? await loadInstalledExtensionManifest(context.extensionDir);
+    const restoredManifest = context.oldManifest ?? await loadInstalledExtensionManifest(context.extensionDir).catch((error) => {
+      logExtension('warn', '[FIX] Could not load restored extension manifest during rollback', {
+        extension: context.newManifest.name,
+        error: (error as Error).message,
+      });
+      return null;
+    });
     if (restoredManifest) {
-      await installExtensionAssetsForAllAgents(projectDir, agents, context.extensionDir, restoredManifest);
+      const preservedMcpKeys = new Set((restoredManifest.mcpServers ?? []).map(server => server.key));
+      try {
+        await installExtensionAssetsForAllAgents(projectDir, agents, context.extensionDir, restoredManifest, {
+          preserveExistingMcpKeys: preservedMcpKeys,
+          restoreMcpServersByAgent: context.removedMcpServersByAgent ?? new Map(),
+          skipUnreadableMcpTemplates: true,
+        });
+      } catch (restoreAssetError) {
+        rollbackErrors.push(restoreAssetError instanceof Error ? restoreAssetError : new Error(String(restoreAssetError)));
+      }
     }
-    return;
+  } else {
+    await removeDirectory(context.extensionDir);
   }
 
-  await removeDirectory(context.extensionDir);
+  if (rollbackErrors.length > 0) {
+    throw rollbackErrors[0];
+  }
 }
 
 /**
@@ -634,6 +833,15 @@ export async function removeCustomSkillsForAllAgents(
   return removeSkillsForAllAgents(projectDir, agents, customSkills);
 }
 
+export interface InstallExtensionAssetsOptions {
+  preserveExistingMcpKeys?: ReadonlySet<string>;
+  onPreservedMcpServer?: (agentId: string, key: string) => void;
+  /** When set (during rollback), restore MCP servers only for agents/keys that were previously removed. */
+  restoreMcpServersByAgent?: ReadonlyMap<string, readonly string[]>;
+  /** During rollback, warn and skip missing/corrupt old file-backed MCP templates instead of aborting rollback. */
+  skipUnreadableMcpTemplates?: boolean;
+}
+
 /**
  * Install replacement skills, custom skills, injections, and MCP config for an extension.
  */
@@ -642,6 +850,7 @@ export async function installExtensionAssetsForAllAgents(
   agents: AgentInstallation[],
   extensionDir: string,
   manifest: ExtensionManifest,
+  options: InstallExtensionAssetsOptions = {},
 ): Promise<ExtensionAssetInstallResult> {
   const partialResult: ExtensionAssetInstallResult = {
     replacedSkills: [],
@@ -650,6 +859,7 @@ export async function installExtensionAssetsForAllAgents(
     agentFileInstalls: new Map<string, string[]>(),
     injectionCount: 0,
     configuredMcpServers: [],
+    createdMcpServersByAgent: new Map<string, string[]>(),
   };
 
   try {
@@ -729,23 +939,42 @@ export async function installExtensionAssetsForAllAgents(
 
     if (manifest.mcpServers?.length) {
       for (const server of manifest.mcpServers) {
-        let template: unknown;
-        if (typeof server.template === 'string') {
-          template = await readJsonFile<McpServerConfig>(path.join(extensionDir, server.template));
-        } else {
-          template = server.template;
+        const eligibleAgents = options.restoreMcpServersByAgent
+          ? agents.filter(agent => options.restoreMcpServersByAgent!.get(agent.id)?.includes(server.key))
+          : agents;
+        if (eligibleAgents.length === 0) continue;
+
+        let template: McpServerConfig;
+        try {
+          template = await loadRequiredMcpTemplate(extensionDir, server);
+        } catch (templateError) {
+          if (options.skipUnreadableMcpTemplates) {
+            logExtension('warn', '[FIX] Skipping unreadable MCP template during rollback to preserve partial recovery', {
+              key: server.key,
+              error: (templateError as Error).message,
+            });
+            continue;
+          }
+          throw templateError;
         }
 
-        if (!template) {
-          continue;
-        }
-
-        validateMcpTemplate(template, server.key);
-
-        for (const agent of agents) {
-          const configured = await configureExtensionMcpServers(projectDir, agent.id, [
-            { key: server.key, template },
-          ]);
+        for (const agent of eligibleAgents) {
+          const configured = await configureExtensionMcpServers(
+            projectDir,
+            agent.id,
+            [{ key: server.key, template }],
+            {
+              preserveKeys: options.preserveExistingMcpKeys,
+              onPreserved: key => options.onPreservedMcpServer?.(agent.id, key),
+              onCreated: key => {
+                const created = partialResult.createdMcpServersByAgent.get(agent.id) ?? [];
+                if (!created.includes(key)) {
+                  created.push(key);
+                  partialResult.createdMcpServersByAgent.set(agent.id, created);
+                }
+              },
+            },
+          );
           if (configured.length > 0 && !partialResult.configuredMcpServers.includes(server.key)) {
             partialResult.configuredMcpServers.push(server.key);
           }
@@ -773,33 +1002,52 @@ async function commitResolvedExtensionLocked(
   const prospectiveExtensions = await loadAllExtensions(projectDir, (options.config.extensions ?? [])
     .filter(extension => extension.name !== options.resolved.manifest.name).map(extension => extension.name));
   await collectSkillOwners([...prospectiveExtensions, { dir: options.resolved.sourceDir, manifest: options.resolved.manifest }]);
-  const priorManifest = await loadInstalledExtensionManifest(path.join(getExtensionsDir(projectDir), options.resolved.manifest.name));
+  const extensionDir = path.join(getExtensionsDir(projectDir), options.resolved.manifest.name);
+  const priorManifest = await loadInstalledExtensionManifest(extensionDir).catch((error) => {
+    logExtension('warn', '[FIX] Existing installed extension manifest is invalid; proceeding so update can repair it', {
+      extension: options.resolved.manifest.name,
+      error: (error as Error).message,
+    });
+    return null;
+  });
   assertNoConfiguredRuntimeOrphans(options.config,
     getManifestRuntimeIds(priorManifest).filter(id => !getManifestRuntimeIds(options.resolved.manifest).includes(id)), options.resolved.manifest.name, 'update');
   await assertNoAgentFileConflicts(projectDir, options.config, options.resolved.manifest);
   await resolveSkillTargets(projectDir, options.config.agents, { select: options.config.useSymlinks === undefined });
   await hydrateProjectAgentRegistry(projectDir, { extensionNames: (options.config.extensions ?? []).map(extension => extension.name) });
-  await prepareSkillTargets(projectDir, options.config);
+  const prepareConfig: AiFactoryConfig = priorManifest === null
+    ? {
+        ...options.config,
+        extensions: (options.config.extensions ?? []).filter(
+          extension => extension.name !== options.resolved.manifest.name,
+        ),
+      }
+    : options.config;
+  await prepareSkillTargets(projectDir, prepareConfig);
+  if (prepareConfig !== options.config) {
+    const savedExtensions = options.config.extensions;
+    Object.assign(options.config, prepareConfig, { extensions: savedExtensions });
+  }
   const { config, source, resolved } = options;
   const log = options.log ?? (() => {});
   const manifest = resolved.manifest;
   const extensions = config.extensions ?? [];
   const existIdx = extensions.findIndex(ext => ext.name === manifest.name);
-  const extensionDir = path.join(getExtensionsDir(projectDir), manifest.name);
   const backupCandidateDir = existIdx >= 0
     ? path.join(getExtensionsDir(projectDir), `.backup-${manifest.name}-${Date.now()}`)
     : null;
   const oldRecord = existIdx >= 0 ? { ...extensions[existIdx] } : null;
-  const oldManifest = existIdx >= 0
-    ? await loadInstalledExtensionManifest(extensionDir)
-    : null;
+  const oldManifest = existIdx >= 0 ? priorManifest : null;
 
-  const removedRuntimeIds = oldManifest
-    ? getManifestRuntimeIds(oldManifest).filter(id => !getManifestRuntimeIds(manifest).includes(id))
-    : [];
-  assertNoConfiguredRuntimeOrphans(config, removedRuntimeIds, manifest.name, 'update');
-  await assertNoAgentFileConflicts(projectDir, config, manifest);
   assertNoReplacementConflicts(extensions, manifest, manifest.name);
+
+  if (manifest.mcpServers?.length || oldManifest?.mcpServers?.length) {
+    // Preflight MCP settings & templates before backing up or mutating extension/skill state.
+    await assertExtensionMcpSettingsRemovable(projectDir, config.agents);
+    for (const server of manifest.mcpServers ?? []) {
+      await loadRequiredMcpTemplate(resolved.sourceDir, server);
+    }
+  }
 
   let backupDir: string | null = null;
   if (backupCandidateDir && await fileExists(extensionDir)) {
@@ -808,11 +1056,15 @@ async function commitResolvedExtensionLocked(
     backupDir = backupCandidateDir;
   }
 
-  const permissionBases = await captureToolPermissionBases(projectDir, config.agents, config.extensions);
+  const permissionBases = await captureToolPermissionBases(projectDir, config.agents, config.extensions, { tolerant: true });
   for (const permission of manifest.toolPermissions ?? []) for (const [runtime, tools] of Object.entries(permission.agents)) {
     log('info', `Requested tool permissions: ${manifest.name} -> ${runtime}/${permission.target}: ${tools.join(', ')}`);
   }
   let assetInstall: ExtensionAssetInstallResult;
+  // Keeps the fully populated result reachable from the catch block: errors thrown
+  // after installExtensionAssetsForAllAgents() resolves carry no partialResult, but
+  // rollback still needs the created MCP servers, agent files, and custom skills.
+  let completedAssetInstall: ExtensionAssetInstallResult | null = null;
   const oldAgentFileTargets = collectManifestAgentFileTargets(oldManifest);
   const newAgentFileSources = buildExtensionAgentFileSources(manifest);
   const restoreSharedSkills = await captureSharedSkillRollback(projectDir, config.agents, [
@@ -825,14 +1077,47 @@ async function commitResolvedExtensionLocked(
   ], { includeSingletons: Boolean(manifest.toolPermissions?.length || oldManifest?.toolPermissions?.length || permissionBases.length) });
   let discardBackup = true;
 
+  let removedMcpServersByAgent = new Map<string, string[]>();
   try {
     await commitExtensionInstall(projectDir, resolved);
 
+    const siblingDeclaredMcpKeys = new Set(
+      prospectiveExtensions.flatMap(entry => (entry.manifest.mcpServers ?? []).map(server => server.key)),
+    );
     if (existIdx >= 0) {
-      await removePreviousExtensionState(projectDir, config.agents, manifest.name, oldRecord, oldManifest);
+      removedMcpServersByAgent = await removePreviousExtensionState(
+        projectDir,
+        config.agents,
+        manifest.name,
+        oldRecord,
+        oldManifest,
+        backupDir ?? extensionDir,
+        {
+          allowLegacyTemplateMatch: true,
+          excludedMcpKeys: siblingDeclaredMcpKeys,
+          newManifest: manifest,
+          newExtensionDir: extensionDir,
+        },
+      );
     }
 
-    assetInstall = await installExtensionAssetsForAllAgents(projectDir, config.agents, extensionDir, manifest);
+    // Ownership recorded on the install record survives a corrupt/missing old manifest:
+    // without it, update would refuse to touch a server the extension provably created.
+    const previouslyOwnedMcpKeys = new Set([
+      ...(oldManifest?.mcpServers ?? []).map(server => server.key),
+      ...Object.values(oldRecord?.ownedMcpServers ?? {}).flat(),
+    ]);
+    const preservedMcpNotices = new Set<string>();
+    assetInstall = await installExtensionAssetsForAllAgents(projectDir, config.agents, extensionDir, manifest, {
+      preserveExistingMcpKeys: previouslyOwnedMcpKeys,
+      onPreservedMcpServer: (agentId, key) => {
+        const noticeKey = `${agentId}:${key}`;
+        if (preservedMcpNotices.has(noticeKey)) return;
+        preservedMcpNotices.add(noticeKey);
+        log('warn', `Preserving user-modified MCP server "${key}" for ${agentId} during extension update`);
+      },
+    });
+    completedAssetInstall = assetInstall;
     const overwritten = new Set([...Object.values(manifest.replaces ?? {}), ...(manifest.skills ?? []).map(skill => path.basename(skill))]);
     await applyExtensionToolPermissions(projectDir, config.agents, prospectiveExtensions.map(({ manifest: other }) => ({
       ...other, toolPermissions: other.toolPermissions?.filter(permission => overwritten.has(permission.target)),
@@ -840,14 +1125,14 @@ async function commitResolvedExtensionLocked(
     await restoreToolPermissionBases(projectDir, config.agents, permissionBases, [
       ...extensions.filter(extension => extension.name !== manifest.name),
       { name: manifest.name, source, version: manifest.version, replacedSkills: assetInstall.replacedSkills },
-    ]);
+    ], { tolerant: true });
     // Extension skills never pass through installSkills(), so runtimes that derive
     // artifacts from the skill set (ZCode command stubs) rebuild them here.
     await reconcileDerivedSkillArtifacts(projectDir, config.agents);
   } catch (error) {
     const partialAssetInstall = error instanceof ExtensionAssetInstallError
       ? error.partialResult
-      : null;
+      : completedAssetInstall;
     try {
       await rollbackFailedExtensionInstall(projectDir, config.agents, {
         extensionDir,
@@ -856,6 +1141,7 @@ async function commitResolvedExtensionLocked(
         oldManifest,
         newManifest: manifest,
         partialAssetInstall,
+        removedMcpServersByAgent,
       });
       await restoreSharedSkills();
     } catch (rollbackError) {
@@ -918,11 +1204,26 @@ async function commitResolvedExtensionLocked(
     }
   }
 
+  const declaredMcpKeys = new Set((manifest.mcpServers ?? []).map(server => server.key));
+  const ownedMcpServers: Record<string, string[]> = {};
+  for (const agent of config.agents) {
+    const keys = new Set<string>(assetInstall.createdMcpServersByAgent.get(agent.id) ?? []);
+    for (const previouslyOwned of oldRecord?.ownedMcpServers?.[agent.id] ?? []) {
+      if (declaredMcpKeys.has(previouslyOwned)) {
+        keys.add(previouslyOwned);
+      }
+    }
+    if (keys.size > 0) {
+      ownedMcpServers[agent.id] = [...keys];
+    }
+  }
+
   const record: ExtensionRecord = {
     name: manifest.name,
     source,
     version: manifest.version,
     replacedSkills: assetInstall.replacedSkills.length > 0 ? assetInstall.replacedSkills : undefined,
+    ...(manifest.mcpServers?.length ? { ownedMcpServers } : {}),
   };
 
   if (existIdx >= 0) {

@@ -76,9 +76,10 @@ export async function applyExtensionInjections(
   projectDir: string,
   agent: AgentInstallation,
   registeredExtensions: ExtensionRecord[],
+  options: { tolerant?: boolean } = {},
 ): Promise<number> {
   const names = registeredExtensions.map(e => e.name);
-  const extensions = await loadAllExtensions(projectDir, names);
+  const extensions = await loadAllExtensions(projectDir, names, { tolerant: options.tolerant });
   let count = 0;
 
   for (const { dir, manifest } of extensions) {

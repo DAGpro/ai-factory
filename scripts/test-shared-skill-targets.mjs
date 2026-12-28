@@ -111,21 +111,46 @@ try {
       chmodSync(path.join(skillRoot, 'private.txt'), 0o600);
     }
     const before = snapshot(path.join(project, sharedSkillsDir));
-    const manifest = {
+    const preflightManifest = {
       name: 'aif-ext-shared-rollback', version: '1.0.0',
       skills: ['skills/shared-replacement'], replaces: { 'skills/shared-replacement': 'aif' },
       mcpServers: [{ key: 'broken', template: {} }],
     };
     await assert.rejects(commitResolvedExtension(project, {
       config, source: extension,
-      resolved: { sourceDir: extension, manifest, cleanup: async () => {} },
+      resolved: { sourceDir: extension, manifest: preflightManifest, cleanup: async () => {} },
     }), error => {
-      assert.deepEqual(error.partialResult?.replacedSkills, ['aif'], 'Replacement must succeed before the next resource fails');
+      assert.equal(error.partialResult, undefined, 'Invalid MCP template must fail during preflight before mutating skills');
       assert.match(error.message, /MCP/);
       return true;
     });
-    assert.deepEqual(snapshot(path.join(project, sharedSkillsDir)), before, `${agents}: failed first extension install must restore bytes, modes and directories`);
+    assert.deepEqual(snapshot(path.join(project, sharedSkillsDir)), before, `${agents}: failed MCP preflight must leave shared skills untouched`);
     assert.deepEqual(readFileSync(configPath), configBefore);
+
+    // Post-preflight failure: valid template, but pre-existing conflicting MCP key in .mcp.json
+    // triggers rollback after the replacement skill has already been written.
+    const mcpAgent = config.agents.find(agent => agent.id === 'claude');
+    if (mcpAgent) {
+      const mcpSettingsPath = path.join(project, '.mcp.json');
+      const existingMcp = JSON.stringify({ mcpServers: { conflict: { command: 'user-existing', args: [] } } }, null, 2);
+      writeFileSync(mcpSettingsPath, existingMcp);
+      const conflictManifest = {
+        name: 'aif-ext-shared-rollback', version: '1.0.0',
+        skills: ['skills/shared-replacement'], replaces: { 'skills/shared-replacement': 'aif' },
+        mcpServers: [{ key: 'conflict', template: { command: 'ext-cmd', args: ['--new'] } }],
+      };
+      await assert.rejects(commitResolvedExtension(project, {
+        config, source: extension,
+        resolved: { sourceDir: extension, manifest: conflictManifest, cleanup: async () => {} },
+      }), error => {
+        assert.deepEqual(error.partialResult?.replacedSkills, ['aif'], 'Replacement must succeed before the conflicting MCP server fails');
+        assert.match(error.message, /MCP/);
+        return true;
+      });
+      assert.deepEqual(snapshot(path.join(project, sharedSkillsDir)), before, `${agents}: failed first extension install must restore bytes, modes and directories`);
+      assert.equal(readFileSync(mcpSettingsPath, 'utf8'), existingMcp, 'Conflicting user MCP entry must remain untouched after rollback');
+      assert.deepEqual(readFileSync(configPath), configBefore);
+    }
     console.log(`PASS rollback after successful replacement: ${agents}`);
   }
 

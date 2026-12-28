@@ -1,7 +1,7 @@
 import { applyExtensionToolPermissions, captureToolPermissionBases, restoreToolPermissionBases } from '../../core/tool-permissions.js';
 import chalk from 'chalk';
 import path from 'path';
-import { hydrateAgentFileSources, loadConfig, saveConfig, type AiFactoryConfig } from '../../core/config.js';
+import { hydrateAgentFileSources, loadConfig, saveConfig, type AiFactoryConfig, type ExtensionRecord } from '../../core/config.js';
 import { hydrateProjectAgentRegistry } from '../../core/agents.js';
 import { prepareSkillTargets, withSkillProjectLock } from '../../core/skills-migration.js';
 import {
@@ -10,8 +10,9 @@ import {
   getExtensionsDir,
   loadInstalledExtensionManifest,
   loadAllExtensions,
+  type InstalledExtensionManifest,
 } from '../../core/extensions.js';
-import { removeExtensionMcpServers } from '../../core/mcp.js';
+import { assertExtensionMcpSettingsRemovable, getConfiguredMcpServerKeys, removeExtensionMcpServers } from '../../core/mcp.js';
 import {
   collectTrackedExtensionAgentFileTargets,
   removeSkillsForAllAgents,
@@ -22,6 +23,7 @@ import {
   pruneAgentFileSources,
   pruneInstalledAgentFiles,
   pruneManagedAgentFiles,
+  resolveManifestMcpServersForRemoval,
   restoreBaseSkills,
   stripInjectionsForAllAgents,
   removeCustomSkillsForAllAgents,
@@ -31,10 +33,36 @@ import {
   assertNoConfiguredRuntimeOrphans,
 } from '../../core/extension-ops.js';
 
-async function loadHydratedExtensionConfig(
+async function loadInstalledExtensionsTolerantly(
   projectDir: string,
-  options: { showInitHint?: boolean } = {},
-): Promise<AiFactoryConfig> {
+  records: readonly ExtensionRecord[],
+): Promise<{
+  valid: InstalledExtensionManifest[];
+  validRecords: ExtensionRecord[];
+  errors: Map<string, string>;
+}> {
+  const valid: InstalledExtensionManifest[] = [];
+  const validRecords: ExtensionRecord[] = [];
+  const errors = new Map<string, string>();
+  for (const record of records) {
+    try {
+      const loaded = await loadAllExtensions(projectDir, [record.name]);
+      valid.push(...loaded);
+      validRecords.push(record);
+    } catch (error) {
+      errors.set(record.name, (error as Error).message);
+    }
+  }
+  return { valid, validRecords, errors };
+}
+
+async function loadHydratedExtensionConfigWithResult(
+  projectDir: string,
+  options: { showInitHint?: boolean; tolerant?: boolean } = {},
+): Promise<{
+  config: AiFactoryConfig;
+  tolerantResult?: Awaited<ReturnType<typeof loadInstalledExtensionsTolerantly>>;
+}> {
   const config = await loadConfig(projectDir);
   if (!config) {
     console.log(chalk.red('Error: No .ai-factory.json found.'));
@@ -44,11 +72,25 @@ async function loadHydratedExtensionConfig(
     process.exit(1);
   }
 
+  const extensions = config.extensions ?? [];
+  if (options.tolerant) {
+    const tolerantResult = await loadInstalledExtensionsTolerantly(projectDir, extensions);
+    await hydrateProjectAgentRegistry(projectDir, {
+      extensionNames: tolerantResult.valid.map(entry => entry.manifest.name),
+    });
+    return { config, tolerantResult };
+  }
   await hydrateProjectAgentRegistry(projectDir, {
-    extensionNames: config.extensions?.map(extension => extension.name) ?? [],
+    extensionNames: extensions.map(extension => extension.name),
   });
+  return { config };
+}
 
-  return config;
+async function loadHydratedExtensionConfig(
+  projectDir: string,
+  options: { showInitHint?: boolean; tolerant?: boolean } = {},
+): Promise<AiFactoryConfig> {
+  return (await loadHydratedExtensionConfigWithResult(projectDir, options)).config;
 }
 
 export async function extensionAddCommand(source: string): Promise<void> {
@@ -111,11 +153,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
 
   console.log(chalk.bold.blue('\n🏭 AI Factory - Remove Extension\n'));
 
-  const config = await loadHydratedExtensionConfig(projectDir);
-  await prepareSkillTargets(projectDir, config);
-  await hydrateAgentFileSources(projectDir, config);
-
-  const permissionBases = await captureToolPermissionBases(projectDir, config.agents, config.extensions);
+  const { config, tolerantResult } = await loadHydratedExtensionConfigWithResult(projectDir, { tolerant: true });
   const extensions = config.extensions ?? [];
   const index = extensions.findIndex(e => e.name === name);
 
@@ -124,10 +162,38 @@ async function extensionRemoveLocked(name: string): Promise<void> {
     process.exit(1);
   }
 
+  // loadHydratedExtensionConfigWithResult always populates tolerantResult when tolerant: true.
+  const { valid: validInstalledExtensions, validRecords, errors: manifestErrors } = tolerantResult!;
+  const manifestError = manifestErrors.get(name);
+  if (manifestError) {
+    console.log(
+      chalk.yellow(
+        `⚠ Warning: Extension "${name}" has an invalid manifest (${manifestError}); removing recorded state.`,
+      ),
+    );
+  }
+  const tolerantConfig: AiFactoryConfig = { ...config, extensions: validRecords };
+  await prepareSkillTargets(projectDir, tolerantConfig);
+  config.agents = tolerantConfig.agents;
+  await hydrateAgentFileSources(projectDir, config, { installedExtensions: validInstalledExtensions });
+
+  const permissionBases = await captureToolPermissionBases(projectDir, config.agents, extensions, { tolerant: true });
+
   try {
     const extensionDir = path.join(getExtensionsDir(projectDir), name);
-    const manifest = await loadInstalledExtensionManifest(extensionDir);
+    const manifest = validInstalledExtensions.find(entry => entry.manifest.name === name)?.manifest ?? null;
+    const extRecord = extensions[index];
     assertNoConfiguredRuntimeOrphans(config, getManifestRuntimeIds(manifest), name, 'remove');
+    if (manifest?.mcpServers?.length && extRecord.ownedMcpServers) {
+      // Fail before removing skills/agents so a corrupt or unreadable MCP settings file never
+      // leaves the extension half-removed on disk while still registered in .ai-factory.json.
+      const agentsWithOwnedMcp = config.agents.filter(
+        agent => (extRecord.ownedMcpServers?.[agent.id]?.length ?? 0) > 0,
+      );
+      if (agentsWithOwnedMcp.length > 0) {
+        await assertExtensionMcpSettingsRemovable(projectDir, agentsWithOwnedMcp);
+      }
+    }
 
     const trackedAgentFileTargets = manifest?.agentFiles?.length
       ? collectManifestAgentFileTargets(manifest)
@@ -151,7 +217,6 @@ async function extensionRemoveLocked(name: string): Promise<void> {
     await stripInjectionsForAllAgents(projectDir, config.agents, name, manifest);
 
     // Remove replacement skills (installed under base names)
-    const extRecord = extensions[index];
     if (extRecord.replacedSkills?.length) {
       const removed = await removeSkillsForAllAgents(projectDir, config.agents, extRecord.replacedSkills);
       for (const [agentId, skills] of removed) {
@@ -180,11 +245,80 @@ async function extensionRemoveLocked(name: string): Promise<void> {
       }
     }
 
-    // Remove MCP servers
+    // Remove only extension-owned MCP servers (resolve file templates before deleting the extension directory)
+    const remainingManifests = validInstalledExtensions.filter(entry => entry.manifest.name !== name);
+    const remainingDeclaredKeys = new Set<string>();
+    for (const { manifest: otherManifest } of remainingManifests) {
+      for (const server of otherManifest.mcpServers ?? []) {
+        remainingDeclaredKeys.add(server.key);
+      }
+    }
     if (manifest?.mcpServers?.length) {
-      const mcpKeys = manifest.mcpServers.map(s => s.key);
+      if (!extRecord.ownedMcpServers) {
+        // Legacy 2.x records did not track which MCP servers the extension created:
+        // template equality alone cannot prove ownership, so never auto-delete them.
+        const keys = manifest.mcpServers
+          .map(server => server.key)
+          .filter(key => !remainingDeclaredKeys.has(key));
+        if (keys.length > 0) {
+          console.log(
+            chalk.yellow(
+              `⚠ Extension "${name}" has no recorded MCP ownership (legacy install); preserving MCP server(s): ${keys.join(', ')}. Remove unused entries manually if needed.`,
+            ),
+          );
+        }
+      } else {
+        const mcpServers = await resolveManifestMcpServersForRemoval(extensionDir, manifest.mcpServers);
+        const declaredKeys = mcpServers.map(server => server.key).filter(key => !remainingDeclaredKeys.has(key));
+        for (const agent of config.agents) {
+          const ownedKeys = new Set(extRecord.ownedMcpServers[agent.id] ?? []);
+          const agentPreservedKeys = new Set<string>();
+          const serversToRemove = mcpServers.filter(server =>
+            !remainingDeclaredKeys.has(server.key) && ownedKeys.has(server.key),
+          );
+          if (serversToRemove.length > 0) {
+            await removeExtensionMcpServers(projectDir, agent.id, serversToRemove, {
+              onPreserved: key => {
+                agentPreservedKeys.add(key);
+                console.log(chalk.yellow(`⚠ Preserving user-modified MCP server "${key}" for ${agent.id}`));
+              },
+            });
+          }
+          // Declared servers that survive removal without extension ownership (pre-existing
+          // identical entries are never recorded as owned) must be surfaced per agent,
+          // regardless of whether other servers were removed or preserved.
+          if (declaredKeys.length === 0) continue;
+          let configuredKeys: string[] = [];
+          try {
+            configuredKeys = await getConfiguredMcpServerKeys(projectDir, agent.id);
+          } catch {
+            // Settings unreadable for an agent without owned keys: removal already validated
+            // owned paths, so skip the advisory warning rather than abort the uninstall.
+            continue;
+          }
+          const configuredSet = new Set(configuredKeys);
+          const leftover = declaredKeys.filter(key => configuredSet.has(key) && !agentPreservedKeys.has(key));
+          if (leftover.length > 0) {
+            console.log(
+              chalk.yellow(
+                `⚠ MCP server(s) declared by "${name}" remain configured for ${agent.id} but are not recorded as extension-owned (${leftover.join(', ')}); they may be user-owned. Remove unused entries manually if needed.`,
+              ),
+            );
+          }
+        }
+      }
+    } else if (extRecord.ownedMcpServers) {
+      // Without a valid manifest we cannot compare templates against user edits:
+      // preserve MCP servers and ask the user to remove unused entries manually.
       for (const agent of config.agents) {
-        await removeExtensionMcpServers(projectDir, agent.id, mcpKeys);
+        const keys = (extRecord.ownedMcpServers[agent.id] ?? []).filter(key => !remainingDeclaredKeys.has(key));
+        if (keys.length > 0) {
+          console.log(
+            chalk.yellow(
+              `⚠ Cannot verify unmodified MCP configuration for ${agent.id} without a valid manifest; preserving MCP server(s): ${keys.join(', ')}. Remove unused entries manually if needed.`,
+            ),
+          );
+        }
       }
     }
 
@@ -192,11 +326,16 @@ async function extensionRemoveLocked(name: string): Promise<void> {
 
     extensions.splice(index, 1);
     config.extensions = extensions;
-    const remaining = await loadAllExtensions(projectDir, extensions.map(extension => extension.name));
-    await applyExtensionToolPermissions(projectDir, config.agents, remaining.map(({ manifest: other }) => ({
+    await applyExtensionToolPermissions(projectDir, config.agents, remainingManifests.map(({ manifest: other }) => ({
       ...other, toolPermissions: other.toolPermissions?.filter(permission => extRecord.replacedSkills?.includes(permission.target)),
     })));
-    await restoreToolPermissionBases(projectDir, config.agents, permissionBases, config.extensions);
+    await restoreToolPermissionBases(
+      projectDir,
+      config.agents,
+      permissionBases,
+      extensions.filter(record => record.name !== name),
+      { tolerant: true },
+    );
     await saveConfig(projectDir, config);
 
     console.log(chalk.green(`✓ Extension "${name}" removed`));
@@ -210,7 +349,7 @@ async function extensionRemoveLocked(name: string): Promise<void> {
 export async function extensionListCommand(): Promise<void> {
   const projectDir = process.cwd();
 
-  const config = await loadHydratedExtensionConfig(projectDir);
+  const config = await loadHydratedExtensionConfig(projectDir, { tolerant: true });
 
   const extensions = config.extensions ?? [];
 
@@ -226,7 +365,12 @@ export async function extensionListCommand(): Promise<void> {
     console.log(chalk.dim(`    Source: ${ext.source}`));
 
     const extensionDir = path.join(getExtensionsDir(projectDir), ext.name);
-    const manifest = await loadInstalledExtensionManifest(extensionDir);
+    let manifest: Awaited<ReturnType<typeof loadInstalledExtensionManifest>> = null;
+    try {
+      manifest = await loadInstalledExtensionManifest(extensionDir);
+    } catch (error) {
+      console.log(chalk.yellow(`    ⚠ Invalid manifest: ${(error as Error).message}`));
+    }
     if (manifest) {
       if (manifest.description) {
         console.log(chalk.dim(`    ${manifest.description}`));
@@ -259,8 +403,15 @@ async function extensionUpdateLocked(name?: string, options?: { force?: boolean 
     console.log(chalk.dim('Force mode: refreshing all extensions regardless of version\n'));
   }
 
-  const config = await loadHydratedExtensionConfig(projectDir, { showInitHint: true });
-  await prepareSkillTargets(projectDir, config);
+  const { config, tolerantResult } = await loadHydratedExtensionConfigWithResult(projectDir, { showInitHint: true, tolerant: true });
+  const prepareConfig: AiFactoryConfig = tolerantResult
+    ? { ...config, extensions: tolerantResult.validRecords }
+    : config;
+  await prepareSkillTargets(projectDir, prepareConfig);
+  if (prepareConfig !== config) {
+    const savedExtensions = config.extensions;
+    Object.assign(config, prepareConfig, { extensions: savedExtensions });
+  }
 
   const extensions = config.extensions ?? [];
 

@@ -150,6 +150,10 @@ ai-factory init --agents cursor --skills commit,plan
 ai-factory init --agents claude --no-skills --mcp github
 ai-factory init --agents claude,cursor --symlinks
 
+# init preflights MCP settings before installing: invalid JSON or conflicting
+# Codex TOML aborts early; JSONC files (comments/trailing commas) are skipped
+# for that agent only — see docs/extensions.md "Upgrade Notes"
+
 # Update skills to latest version (also checks for CLI updates)
 ai-factory update
 

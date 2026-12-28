@@ -124,6 +124,16 @@ Summary:
 4. Extension directory is deleted from `.ai-factory/extensions/`
 5. Extension record is removed from `.ai-factory.json`
 
+### Upgrade Notes
+
+Behavior tightened since 2.x — review before upgrading projects that rely on the old semantics:
+
+- **MCP key collisions fail hard.** `extension add`/`extension update` abort when an extension MCP server key already exists in an agent's settings file with a *different* configuration. AI Factory never overwrites a server it did not write (2.x could silently clobber user entries). Identical pre-existing entries are reused without claiming ownership; user-modified entries are preserved on update with a warning.
+- **Stricter artifact audit.** `ai-factory audit-artifacts` fails on broken frontmatter and unreadable artifact files instead of skipping them, and audits `.MD` files case-insensitively.
+- **Legacy uninstall leaves orphans.** Extensions installed by 2.x have no recorded MCP ownership (`ownedMcpServers`); removing them preserves matching MCP entries and prints a warning rather than deleting possibly user-owned servers.
+- **Legacy `aif-conventions.md` is replaced.** The bundled rules file template changed; managed legacy copies are refreshed to the new template on update.
+- **Init preflights MCP settings.** `ai-factory init` classifies every selected agent's MCP settings file before installing anything: invalid JSON or a non-object document aborts setup with the offending paths listed; a JSONC file (comments or trailing commas, e.g. hand-edited `.vscode/mcp.json`) is left untouched and that agent's MCP configuration is skipped with a warning; Codex TOML upsert conflicts abort before any writes. BOM-prefixed JSON files are accepted.
+
 ---
 
 ## For Developers
@@ -248,6 +258,10 @@ If your extension project installs `ai-factory` as a local dependency and you wa
 
 The schema validates the public manifest shape: commands, runtime definitions, runtime-aware `agentFiles`, injections, `toolPermissions`, skills, replacements, and MCP server templates. Install-time semantics still run in AI Factory itself, including runtime existence, safe relative paths, extension matching, duplicate ownership, and whether a runtime supports managed agent files.
 
+> **Path and naming constraints (enforced at install/load):** `commands[].module`, `injections[].file`, `mcpServers[].template`, and runtime `configDir` / `skillsDir` / `settingsFile` must be safe relative paths inside the extension or project directory - absolute paths and `..` segments are rejected (`homeSkillsDir` is the documented exception and may stay absolute). Command names are lowercase dash-separated and unique; injection targets are skill names, not paths. Manifests that relied on absolute runtime paths or non-canonical module paths must be migrated before updating.
+
+> **MCP ownership and legacy `2.x` installs:** Newly created MCP servers are recorded per agent in `ownedMcpServers` inside `.ai-factory.json`. Pre-existing identical user servers are reused without claiming ownership, and user-modified servers are preserved on update and removal. On `extension remove`, legacy `2.x` records without `ownedMcpServers` always preserve MCP entries (remove unused entries manually). On `extension update`, a legacy `2.x` entry is replaced only when it is not declared by another installed extension, its previous template resolves from backup and matches the current config (deep equality for JSON, semantic field match for Codex TOML), and the new manifest changes its template; unchanged, dropped, modified, or unverifiable entries are preserved without claiming ownership.
+
 ### Manifest Fields
 
 | Field | Type | Description |
@@ -291,7 +305,7 @@ ai-factory hello
 ai-factory hello --name Alice
 ```
 
-Commands are loaded dynamically at CLI startup. A broken command module won't crash the CLI — it will log a warning to stderr and continue.
+Commands are loaded dynamically when invoking a non-built-in command (including `ai-factory <command> --help`), while top-level `--help`, `help`, `--version`, and built-in commands stay extension-free. A broken command module won't crash the CLI — it will log a warning to stderr and continue.
 
 ---
 

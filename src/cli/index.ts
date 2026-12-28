@@ -1,4 +1,6 @@
 import { Command } from 'commander';
+import path from 'path';
+import { pathToFileURL } from 'url';
 import { initCommand } from './commands/init.js';
 import { updateCommand } from './commands/update.js';
 import { upgradeCommand } from './commands/upgrade.js';
@@ -110,12 +112,17 @@ async function loadExtensionCommands(): Promise<void> {
     if (!config?.extensions?.length) return;
 
     const registeredNames = config.extensions.map(e => e.name);
-    const extensions = await loadAllExtensions(projectDir, registeredNames);
+    const extensions = await loadAllExtensions(projectDir, registeredNames, {
+      tolerant: true,
+      onError: (name, error) => {
+        console.error(`Warning: Skipping invalid extension "${name}": ${error.message}`);
+      },
+    });
     for (const { dir, manifest } of extensions) {
       if (!manifest.commands?.length) continue;
       for (const cmd of manifest.commands) {
         try {
-          const modulePath = new URL(`file://${dir}/${cmd.module}`).href;
+          const modulePath = pathToFileURL(path.resolve(dir, cmd.module)).href;
           const mod = await import(modulePath);
           if (typeof mod.register === 'function') {
             mod.register(program);
@@ -130,6 +137,65 @@ async function loadExtensionCommands(): Promise<void> {
   }
 }
 
-// Discovery and completion hooks must not import unapproved project extension modules.
-if (!['commands', 'worktree-check', 'completion-hook', 'swarm'].includes(process.argv.slice(2).find(argument => !argument.startsWith('-')) ?? '')) await loadExtensionCommands();
-program.parse();
+// Commands that must never import project extension modules (discovery, spec checks,
+// completion hooks); the list has to stay in sync with command registration below.
+const BUILTIN_EXTENSION_FREE_COMMANDS = new Set([
+  'audit-artifacts',
+  'commands',
+  'worktree-check',
+  'completion-hook',
+  'swarm',
+  'extension',
+]);
+const builtinCommandNames = new Set<string>(['help']);
+for (const cmd of program.commands) {
+  builtinCommandNames.add(cmd.name());
+  for (const alias of cmd.aliases()) {
+    builtinCommandNames.add(alias);
+  }
+}
+const argv = process.argv.slice(2);
+const doubleDashIndex = argv.indexOf('--');
+const cliFlagsAndArgs = doubleDashIndex >= 0 ? argv.slice(0, doubleDashIndex) : argv;
+const positionalArgs = cliFlagsAndArgs.filter(argument => !argument.startsWith('-'));
+const invokedSubcommand = positionalArgs[0] ?? '';
+const helpTarget = invokedSubcommand === 'help' ? (positionalArgs[1] ?? '') : '';
+const isKnownRootOrBuiltin =
+  invokedSubcommand === '' ||
+  builtinCommandNames.has(invokedSubcommand) ||
+  BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand);
+const isVersionFlag = isKnownRootOrBuiltin && cliFlagsAndArgs.some(argument => ['-V', '--version'].includes(argument));
+const isHelpFlag = cliFlagsAndArgs.some(argument => ['-h', '--help'].includes(argument));
+const isHelpForExtensionCommand =
+  invokedSubcommand === 'help' &&
+  helpTarget !== '' &&
+  !builtinCommandNames.has(helpTarget) &&
+  !BUILTIN_EXTENSION_FREE_COMMANDS.has(helpTarget);
+// Root help/version and built-in command help/execution must never execute extension code;
+// extension subcommands load even with `--help`/`-h` or `help <ext-cmd>` so their help works.
+const skipExtensionsForInvocation =
+  argv.length === 0 ||
+  invokedSubcommand === '' ||
+  (invokedSubcommand === 'help' && !isHelpForExtensionCommand) ||
+  isVersionFlag ||
+  BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand) ||
+  (isHelpFlag && builtinCommandNames.has(invokedSubcommand));
+// Await async actions so a rejected command surfaces as one clean error line instead of an
+// unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file).
+// Extension command loading already reports its own failures as warnings inside the handler.
+try {
+  if (!skipExtensionsForInvocation) {
+    if (isHelpFlag && process.env.LOG_LEVEL?.toLowerCase() === 'debug') {
+      console.error('[FIX] Loading extension commands for extension help request', { invokedSubcommand });
+    }
+    await loadExtensionCommands();
+  }
+  await program.parseAsync();
+} catch (error) {
+  const message = error instanceof Error ? error.message : String(error);
+  console.error(`Error: ${message}`);
+  if (error instanceof Error && error.stack && process.env.LOG_LEVEL?.toLowerCase() === 'debug') {
+    console.error(error.stack);
+  }
+  process.exitCode = 1;
+}

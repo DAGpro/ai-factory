@@ -183,13 +183,20 @@ export async function applyExtensionToolPermissions(projectDir: string, agents: 
   }
 }
 
-async function toolPermissionSourceOwners(projectDir: string, extensions: readonly ExtensionRecord[], skills: ReadonlySet<string>): Promise<Map<string, string | null>> {
+async function toolPermissionSourceOwners(
+  projectDir: string,
+  extensions: readonly ExtensionRecord[],
+  skills: ReadonlySet<string>,
+  options: { tolerant?: boolean } = {},
+): Promise<Map<string, string | null>> {
   const owners = new Map<string, string | null>();
   // An applied replacement with unavailable source evidence is never a local base.
   for (const extension of extensions) for (const skill of extension.replacedSkills ?? []) {
     if (skills.has(skill)) owners.set(skill, null);
   }
-  const installed = await loadAllExtensions(projectDir, extensions.map(extension => extension.name));
+  const installed = await loadAllExtensions(projectDir, extensions.map(extension => extension.name), {
+    tolerant: options.tolerant,
+  });
   for (const { dir, manifest } of installed) {
     const applied = new Set(extensions.find(extension => extension.name === manifest.name)?.replacedSkills ?? []);
     for (const relative of new Set([...(manifest.skills ?? []), ...Object.keys(manifest.replaces ?? {})])) {
@@ -215,7 +222,12 @@ function permissionSourceOwner(owners: ReadonlyMap<string, string | null>, skill
   return owners.has(skill) ? owners.get(skill)! : 'local';
 }
 
-export async function captureToolPermissionBases(projectDir: string, agents: readonly AgentInstallation[], extensions: readonly ExtensionRecord[] = []): Promise<ToolPermissionBase[]> {
+export async function captureToolPermissionBases(
+  projectDir: string,
+  agents: readonly AgentInstallation[],
+  extensions: readonly ExtensionRecord[] = [],
+  options: { tolerant?: boolean } = {},
+): Promise<ToolPermissionBase[]> {
   const result: ToolPermissionBase[] = [];
   for (const agent of agents.filter(candidate => candidate.id === 'claude')) {
     // Include untracked custom targets so manifest-less removal still respects ownership markers.
@@ -243,15 +255,21 @@ export async function captureToolPermissionBases(projectDir: string, agents: rea
     }
   }
   if (result.length) {
-    const owners = await toolPermissionSourceOwners(projectDir, extensions, new Set(result.map(snapshot => snapshot.skill)));
+    const owners = await toolPermissionSourceOwners(projectDir, extensions, new Set(result.map(snapshot => snapshot.skill)), options);
     for (const snapshot of result) snapshot.sourceOwner = permissionSourceOwner(owners, snapshot.skill);
   }
   return result;
 }
 
-export async function restoreToolPermissionBases(projectDir: string, agents: readonly AgentInstallation[], bases: readonly ToolPermissionBase[], extensions: readonly ExtensionRecord[] = []): Promise<void> {
+export async function restoreToolPermissionBases(
+  projectDir: string,
+  agents: readonly AgentInstallation[],
+  bases: readonly ToolPermissionBase[],
+  extensions: readonly ExtensionRecord[] = [],
+  options: { tolerant?: boolean } = {},
+): Promise<void> {
   if (!bases.length) return;
-  const owners = await toolPermissionSourceOwners(projectDir, extensions, new Set(bases.map(snapshot => snapshot.skill)));
+  const owners = await toolPermissionSourceOwners(projectDir, extensions, new Set(bases.map(snapshot => snapshot.skill)), options);
   for (const snapshot of bases) {
     const agent = agents.find(agent => agent.id === snapshot.agentId);
     if (!agent) continue;

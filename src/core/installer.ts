@@ -908,6 +908,9 @@ async function installSkillWithTransformer(
 
   const result = transformer.transform(skillName, adjustedContent);
   const vars = buildTemplateVars(agentConfig);
+  // Render (and validate) the source tree before any write: a symlinked entry inside
+  // the skill must fail here, not after copyDirectory/writeTextFile already followed it.
+  const rendered = await renderSkillFiles(sourceSkillDir, skillName, agentId, context);
 
   if (result.flat) {
     const targetPath = path.join(projectDir, agentConfig.configDir, result.targetDir, result.targetName);
@@ -915,7 +918,6 @@ async function installSkillWithTransformer(
 
     // Flat workflows share references; write only this skill's rendered assets.
     // Use the same renderer as receipt verification and directory installs.
-    const rendered = await renderSkillFiles(sourceSkillDir, skillName, agentId, context);
     for (const [relative, bytes] of rendered) {
       if (!relative.startsWith('references/')) continue;
       const target = path.join(projectDir, agentConfig.configDir, result.targetDir, relative);
@@ -932,7 +934,6 @@ async function installSkillWithTransformer(
     } else if (adjustedContent !== content) {
       await writeTextFile(path.join(targetSkillDir, 'SKILL.md'), adjustedContent);
     }
-    const rendered = await renderSkillFiles(sourceSkillDir, skillName, agentId, context);
     for (const [relative, bytes] of rendered) {
       await ensureDir(path.dirname(path.join(targetSkillDir, relative)));
       await fs.writeFile(path.join(targetSkillDir, relative), bytes);

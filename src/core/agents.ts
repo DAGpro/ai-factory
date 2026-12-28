@@ -370,7 +370,7 @@ export async function hydrateProjectAgentRegistry(
   const extensionNames = (options?.extensionNames ?? []).filter(name => !extraNames.has(name));
 
   if (extensionNames.length > 0) {
-    const installed = await loadAllExtensions(projectDir, extensionNames);
+    const installed = await loadAllExtensions(projectDir, extensionNames, { tolerant: true });
     for (const { manifest } of installed) {
       if (manifest.agents?.length) {
         registerRuntimeDefinitions(manifest.agents, manifest.name);

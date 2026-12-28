@@ -19,8 +19,16 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
+      - name: Build
+        run: npm run build
       - name: Swarm path and creation checks on Windows
         run: node scripts/test-swarm-paths.mjs
+      - name: Extension tests on Windows
+        run: npm run test:extensions
+      - name: Extension and MCP audit regression tests on Windows
+        run: npm run test:extension-audit-regressions
+      - name: Extension tool permissions tests on Windows
+        run: npm run test:extension-tool-permissions
 
   test:
     runs-on: ubuntu-latest
@@ -41,6 +49,9 @@ jobs:
 
       - name: Core regression tests
         run: node scripts/test-codex-skill-targets.mjs --group=core
+
+      - name: Extension and MCP audit regression tests
+        run: npm run test:extension-audit-regressions
 
       - name: Lint
         run: npm run lint
