@@ -14,6 +14,7 @@ import { registerSwarmCommands } from './commands/swarm.js';
 import { extensionAddCommand, extensionRemoveCommand, extensionListCommand, extensionUpdateCommand } from './commands/extension.js';
 import { getCurrentVersion, loadConfig } from '../core/config.js';
 import { loadAllExtensions } from '../core/extensions.js';
+import { sanitizeTerminalLine } from '../utils/text.js';
 
 const program = new Command();
 
@@ -115,7 +116,7 @@ async function loadExtensionCommands(): Promise<void> {
     const extensions = await loadAllExtensions(projectDir, registeredNames, {
       tolerant: true,
       onError: (name, error) => {
-        console.error(`Warning: Skipping invalid extension "${name}": ${error.message}`);
+        console.error(`Warning: Skipping invalid extension "${sanitizeTerminalLine(name)}": ${sanitizeTerminalLine(error.message)}`);
       },
     });
     for (const { dir, manifest } of extensions) {
@@ -128,12 +129,12 @@ async function loadExtensionCommands(): Promise<void> {
             mod.register(program);
           }
         } catch (err) {
-          console.error(`Warning: Failed to load command "${cmd.name}" from extension "${manifest.name}": ${(err as Error).message}`);
+          console.error(`Warning: Failed to load command "${sanitizeTerminalLine(cmd.name)}" from extension "${sanitizeTerminalLine(manifest.name)}": ${sanitizeTerminalLine((err as Error).message)}`);
         }
       }
     }
   } catch (err) {
-    console.error(`Warning: Failed to load extension commands: ${(err as Error).message}`);
+    console.error(`Warning: Failed to load extension commands: ${sanitizeTerminalLine((err as Error).message)}`);
   }
 }
 
@@ -179,7 +180,7 @@ const skipExtensionsForInvocation =
   (invokedSubcommand === 'help' && !isHelpForExtensionCommand) ||
   isVersionFlag ||
   BUILTIN_EXTENSION_FREE_COMMANDS.has(invokedSubcommand) ||
-  (isHelpFlag && builtinCommandNames.has(invokedSubcommand));
+  (invokedSubcommand !== 'help' && builtinCommandNames.has(invokedSubcommand));
 // Await async actions so a rejected command surfaces as one clean error line instead of an
 // unhandled rejection with a raw Node stack (e.g. an invalid MCP settings JSON file).
 // Extension command loading already reports its own failures as warnings inside the handler.
@@ -193,7 +194,7 @@ try {
   await program.parseAsync();
 } catch (error) {
   const message = error instanceof Error ? error.message : String(error);
-  console.error(`Error: ${message}`);
+  console.error(`Error: ${sanitizeTerminalLine(message)}`);
   if (error instanceof Error && error.stack && process.env.LOG_LEVEL?.toLowerCase() === 'debug') {
     console.error(error.stack);
   }

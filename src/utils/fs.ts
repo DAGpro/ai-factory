@@ -68,7 +68,10 @@ async function writeFileAtomic(filePath: string, content: string): Promise<void>
   }
   const tmpPath = `${filePath}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    await fs.writeFile(tmpPath, content, 'utf-8');
+    await fs.writeFile(tmpPath, content, {
+      encoding: 'utf-8',
+      ...(destStat ? { mode: destStat.mode & 0o777 } : {}),
+    });
     if (destStat) await fs.chmod(tmpPath, destStat.mode);
     await fs.rename(tmpPath, filePath);
   } catch (error) {

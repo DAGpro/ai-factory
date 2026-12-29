@@ -619,7 +619,6 @@ export async function configureExtensionMcpServers(
         );
       }
       if (inspection === 'missing') {
-        options.onCreated?.(server.key);
         serversToWrite.push(server);
       } else if (isMcpFixDebugEnabled()) {
         console.log('[FIX] Reusing pre-existing identical Codex TOML MCP server without rewriting or claiming ownership', {
@@ -631,6 +630,9 @@ export async function configureExtensionMcpServers(
     }
     if (serversToWrite.length > 0) {
       await writeCodexTomlMcpSettings(settingsPath, serversToWrite);
+      for (const server of serversToWrite) {
+        options.onCreated?.(server.key);
+      }
     }
     return configured;
   }
@@ -638,6 +640,7 @@ export async function configureExtensionMcpServers(
   const settings = await loadSettings(settingsPath);
 
   const container = readServerContainer(settings, format);
+  const createdKeys: string[] = [];
   let changed = false;
   for (const { key, template } of servers) {
     const rendered = renderServerConfig(format, template);
@@ -655,8 +658,8 @@ export async function configureExtensionMcpServers(
       );
     }
     if (existing === undefined) {
-      options.onCreated?.(key);
       applyServerConfig(settings, format, key, template);
+      createdKeys.push(key);
       changed = true;
     } else if (isMcpFixDebugEnabled()) {
       console.log('[FIX] Reusing pre-existing identical JSON MCP server without rewriting or claiming ownership', {
@@ -669,6 +672,9 @@ export async function configureExtensionMcpServers(
 
   if (changed) {
     await writeJsonFile(settingsPath, settings);
+    for (const key of createdKeys) {
+      options.onCreated?.(key);
+    }
   }
 
   return configured;

@@ -129,9 +129,7 @@ Summary:
 Behavior tightened since 2.x — review before upgrading projects that rely on the old semantics:
 
 - **MCP key collisions fail hard.** `extension add`/`extension update` abort when an extension MCP server key already exists in an agent's settings file with a *different* configuration. AI Factory never overwrites a server it did not write (2.x could silently clobber user entries). Identical pre-existing entries are reused without claiming ownership; user-modified entries are preserved on update with a warning.
-- **Stricter artifact audit.** `ai-factory audit-artifacts` fails on broken frontmatter and unreadable artifact files instead of skipping them, and audits `.MD` files case-insensitively.
 - **Legacy uninstall leaves orphans.** Extensions installed by 2.x have no recorded MCP ownership (`ownedMcpServers`); removing them preserves matching MCP entries and prints a warning rather than deleting possibly user-owned servers.
-- **Legacy `aif-conventions.md` is replaced.** The bundled rules file template changed; managed legacy copies are refreshed to the new template on update.
 - **Init preflights MCP settings.** `ai-factory init` classifies every selected agent's MCP settings file before installing anything: invalid JSON or a non-object document aborts setup with the offending paths listed; a JSONC file (comments or trailing commas, e.g. hand-edited `.vscode/mcp.json`) is left untouched and that agent's MCP configuration is skipped with a warning; Codex TOML upsert conflicts abort before any writes. BOM-prefixed JSON files are accepted.
 
 ---

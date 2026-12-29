@@ -1133,3 +1133,161 @@ console.log('legacy command name regression tests (section 16) passed.');
 }
 
 console.log('Per-agent MCP ownership regression (section 17) passed.');
+
+// 18. Codex TOML conflict detection and key listing must inspect lines that open multiline strings,
+// and ANSI sanitization must cover extensionUpdateLocked and cli/index.ts warnings.
+{
+  const { findCodexMcpUpsertConflicts, listCodexMcpServerKeysToml } = await import('../dist/core/mcp-toml.js');
+  const { configureExtensionMcpServers } = await import('../dist/core/mcp.js');
+
+  const topMultiline = 'mcp_servers = """\nhello\n"""\n';
+  assert.ok(
+    findCodexMcpUpsertConflicts(topMultiline, ['github']).length > 0,
+    'top-level multiline mcp_servers assignment must conflict with [mcp_servers.github]',
+  );
+
+  const inlineMultiline = '[mcp_servers]\ngithub = """\ncommand = "custom"\n"""\n';
+  assert.ok(
+    findCodexMcpUpsertConflicts(inlineMultiline, ['github']).length > 0,
+    'multiline entry inside [mcp_servers] must conflict with [mcp_servers.github]',
+  );
+  assert.deepEqual(
+    listCodexMcpServerKeysToml(inlineMultiline),
+    ['github'],
+    'multiline entry inside [mcp_servers] must be listed as a configured key',
+  );
+
+  const topDottedMultiline = 'mcp_servers.github = """\nvalue\n"""\n';
+  assert.ok(
+    findCodexMcpUpsertConflicts(topDottedMultiline, ['github']).length > 0,
+    'top-level dotted multiline assignment must conflict with [mcp_servers.github]',
+  );
+  assert.deepEqual(
+    listCodexMcpServerKeysToml(topDottedMultiline),
+    ['github'],
+    'top-level dotted multiline assignment must be listed as a configured key',
+  );
+
+  // configureExtensionMcpServers must not call onCreated when Codex TOML upsert throws a conflict
+  const codexProject = await createMinimalProject('aif-codex-oncreated-', [{
+    id: 'codex-app',
+    skillsDir: '.codex/skills',
+    installedSkills: [],
+    mcp: { github: false, filesystem: false, postgres: false, chromeDevtools: false, playwright: false },
+  }]);
+  try {
+    await fs.mkdir(path.join(codexProject, '.codex'), { recursive: true });
+    await fs.writeFile(path.join(codexProject, '.codex', 'config.toml'), inlineMultiline);
+    const created = [];
+    await assert.rejects(
+      configureExtensionMcpServers(
+        codexProject,
+        'codex-app',
+        [{ key: 'github', template: { command: 'node', args: ['-v'] } }],
+        { onCreated: key => created.push(key) },
+      ),
+      /conflict|already defined/i,
+    );
+    assert.deepEqual(created, [], 'onCreated must not fire when Codex TOML write fails with a conflict');
+  } finally {
+    await fs.rm(codexProject, { recursive: true, force: true });
+  }
+
+  // extensionUpdateLocked must strip ANSI escape sequences from manifest/config output
+  const ansiProject = await createMinimalProject('aif-ext-ansi-update-');
+  try {
+    const extSrc = path.join(ansiProject, 'src-ext');
+    await fs.mkdir(extSrc, { recursive: true });
+    const badName = 'aif-ext-\x1b]0;INJECTED\x07ok';
+    await fs.writeFile(path.join(extSrc, 'extension.json'), JSON.stringify({
+      name: badName,
+      version: '1.0.0',
+    }));
+    const cfg = await loadConfig(ansiProject);
+    cfg.extensions = [{ name: badName, source: extSrc, version: '1.0.0' }];
+    await saveConfig(ansiProject, cfg);
+    const updRes = runCli(ansiProject, ['extension', 'update', 'missing-ext']);
+    assert.notEqual(updRes.status, 0);
+    assert.ok(
+      !updRes.stdout.includes('\x1b]0;INJECTED'),
+      `extension update output must strip OSC ANSI escapes, got: ${JSON.stringify(updRes.stdout)}`,
+    );
+  } finally {
+    await fs.rm(ansiProject, { recursive: true, force: true });
+  }
+}
+
+console.log('TOML multiline-start, onCreated ordering, and ANSI update sanitization (section 18) passed.');
+
+// 19. JSON configureExtensionMcpServers must not invoke onCreated before writeJsonFile succeeds,
+// and built-in commands must not load extension modules while `help <ext-cmd>` still does.
+{
+  const { configureExtensionMcpServers } = await import('../dist/core/mcp.js');
+
+  const jsonProject = await createMinimalProject('aif-json-oncreated-', [{
+    id: 'universal',
+    skillsDir: '.agents/skills',
+    installedSkills: [],
+    mcp: { github: false, filesystem: false, postgres: false, chromeDevtools: false, playwright: false },
+  }]);
+  try {
+    const mcpPath = path.join(jsonProject, '.mcp.json');
+    await fs.writeFile(mcpPath, JSON.stringify({ mcpServers: ['not-an-object'] }));
+    const created = [];
+    await assert.rejects(
+      configureExtensionMcpServers(
+        jsonProject,
+        'universal',
+        [{ key: 'github', template: { command: 'node', args: ['-v'] } }],
+        { onCreated: key => created.push(key) },
+      ),
+      /must be a JSON object/i,
+    );
+    assert.deepEqual(created, [], 'onCreated must not fire when JSON MCP container check or write fails');
+  } finally {
+    await fs.rm(jsonProject, { recursive: true, force: true });
+  }
+
+  const extSkipProject = await createMinimalProject('aif-builtin-ext-free-');
+  try {
+    const extDir = path.join(extSkipProject, '.ai-factory', 'extensions', 'aif-ext-probe');
+    const markerFile = path.join(extSkipProject, 'ext-loaded.marker');
+    await fs.mkdir(extDir, { recursive: true });
+    await fs.writeFile(path.join(extDir, 'probe.mjs'), [
+      "import fs from 'node:fs';",
+      `fs.writeFileSync(${JSON.stringify(markerFile)}, 'loaded');`,
+      'export function register(program) {',
+      "  program.command('probe-ext').description('Probe extension command').action(() => {});",
+      '}',
+    ].join('\n'));
+    await fs.writeFile(path.join(extDir, 'extension.json'), JSON.stringify({
+      name: 'aif-ext-probe',
+      version: '1.0.0',
+      commands: [{ name: 'probe-ext', description: 'Probe', module: 'probe.mjs' }],
+    }));
+    const cfg = await loadConfig(extSkipProject);
+    cfg.extensions = [{ name: 'aif-ext-probe', source: extDir, version: '1.0.0' }];
+    await saveConfig(extSkipProject, cfg);
+
+    const builtinRes = runCli(extSkipProject, ['dispatch', 'unknown-phase']);
+    assert.notEqual(builtinRes.status, 0);
+    assert.equal(
+      await fs.access(markerFile).then(() => true, () => false),
+      false,
+      'built-in command execution must not load extension modules',
+    );
+
+    const helpRes = runCli(extSkipProject, ['help', 'probe-ext']);
+    assert.equal(helpRes.status, 0, `help for extension command must succeed: ${helpRes.stderr}`);
+    assert.match(helpRes.stdout, /Probe extension command/);
+    assert.equal(
+      await fs.access(markerFile).then(() => true, () => false),
+      true,
+      '`help <ext-cmd>` must still load the extension module',
+    );
+  } finally {
+    await fs.rm(extSkipProject, { recursive: true, force: true });
+  }
+}
+
+console.log('JSON onCreated ordering and built-in extension-free execution (section 19) passed.');

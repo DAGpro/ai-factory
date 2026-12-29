@@ -237,8 +237,9 @@ export function findCodexMcpUpsertConflicts(content: string, keys: string[]): st
       multilineQuote = advanceTomlMultilineState(line, multilineQuote);
       continue;
     }
-    multilineQuote = advanceTomlMultilineState(line, '');
-    if (multilineQuote !== '') continue;
+    // Advance multiline state *after* inspecting the current line: a key opening a multiline
+    // string (`mcp_servers = """` or `github = """`) still defines that key on this line.
+    const nextMultilineQuote = advanceTomlMultilineState(line, '');
 
     const table = parseTomlTableSegments(line);
     if (table) {
@@ -283,15 +284,26 @@ export function findCodexMcpUpsertConflicts(content: string, keys: string[]): st
       } else {
         scope = 'other';
       }
+      multilineQuote = nextMultilineQuote;
       continue;
     }
 
-    if (scope === 'other' || scope === 'managed') continue;
+    if (scope === 'other' || scope === 'managed') {
+      multilineQuote = nextMultilineQuote;
+      continue;
+    }
     const stripped = stripTomlInlineComment(line).trim();
-    if (!stripped) continue;
+    if (!stripped) {
+      multilineQuote = nextMultilineQuote;
+      continue;
+    }
     const kv = splitTomlKeyStatement(stripped);
-    if (!kv) continue;
+    if (!kv) {
+      multilineQuote = nextMultilineQuote;
+      continue;
+    }
     const pathSegments = parseTomlDottedKeyPath(kv.rawKey);
+    multilineQuote = nextMultilineQuote;
     if (!pathSegments) continue;
 
     if (scope === 'top') {
@@ -375,8 +387,7 @@ export function listCodexMcpServerKeysToml(content: string): string[] {
       multilineQuote = advanceTomlMultilineState(line, multilineQuote);
       continue;
     }
-    multilineQuote = advanceTomlMultilineState(line, '');
-    if (multilineQuote !== '') continue;
+    const nextMultilineQuote = advanceTomlMultilineState(line, '');
 
     const table = parseTomlTableSegments(line);
     if (table) {
@@ -392,14 +403,22 @@ export function listCodexMcpServerKeysToml(content: string): string[] {
       } else {
         scope = 'other';
       }
+      multilineQuote = nextMultilineQuote;
       continue;
     }
 
     const stripped = stripTomlInlineComment(line).trim();
-    if (!stripped) continue;
+    if (!stripped) {
+      multilineQuote = nextMultilineQuote;
+      continue;
+    }
     const kv = splitTomlKeyStatement(stripped);
-    if (!kv) continue;
+    if (!kv) {
+      multilineQuote = nextMultilineQuote;
+      continue;
+    }
     const pathSegments = parseTomlDottedKeyPath(kv.rawKey);
+    multilineQuote = nextMultilineQuote;
     if (!pathSegments) continue;
 
     if (scope === 'mcp') {

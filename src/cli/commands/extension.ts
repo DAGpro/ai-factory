@@ -424,7 +424,7 @@ async function extensionUpdateLocked(name?: string, options?: { force?: boolean 
 
   if (name && !extensions.find((e) => e.name === name)) {
     console.log(chalk.red(`Extension "${sanitizeTerminalLine(name)}" is not installed.`));
-    console.log(chalk.dim(`Installed extensions: ${extensions.map((e) => e.name).join(', ')}`));
+    console.log(chalk.dim(`Installed extensions: ${extensions.map((e) => sanitizeTerminalLine(e.name)).join(', ')}`));
     process.exit(1);
   }
 
@@ -434,40 +434,42 @@ async function extensionUpdateLocked(name?: string, options?: { force?: boolean 
     targetNames,
     force,
     log: (level, message) => {
+      const safeMessage = sanitizeTerminalLine(message);
       if (level === 'warn') {
-        console.log(chalk.yellow(message));
+        console.log(chalk.yellow(safeMessage));
       } else {
-        console.log(chalk.dim(message));
+        console.log(chalk.dim(safeMessage));
       }
     },
   });
 
   if (summary.updated.length > 0) {
     for (const r of summary.updated) {
-      console.log(chalk.green(`  ✓ ${r.name}: v${r.oldVersion} → v${r.newVersion}`));
+      console.log(chalk.green(`  ✓ ${sanitizeTerminalLine(r.name)}: v${sanitizeTerminalLine(r.oldVersion)} → v${sanitizeTerminalLine(r.newVersion ?? undefined)}`));
     }
   }
 
   for (const r of summary.unchanged) {
-    console.log(chalk.dim(`  - ${r.name}: v${r.oldVersion} (unchanged)`));
+    console.log(chalk.dim(`  - ${sanitizeTerminalLine(r.name)}: v${sanitizeTerminalLine(r.oldVersion)} (unchanged)`));
   }
 
   for (const r of summary.skipped) {
+    const safeName = sanitizeTerminalLine(r.name);
     if (r.failureReason === 'rate-limited') {
-      console.log(chalk.yellow(`  ⚠ ${r.name}: GitHub API rate limited, skipping`));
+      console.log(chalk.yellow(`  ⚠ ${safeName}: GitHub API rate limited, skipping`));
     } else if (r.failureReason === 'lookup-failed') {
-      console.log(chalk.yellow(`  ⚠ ${r.name}: version check failed, retry or use --force`));
+      console.log(chalk.yellow(`  ⚠ ${safeName}: version check failed, retry or use --force`));
     } else if (r.failureReason === 'source-type-requires-force') {
       console.log(
-        chalk.yellow(`  ⚠ ${r.name}: source type requires --force to refresh`),
+        chalk.yellow(`  ⚠ ${safeName}: source type requires --force to refresh`),
       );
     } else {
-      console.log(chalk.dim(`  - ${r.name}: ${r.failureReason}`));
+      console.log(chalk.dim(`  - ${safeName}: ${sanitizeTerminalLine(r.failureReason)}`));
     }
   }
 
   for (const r of summary.failed) {
-    console.log(chalk.red(`  ✗ ${r.name}: ${r.failureReason}`));
+    console.log(chalk.red(`  ✗ ${sanitizeTerminalLine(r.name)}: ${sanitizeTerminalLine(r.failureReason)}`));
   }
 
   await saveConfig(projectDir, config);
